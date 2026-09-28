@@ -43,7 +43,7 @@ class ConfigUnitTest {
 
     test_功能开关为0或1() {
         Yunit.Assert(IndicatorEnabled = 0 || IndicatorEnabled = 1, "IndicatorEnabled 应为 0/1")
-        Yunit.Assert(PastePlainEnabled = 0 || PastePlainEnabled = 1, "PastePlainEnabled 应为 0/1")
+        Yunit.Assert(ClipboardListEnabled = 0 || ClipboardListEnabled = 1, "ClipboardListEnabled 应为 0/1")
         Yunit.Assert(StartupEnabled = 0 || StartupEnabled = 1, "StartupEnabled 应为 0/1")
     }
 

@@ -1,0 +1,501 @@
+; ==================================================================
+; 剪贴板列表 —— 浮窗 UI
+; 形态：+AlwaysOnTop -Caption +ToolWindow 的无边框深色浮窗
+;   - 不加 WS_EX_NOACTIVATE：编辑态需要真实焦点接收键盘
+;   - 不用 -DPIScale：行高按像素算，缩放会让行高在不同 DPI 下错位
+; 行结构：一个 Text 当行背景（同时是「点行即原样粘贴」的命中区）+ 三个 Text 当按钮；
+;   行内按钮在行背景之后创建 → z 序在上，点击优先命中按钮（与工具栏 Text 按钮同原理）
+; 事件分发：控件用 .Tag 携带行号 + 共享回调，滚动重定位时只需改 Tag，无需重建闭包
+; 悬停：OnMessage(0x200) + MouseGetPos 的控件输出做命中（比逐控件坐标判定省事）
+; 键盘：AHK v2 的 GUI 控件没有 KeyDown 事件，一律走 OnMessage(0x100)
+;
+; ⚠️ 控件池（重要）：AHK v2 的 Gui 对象没有 Remove()，GuiCtrl 也没有 Dispose()，
+;   控件一旦创建就无法销毁。所以浮窗打开时就把 CLIP_VISIBLE_ROWS 行控件一次性建好，
+;   之后只靠 Visible 开关与改 Text / Tag 来复用，编辑态的输入框也用同一套开关切换。
+;   早期「每次渲染清空重建」的实现会把控件越堆越多（实测 3 行重建 3 次 = 24 个控件），
+;   且旧控件仍在原位可见。
+;
+; ⚠️ 命名约束：消息回调一律加 On 前缀（ClipListOnKey / ClipListOnWheel …）。
+;   AHK v2 函数名与变量名共用一个全局命名空间且不区分大小写，回调若叫 ClipListKey
+;   会与 Hotkeys.ahk 的配置变量 ClipListKey 撞名，赋值时报
+;   「This Func cannot be used as an output variable」
+; ==================================================================
+
+; ----- 浮窗几何与样式 -----
+CLIP_ROW_H        := 26      ; 行高（像素）
+CLIP_WIN_W        := 480     ; 浮窗宽度（像素）
+CLIP_VISIBLE_ROWS := 10      ; 最多显示几行，超出滚动
+CLIP_BTN_W        := 26      ; 行内按钮宽度（像素）
+CLIP_CURSOR_GAP   := 8       ; 浮窗距鼠标光标的偏移（像素）
+CLIP_TIP_H        := 18      ; 编辑态底部提示条高度（像素）
+CLIP_ICON_FONT    := "Segoe MDL2 Assets"   ; 图标字体（Win10/11 自带；其字形字宽/字面高度一致，混排天然对齐）
+
+; MDL2 图标码位（已用 GetGlyphIndicesW(GGI_MARK_NONEXISTING_GLYPHS) 逐一核实确有字形）
+CLIP_ICON_STAR      := Chr(0xE734)   ; 未置顶（空心星）
+CLIP_ICON_STAR_FILL := Chr(0xE735)   ; 已置顶（实心星）
+CLIP_ICON_PLAIN     := Chr(0xE8A5)   ; 纯文本粘贴
+CLIP_ICON_EDIT      := Chr(0xE70F)   ; 编辑
+
+; ----- 浮窗会话状态 -----
+ClipGui       := 0            ; 列表浮窗 Gui 对象（0 = 未打开）
+ClipRows      := []           ; 控件池：每项 {bg, pin, plain, edit, hwnd, hover}
+ClipEmpty     := 0            ; 「剪贴板历史为空」占位 Text
+ClipEditBox   := 0            ; 编辑态的多行 Edit 控件
+ClipEditTip   := 0            ; 编辑态底部提示条
+ClipScroll    := 1            ; 首个可见行下标（1 起始）
+ClipPrevHwnd  := 0            ; 打开浮窗前的前台窗口（粘贴后回跳用）
+ClipEditing   := false        ; 是否处于整窗编辑态
+ClipEditRow   := 0            ; 编辑中的行号
+ClipHit       := Map()        ; hwnd -> 悬停底色（行内按钮用）
+ClipHoverHwnd := 0            ; 当前悬停的 hwnd（0 = 无）
+
+; ------------------------------------------------------------------
+; 打开 / 关闭
+; ------------------------------------------------------------------
+ClipboardListToggle() {
+    if ClipGui
+        ClipListClose()
+    else
+        ClipListOpen()
+}
+
+ClipListOpen() {
+    global ClipGui, ClipScroll, ClipPrevHwnd, ClipEditing, ClipEditRow
+    if ClipGui
+        return
+    ; 记录打开前的活动窗口：浮窗会抢焦点，粘贴后要把焦点还回去
+    ClipPrevHwnd := WinExist("A")
+    ClipScroll := 1
+    ClipEditing := false
+    ClipEditRow := 0
+
+    g := Gui("+AlwaysOnTop -Caption +ToolWindow")
+    g.BackColor := UI_BG
+    g.MarginX := 0
+    g.MarginY := 0
+    g.SetFont("s9", "Microsoft YaHei")
+    g.OnEvent("Escape", (*) => ClipListClose())
+    ClipGui := g
+
+    ; 先 Show 再渲染：AHK v2 里未 Show 的窗口对 WinExist / WinGetControlsHwnd
+    ; 不可见，而后续按 hwnd 枚举控件的操作会抛「Target window not found」。
+    ; Show 与建控件在同一执行步内完成，中间不插入绘制，故不会出现空白帧
+    g.Show()
+    ClipListBuildControls()
+    ClipListRender()
+    ; 消息钩子在 Show 之后注册：构造期的消息无需处理
+    OnMessage(0x100, ClipListOnKey)
+    OnMessage(0x20A, ClipListOnWheel)
+    OnMessage(0x200, ClipListOnMouseMove)
+    OnMessage(0x0008, ClipListOnLostFocus)
+    DebugLog("剪贴板: 列表浮窗已打开，共 " ClipItemCount() " 条")
+}
+
+ClipListClose() {
+    global ClipGui, ClipEditing, ClipEditBox, ClipEditTip, ClipEditRow, ClipHit, ClipHoverHwnd, ClipRows
+    if !ClipGui
+        return
+    ; 先注销再销毁（与注册对称）：销毁过程中的按键会回调到已失效的会话状态
+    OnMessage(0x100, ClipListOnKey, 0)
+    OnMessage(0x20A, ClipListOnWheel, 0)
+    OnMessage(0x200, ClipListOnMouseMove, 0)
+    OnMessage(0x0008, ClipListOnLostFocus, 0)
+    try ClipGui.Destroy()
+    ; 控件对象随窗口一起失效，必须整池丢弃，否则下次打开会往已销毁的控件上写
+    ClipGui := 0
+    ClipRows := []
+    ClipEditBox := 0
+    ClipEditTip := 0
+    ClipEditing := false
+    ClipEditRow := 0
+    ClipHit := Map()
+    ClipHoverHwnd := 0
+}
+
+; 数据层改完历史后调用：浮窗没开就是空操作，供 History.ahk 统一回调
+ClipListRefreshIfOpen() {
+    if ClipGui
+        ClipListRender()
+}
+
+; ------------------------------------------------------------------
+; 建控件：一次性把可见行与编辑态控件全部建好，之后只做显隐与改字
+; ------------------------------------------------------------------
+ClipListBuildControls() {
+    global ClipGui, ClipRows, ClipEmpty, ClipEditBox, ClipEditTip, ClipHit
+    ClipRows := []
+    ClipHit := Map()
+    y := 0
+    ; 用 Loop 计数而非 for i in <数字>：AHK v2 数字不可枚举（无 Range() 内置函数）
+    Loop CLIP_VISIBLE_ROWS {
+        bx := CLIP_WIN_W - CLIP_BTN_W * 3
+        ; 行背景：铺满整行，同时是「点行即原样粘贴」的命中区
+        bg := ClipGui.Add("Text", "x0 y" y " w" CLIP_WIN_W " h" CLIP_ROW_H
+            " Center 0x200 Background" UI_SURFACE " c" UI_TEXT, "")
+        bg.OnEvent("Click", ClipRowClick)
+        ; 置顶按钮：已置顶用实心星 + 强调色，一眼区分收藏项
+        pin := ClipGui.Add("Text", "x" bx " y" (y + 2) " w" CLIP_BTN_W " h" (CLIP_ROW_H - 4)
+            " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, CLIP_ICON_STAR)
+        pin.SetFont("s9", CLIP_ICON_FONT)
+        pin.OnEvent("Click", ClipPinClick)
+        ; 纯文本粘贴按钮
+        plain := ClipGui.Add("Text", "x" (bx + CLIP_BTN_W) " y" (y + 2) " w" CLIP_BTN_W " h" (CLIP_ROW_H - 4)
+            " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, CLIP_ICON_PLAIN)
+        plain.SetFont("s9", CLIP_ICON_FONT)
+        plain.OnEvent("Click", ClipPlainClick)
+        ; 编辑按钮
+        btnEdit := ClipGui.Add("Text", "x" (bx + CLIP_BTN_W * 2) " y" (y + 2) " w" CLIP_BTN_W " h" (CLIP_ROW_H - 4)
+            " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, CLIP_ICON_EDIT)
+        btnEdit.SetFont("s9", CLIP_ICON_FONT)
+        btnEdit.OnEvent("Click", ClipEditClick)
+        ; 悬停命中表：只登记行内三个按钮（行背景随行移动，不做逐行底色切换）
+        ClipHit[pin.Hwnd] := pin
+        ClipHit[plain.Hwnd] := plain
+        ClipHit[btnEdit.Hwnd] := btnEdit
+        ClipRows.Push({bg: bg, pin: pin, plain: plain, edit: btnEdit})
+        y += CLIP_ROW_H
+    }
+    ; 空历史占位（居中一行）
+    ClipEmpty := ClipGui.Add("Text", "x0 y0 w" CLIP_WIN_W " h" CLIP_ROW_H
+        " Background" UI_SURFACE " c" UI_TEXT_DIM " Center", "剪贴板历史为空")
+    ; 编辑态：多行输入框 + 底部提示条（同样一次建好，切换只改 Visible）
+    boxH := CLIP_VISIBLE_ROWS * CLIP_ROW_H - CLIP_TIP_H
+    box := ClipGui.Add("Edit", "x0 y0 w" CLIP_WIN_W " h" boxH " r8 Background" UI_SURFACE " c" UI_TEXT, "")
+    box.SetFont("s9", "Microsoft YaHei")
+    ClipEditTip := ClipGui.Add("Text", "x0 y" boxH " w" CLIP_WIN_W " h" CLIP_TIP_H
+        " Background" UI_BG " c" UI_TEXT_DIM, "Ctrl+Enter 保存　Esc 取消")
+    ClipEditBox := box
+}
+
+; ------------------------------------------------------------------
+; 渲染：把控件池映射到当前滚动位置上的条目
+; 每行 4 个控件 = 行背景 + 置顶 + 纯文本 + 编辑
+; ------------------------------------------------------------------
+ClipListRender() {
+    global ClipGui, ClipScroll, ClipEditing, ClipRows, ClipEmpty
+    if !ClipGui
+        return
+    total := ClipItemCount()
+    ; 置顶/删除后总行数会变，旧滚动偏移可能越界，先夹取
+    maxScroll := Max(1, total - CLIP_VISIBLE_ROWS + 1)
+    if ClipScroll > maxScroll
+        ClipScroll := maxScroll
+    if ClipScroll < 1
+        ClipScroll := 1
+
+    if ClipEditing {
+        ; 编辑态：只留输入框与提示条（行与占位全部隐藏）
+        for slot in ClipRows {
+            ClipHideRow(slot)
+        }
+        ClipEmpty.Visible := false
+        ClipEditBox.Visible := true
+        ClipEditTip.Visible := true
+        ClipListPosition()
+        return
+    }
+
+    ClipEditBox.Visible := false
+    ClipEditTip.Visible := false
+    ClipEmpty.Visible := (total = 0)
+    Loop CLIP_VISIBLE_ROWS {
+        slot := ClipRows[A_Index]
+        row := ClipScroll + A_Index - 1
+        if row > total {
+            ClipHideRow(slot)
+            continue
+        }
+        ClipListBindRow(slot, row)
+    }
+    ClipListPosition()
+}
+
+; 行内四个控件整体显隐（空行与编辑态共用）
+ClipHideRow(slot) {
+    slot.bg.Visible := false
+    slot.pin.Visible := false
+    slot.plain.Visible := false
+    slot.edit.Visible := false
+}
+
+; 把一个控件槽绑定到指定条目：改文字、改 Tag、改图标与强调色，并显示
+; Tag 携带的是「浮窗里看到的行号」，故滚动后必须逐行重挂
+; 条目按显示行号取（ClipItems 是新近顺序，显示顺序是派生视图）
+ClipListBindRow(slot, row) {
+    it := ClipItemByDisplay(row)
+    if !it {
+        ClipHideRow(slot)
+        return
+    }
+    slot.bg.Visible := true
+    slot.bg.Text := ClipPreviewText(it.text, CLIP_WIN_W - CLIP_BTN_W * 3 - 20)
+    slot.bg.Tag := row
+    ; 置顶态：实心星 + 强调色；取消置顶回落空心星 + 次要色
+    if it.pinned {
+        slot.pin.Text := CLIP_ICON_STAR_FILL
+        slot.pin.Opt("c" UI_ACCENT)
+    } else {
+        slot.pin.Text := CLIP_ICON_STAR
+        slot.pin.Opt("c" UI_TEXT_DIM)
+    }
+    slot.pin.Visible := true
+    slot.pin.Tag := row
+    slot.plain.Visible := true
+    slot.plain.Tag := row
+    slot.edit.Visible := true
+    slot.edit.Tag := row
+}
+
+; ------------------------------------------------------------------
+; 定位：浮窗出现在鼠标光标右下，再按光标所在显示器的工作区夹取（不越屏、不压任务栏）
+; ------------------------------------------------------------------
+ClipListPosition() {
+    global ClipGui, ClipEditing
+    if !ClipGui
+        return
+    rowsShown := ClipEditing ? CLIP_VISIBLE_ROWS : Max(1, Min(CLIP_VISIBLE_ROWS, ClipItemCount()))
+    h := rowsShown * CLIP_ROW_H
+    mx := 0, my := 0
+    MouseGetPos &mx, &my
+    MonitorGetWorkArea(MonitorIndexAt(mx, my), &wl, &wt, &wr, &wb)
+    x := mx + CLIP_CURSOR_GAP
+    y := my + CLIP_CURSOR_GAP
+    if (x + CLIP_WIN_W > wr - CLIP_CURSOR_GAP)
+        x := wr - CLIP_CURSOR_GAP - CLIP_WIN_W
+    if (x < wl + CLIP_CURSOR_GAP)
+        x := wl + CLIP_CURSOR_GAP
+    if (y + h > wb - CLIP_CURSOR_GAP)
+        y := my - h - CLIP_CURSOR_GAP      ; 下方放不下就翻到光标上方
+    if (y < wt + CLIP_CURSOR_GAP)
+        y := wt + CLIP_CURSOR_GAP
+    ClipGui.Move(x, y, CLIP_WIN_W, h)
+}
+
+; ------------------------------------------------------------------
+; 共享事件回调（首参即控件，Tag 携带行号）
+; ------------------------------------------------------------------
+ClipRowClick(ctrl, &info) {
+    ClipPasteRow(ctrl.Tag, false)
+}
+ClipPinClick(ctrl, &info) {
+    ClipTogglePinByDisplay(ctrl.Tag)
+}
+ClipPlainClick(ctrl, &info) {
+    ClipPasteRow(ctrl.Tag, true)
+}
+ClipEditClick(ctrl, &info) {
+    ClipListEnterEdit(ctrl.Tag)
+}
+
+; ------------------------------------------------------------------
+; 粘贴：写剪贴板 → 关闭浮窗 → 把焦点还给原窗口 → ^v
+; plain=true 时先做纯文本清洗（去首尾空白），与原纯文本粘贴语义一致
+; ------------------------------------------------------------------
+ClipPasteRow(row, plain) {
+    global ClipPrevHwnd
+    text := ClipGetTextByDisplay(row)
+    if plain
+        text := PlainTextClean(text)
+    if text = ""
+        return
+    ClipWriteClipboard(text)
+    target := ClipPrevHwnd
+    ClipListClose()
+    ; 回跳原窗口再发 ^v：浮窗抢过焦点，直接发送会粘到浮窗自己身上
+    if target && WinExist("ahk_id " target) {
+        SetWinDelay(-1)
+        WinActivate("ahk_id " target)
+        SetWinDelay(20)
+        Sleep 60
+    }
+    Send "^v"
+}
+
+; ------------------------------------------------------------------
+; 编辑态：整窗切换为一个多行 Edit + 底部提示条
+; 为什么不用行内编辑：26px 行高放不下多行输入与光标，且一次只改一条时
+; 整窗切换比在行内塞控件更省心，误触概率也更小
+; ------------------------------------------------------------------
+ClipListEnterEdit(row) {
+    global ClipGui, ClipEditing, ClipEditRow, ClipEditBox
+    if !ClipGui || ClipEditing
+        return
+    text := ClipGetTextByDisplay(row)
+    if text = ""
+        return
+    ClipEditing := true
+    ClipEditRow := row
+    ; Text 属性原样存取不翻译换行；多行输入要用 Value（内部走 CRLF 转换）
+    ClipEditBox.Value := text
+    ClipEditBox.Visible := true
+    ClipListRender()
+    ClipEditBox.Focus()
+    Send "{Home}"
+}
+
+; 提交编辑：空文本视为删除该条
+; 先退出编辑态再改数据：ClipSetTextByDisplay 末尾会回调 ClipListRefreshIfOpen 重绘，
+; 那时编辑态已关掉，浮窗才会画回列表而不是又画一次编辑框
+ClipEditCommit() {
+    global ClipEditRow, ClipEditBox, ClipEditing
+    row := ClipEditRow
+    text := ClipEditBox.Value
+    ClipEditing := false
+    ClipEditBox.Visible := false
+    ClipSetTextByDisplay(row, text)
+}
+
+; 放弃编辑（不改内容）
+ClipEditExit() {
+    global ClipEditing, ClipEditBox
+    ClipEditing := false
+    ClipEditBox.Visible := false
+    ClipListRender()
+}
+
+; ------------------------------------------------------------------
+; 键盘：OnMessage(0x100) —— 只处理本浮窗（含其子控件）的按键
+; 未处理的键一律 return ""（return 1 / 非空值会吞掉系统默认处理）
+; ------------------------------------------------------------------
+ClipListOnKey(w, l, m, h) {
+    global ClipGui, ClipEditing, ClipScroll
+    if !ClipGui || !ClipIsOwnHwnd(h)
+        return ""
+    if ClipEditing {
+        if w = 0x1B {                      ; Esc：取消
+            ClipEditExit()
+            return 1
+        }
+        ; Enter：Ctrl+Enter 保存；裸 Enter 留给 Edit 自身换行（多行输入的关键）
+        if w = 0x0D && GetKeyState("Ctrl", "P") {
+            ClipEditCommit()
+            return 1
+        }
+        return ""
+    }
+    total := ClipItemCount()
+    maxScroll := Max(1, total - CLIP_VISIBLE_ROWS + 1)
+    switch w {
+        case 0x1B:   ; Esc：关闭
+            ClipListClose()
+            return 1
+        case 0x0D:   ; Enter：粘贴当前首行（浮窗刚打开时最常见的意图）
+            if total > 0
+                ClipPasteRow(ClipScroll, false)
+            return 1
+        case 0x26:   ; ↑：上移一行（越靠前越新）
+            if ClipScroll > 1 {
+                ClipScroll -= 1
+                ClipListRender()
+            }
+            return 1
+        case 0x28:   ; ↓：下移一行
+            if ClipScroll < maxScroll {
+                ClipScroll += 1
+                ClipListRender()
+            }
+            return 1
+        case 0x21:   ; PgUp：上翻一屏
+            if ClipScroll > 1 {
+                ClipScroll := Max(1, ClipScroll - CLIP_VISIBLE_ROWS)
+                ClipListRender()
+            }
+            return 1
+        case 0x22:   ; PgDn：下翻一屏
+            if ClipScroll < maxScroll {
+                ClipScroll := Min(maxScroll, ClipScroll + CLIP_VISIBLE_ROWS)
+                ClipListRender()
+            }
+            return 1
+        case 0x24:   ; Home：回到最新
+            if ClipScroll != 1 {
+                ClipScroll := 1
+                ClipListRender()
+            }
+            return 1
+        case 0x23:   ; End：跳到最旧
+            if ClipScroll != maxScroll {
+                ClipScroll := maxScroll
+                ClipListRender()
+            }
+            return 1
+    }
+    return ""
+}
+
+; 滚轮：WM_MOUSEWHEEL(0x20A)
+; wParam 的低 16 位是按键状态、**高 16 位是有符号的滚轮增量**（120 的整数倍，向下为负）。
+; ⚠️ 必须按「有符号 16 位」解码，不能直接 (w >> 16)：
+;   wParam 是无符号 32 位，向下滚一格的 wParam = 0xFF880000，
+;   直接右移得到 65416（正数），再 /120 就是 545，滚一格会直接跳到最底。
+;   实测对照：raw=0xFF880000 naive=65416 signed16=-120
+ClipListOnWheel(w, l, m, h) {
+    global ClipGui, ClipScroll
+    if !ClipGui || !ClipIsOwnHwnd(h)
+        return ""
+    delta := (w >> 16) & 0xFFFF
+    if delta >= 0x8000
+        delta -= 0x10000
+    if delta = 0
+        return ""
+    total := ClipItemCount()
+    if total > CLIP_VISIBLE_ROWS {
+        maxScroll := Max(1, total - CLIP_VISIBLE_ROWS + 1)
+        ; 一格 = 120；取整保证 ClipScroll 始终是整数（/ 结果在 AHK v2 是浮点）
+        next := ClipScroll - Round(delta / 120)
+        next := Max(1, Min(maxScroll, next))
+        if next != ClipScroll {
+            ClipScroll := next
+            ClipListRender()
+        }
+    }
+    return ""
+}
+
+; 悬停：WM_MOUSEMOVE(0x200) —— 用光标下的控件 hwnd 命中，只改变化的那一个
+; 行背景铺满整行且随行移动，不宜做逐行背景色切换（会与选中/置顶态打架），
+; 故只对行内三个按钮做悬停底色
+ClipListOnMouseMove(w, l, m, h) {
+    global ClipGui, ClipEditing, ClipHit, ClipHoverHwnd
+    if !ClipGui || ClipEditing
+        return ""
+    if !ClipIsOwnHwnd(h)
+        return ""
+    ; MouseGetPos 的第 4 个输出参数直接给出光标下的控件对象（v2 无 ControlGetHwndUnderCursor）
+    mx := 0, my := 0, mWin := 0, mCtrl := 0
+    MouseGetPos &mx, &my, &mWin, &mCtrl
+    cur := mCtrl ? mCtrl.Hwnd : 0
+    if cur = ClipHoverHwnd
+        return ""
+    if ClipHoverHwnd && ClipHit.Has(ClipHoverHwnd) {
+        oldCtrl := ClipHit[ClipHoverHwnd]
+        try oldCtrl.Opt("Background" UI_SURFACE)
+        try oldCtrl.Redraw()
+    }
+    ClipHoverHwnd := cur
+    if ClipHit.Has(cur) {
+        try ClipHit[cur].Opt("Background" UI_BORDER)
+        try ClipHit[cur].Redraw()
+    }
+    return ""
+}
+
+; 失焦（点了浮窗之外）即关闭：AlwaysOnTop 浮窗若不自动消失会一直压在别的窗口上
+; 延迟一拍关闭：销毁窗口不能在它自己的消息处理过程中同步做（与截图文本框提交同策略）
+ClipListOnLostFocus(w, l, m, h) {
+    SetTimer ClipListClose, -10
+    return ""
+}
+
+; 消息是否来自本浮窗或其子控件
+; （AHK 的 OnMessage 对同线程窗口消息统一回调，必须自行按 hwnd 过滤）
+ClipIsOwnHwnd(h) {
+    global ClipGui
+    if !h || !ClipGui
+        return false
+    if h = ClipGui.Hwnd
+        return true
+    ; 子控件：用 GuiCtrlFromHwnd 还原（v2 无 WinGetParent，且本脚本只有这一个 GUI）
+    ctrl := GuiCtrlFromHwnd(h)
+    return ctrl ? (ctrl.Gui.Hwnd = ClipGui.Hwnd) : false
+}

@@ -29,7 +29,7 @@ if FileExist(doneFile)
     try FileDelete(doneFile)
 #Include "..\..\src\Config\Config.ahk"
 #Include "..\..\src\DebugLog\DebugLog.ahk"
-#Include "..\..\src\Clipboard\Clipboard.ahk"            ; 剪贴板模块（纯文本粘贴）
+#Include "..\..\src\Clipboard\Clipboard.ahk"            ; 剪贴板模块（历史列表）
 #Include "..\..\src\Screenshot\Screenshot.ahk"
 #Include "..\..\src\Hotkeys\Hotkeys.ahk"                ; 可配置快捷键（读取/注册/校验）
 #Include "..\..\src\Startup\Startup.ahk"   ; Settings 依赖（SetStartup）

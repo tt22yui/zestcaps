@@ -5,7 +5,7 @@
 ; 依赖：Config.ahk（EDIT_TB_* / EDIT_COLORS 配色常量）、Monitor.ahk（MonitorIndexAt）
 ; ==================================================================
 
-#Include "Monitor.ahk"
+#Include "..\..\Common\Monitor.ahk"
 
 ; ------------------------------------------------------------------
 ; 工具栏 DPI 缩放

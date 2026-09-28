@@ -1,6 +1,19 @@
 ; ==================================================================
-; 剪贴板模块 —— 纯文本粘贴（默认 Ctrl+Shift+V，热键可配置）
+; 剪贴板模块 —— 剪贴板历史列表（默认 Ctrl+Shift+V，热键可配置）
 ; 热键由 Hotkeys.ahk 动态注册（可配置，见 src\Hotkeys\Hotkeys.ahk）
+;
+; 分层（每层只依赖下一层，便于单测）：
+;   Text.ahk    纯函数：清洗 / 落盘编解码 / 预览截断 / 排序与条数上限（无副作用，可单测）
+;   Store.ahk   落盘：整份读写 + 防抖写盘 + 退出落盘
+;   History.ahk 数据：采集 / 去重 / 置顶 / 编辑（不含 UI）
+;   ListUI.ahk  浮窗：原生控件深色列表（行 = 点行原样粘贴 + 置顶 / 纯文本 / 编辑）
+;
+; 跨模块依赖：Common\Monitor.ahk（显示器命中，与截图模块共用）
 ; ==================================================================
 
-#Include "PastePlain.ahk"    ; 纯文本粘贴（同模块子文件）
+#Include "..\Common\Monitor.ahk" ; 显示器命中（浮窗按光标所在显示器的工作区夹取位置）
+
+#Include "Text.ahk"       ; 纯函数层
+#Include "Store.ahk"      ; 落盘层
+#Include "History.ahk"    ; 数据层
+#Include "ListUI.ahk"     ; 浮窗 UI 层

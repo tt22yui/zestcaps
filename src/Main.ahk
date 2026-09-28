@@ -18,7 +18,7 @@ DebugLog("启动耗时: Splash 加载完成 " (A_TickCount - SCRIPT_LOAD_START) 
 #Include "Indicator\Indicator.ahk"    ; 输入状态指示器
 #Include "InputSwitch\CapsLock.ahk"    ; CapsLock 键行为
 #Include "InputSwitch\AutoResetEnglish.ahk"  ; 空闲自动复位到英文（依赖指示器）
-#Include "Clipboard\Clipboard.ahk"            ; 剪贴板模块（纯文本粘贴）
+#Include "Clipboard\Clipboard.ahk"            ; 剪贴板模块（历史列表）
 #Include "Screenshot\Screenshot.ahk"  ; 简单截图
 DebugLog("启动耗时: Screenshot 加载完成 " (A_TickCount - SCRIPT_LOAD_START) " ms")
 #Include "RecycleBin\RecycleBin.ahk"      ; 定时清空回收站
@@ -39,9 +39,16 @@ DebugLog("=== 脚本启动 v" APP_VERSION "（总加载耗时 " (A_TickCount - S
 ; 功能描述: 短按切换输入法 / 长按切换大小写（固定热键，不可配置）
 CapsLock::HandleCapsLock()
 
-; 其余快捷键（纯文本粘贴 / 区域截图）均可自定义：见 src\Hotkeys\Hotkeys.ahk，
+; 其余快捷键（剪贴板列表 / 区域截图）均可自定义：见 src\Hotkeys\Hotkeys.ahk，
 ; 动态注册，配置存 config.ini [Hotkeys] 段，设置窗口「快捷键」文本框直接填写 AHK 原生格式
 RegisterCustomHotkeys()
+
+; ==================================================================
+; 剪贴板历史：载入落盘历史并开始监听剪贴板变化
+; 显式调用而非模块顶层自执行：顶层执行会连带注册 OnClipboardChange 副作用，
+; 污染单测与加载检查（那些脚本只 include 模块，不希望真的开始采集）
+; ==================================================================
+InitClipboardHistory()
 
 ; ==================================================================
 ; 启动后自动检查更新（仅编译版 + 设置开关开启时生效；延迟触发、异步、不阻塞启动）

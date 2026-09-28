@@ -15,7 +15,7 @@ SplashEnabled := false         ; 跳过闪屏窗口
 #Include "..\..\src\Indicator\IME.ahk"
 #Include "..\..\src\Indicator\Indicator.ahk"
 #Include "..\..\src\InputSwitch\CapsLock.ahk"
-#Include "..\..\src\Clipboard\Clipboard.ahk"   ; 剪贴板模块（纯文本粘贴，内含 PastePlain.ahk）
+#Include "..\..\src\Clipboard\Clipboard.ahk"   ; 剪贴板模块（历史列表：Text/Store/History/ListUI）
 #Include "..\..\src\Screenshot\Screenshot.ahk"
 #Include "..\..\src\Hotkeys\Hotkeys.ahk"       ; 自定义快捷键（注册/校验）
 #Include "..\..\src\Settings\Settings.ahk"
@@ -52,10 +52,10 @@ try {
     RegisterCustomHotkeys()
     ; 已注册的热键可用 Hotkey 开关指令探测（未注册会抛错）；
     ; 截图功能关闭时其热键按设计不注册（避免吞键），故仅在该功能开启时探测
-    Hotkey PastePlainKey, "On"
+    Hotkey ClipListKey, "On"
     if ScreenshotEnabled
         Hotkey ScreenshotKey, "On"
-    FileAppend "OK: 自定义快捷键注册成功 (" PastePlainKey " / " (ScreenshotEnabled ? ScreenshotKey : "截图已关闭，未注册") ")`n", testFile
+    FileAppend "OK: 自定义快捷键注册成功 (" ClipListKey " / " (ScreenshotEnabled ? ScreenshotKey : "截图已关闭，未注册") ")`n", testFile
 } catch as err {
     failCount += 1
     FileAppend "FAIL: 自定义快捷键注册失败: " err.Message " @" err.Line "`n", testFile

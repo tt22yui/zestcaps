@@ -13,6 +13,9 @@ src/Log/
 # （src\config.ini 由 Config.ahk 首次运行创建；test\**\config.ini 由测试生成）
 config.ini
 
+# 剪贴板历史明文落盘目录（含用户复制过的内容，绝不入库）
+src/Data/
+
 # 临时调试脚本与一次性探针（项目规则：永不提交，用完即删）
 tmp/
 

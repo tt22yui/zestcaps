@@ -6,11 +6,11 @@
 
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大小写，并集成输入状态指示器、纯文本粘贴、区域截图等日常小工具。基于 AutoHotkey v2 编写，绿色免安装。
+macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大小写，并集成输入状态指示器、剪贴板历史、区域截图等日常小工具。基于 AutoHotkey v2 编写，绿色免安装。
 
 ## 缘起
 
-一直觉得 macOS 上的 CapsLock 切换输入法功能很好用，但 Windows 平台上似乎没有特别好的替代品。于是借着 AI 的东风，自己打造了一个 CapsLock 切换输入法工具，并加入了日常常用的小工具，如截图、纯文本粘贴等功能。
+一直觉得 macOS 上的 CapsLock 切换输入法功能很好用，但 Windows 平台上似乎没有特别好的替代品。于是借着 AI 的东风，自己打造了一个 CapsLock 切换输入法工具，并加入了日常常用的小工具，如截图、剪贴板历史等功能。
 
 ## 主要功能
 
@@ -27,9 +27,14 @@ macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大�
 - 状态缓存 + 变化时才重绘，防闪烁、低资源占用
 - 设置窗口可随时开关
 
-### 3. 纯文本粘贴（Ctrl+Shift+V）
+### 3. 剪贴板历史（Ctrl+Shift+V）
 
-- 粘贴时自动去除剪贴板格式与首尾空白
+- 按下快捷键在鼠标旁弹出剪贴板历史浮窗（默认 10 行，超出可滚动），**点击某行即按其原始格式粘贴**回原窗口
+- 每行另带两个按钮：「纯文本粘贴」（去除格式与首尾空白后粘贴）与「编辑」（就地改写；内容清空即删除该条）
+- 支持**置顶收藏**常用项：置顶项永远排在最前，且不计入条数上限、永久保留
+- 历史**明文落盘**（源码运行时为 `src\Data\clipboard.txt`，UTF-8 无 BOM），跨重启自动恢复
+- 条数上限默认 10、可在设置窗口调整（5–100）；重复内容自动「移到顶部」而不新增
+- 仅记录文本；浮窗支持 `↑`/`↓`/`PgUp`/`PgDn`/`Home`/`End` 与滚轮浏览，`Esc` 或失焦自动关闭
 - 设置窗口可随时开关
 
 ### 4. 区域截图（F1）
@@ -115,8 +120,11 @@ src\
 │   ├── CapsLock.ahk    CapsLock 键行为实现（短按/长按分发、修饰键释放）
 │   └── AutoResetEnglish.ahk  空闲自动复位到英文（依赖指示器）
 ├── Clipboard\
-│   ├── Clipboard.ahk   剪贴板模块入口（纯文本粘贴）
-│   └── PastePlain.ahk  纯文本粘贴（默认 Ctrl+Shift+V，可配置）
+│   ├── Clipboard.ahk   剪贴板模块入口（按序 include 下列文件）
+│   ├── Text.ahk        纯函数层（清洗/转义/记录编解码/预览/排序/上限）
+│   ├── Store.ahk       落盘层（明文持久化、防抖写盘、退出落盘）
+│   ├── History.ahk     数据层（采集/去重/置顶/编辑，不含 UI）
+│   └── ListUI.ahk      剪贴板历史浮窗（控件池 + 行内按钮 + 编辑态）
 ├── RecycleBin\
 │   └── RecycleBin.ahk  定时清空回收站（保留 N 天，每日固定时刻触发）
 ├── Hotkeys\
@@ -145,7 +153,8 @@ src\
 │       ├── Overlay.ahk     覆盖层共享组件（蒙版挖洞 + 4 条边框）
 │       └── ToolbarUI.ahk   工具栏通用组件（色块/扁平按钮/悬停）
 ├── Common\
-│   └── Gdip_All_v2.ahk  Gdip 库（截图/闪屏，唯一第三方依赖）
+│   ├── Gdip_All_v2.ahk  Gdip 库（截图/闪屏，唯一第三方依赖）
+│   └── Monitor.ahk     显示器/工作区查询（截图与剪贴板浮窗共用）
 └── TrayMenu\
     └── TrayMenu.ahk     托盘菜单初始化（设置/重启/退出）
 build.bat                编译脚本（输出 output\zestcaps_v<版本>.exe）
@@ -156,18 +165,20 @@ build.bat                编译脚本（输出 output\zestcaps_v<版本>.exe）
 ## 配置说明
 
 - `config.ini`：功能开关与可配置快捷键
-  - 功能开关初始状态，设置窗口保存时自动写回（注意分段：`IndicatorEnabled` 在 `[Indicator]` 段，其余开关在 `[Features]` 段，回收站参数在 `[RecycleBin]` 段）：
+  - 功能开关初始状态，设置窗口保存时自动写回（注意分段：`IndicatorEnabled` 在 `[Indicator]` 段，其余开关在 `[Features]` 段，回收站与剪贴板参数各有独立段）：
     - `[Indicator]` 段：`IndicatorEnabled`
-    - `[Features]` 段：`PastePlainEnabled`、`ScreenshotEnabled`、`SplashEnabled`、`StartupEnabled`、`DesktopShortcutEnabled`、`RecycleBinEnabled`、`AutoUpdateEnabled`、`AutoResetEnglishEnabled`
+    - `[Features]` 段：`ClipboardListEnabled`、`ScreenshotEnabled`、`SplashEnabled`、`StartupEnabled`、`DesktopShortcutEnabled`、`RecycleBinEnabled`、`AutoUpdateEnabled`、`AutoResetEnglishEnabled`
+    - `[Clipboard]` 段：`Limit`（剪贴板历史条数上限，5-100，只限制普通历史）
     - `[RecycleBin]` 段：`KeepDays`（保留天数）、`Time`（每日执行时刻 `HH:mm`）
     - `[AutoReset]` 段：`IdleSeconds`（空闲复位秒数，5-300）
-  - 可配置快捷键（`[Hotkeys]` 段：`PastePlain`、`Screenshot`），在设置窗口「快捷键」文本框直接填写 AHK 原生格式（如 `^v`、`F1`），保存后重启生效
+  - 可配置快捷键（`[Hotkeys]` 段：`ClipList`、`Screenshot`），在设置窗口「快捷键」文本框直接填写 AHK 原生格式（如 `^v`、`F1`），保存后重启生效
 - `src\Config\Config.ahk`：其余参数硬编码
   - 菜单文字（`MENU_TITLE`、`MENU_SETTINGS`、`MENU_RESTART`、`MENU_EXIT`）
   - 指示器文字/颜色/尺寸/偏移/字体（`IND_*`）
   - CapsLock 短按/长按判定阈值（`CAPS_*`）
   - 空闲自动复位到英文阈值（`AUTO_RESET_*`、`AutoResetIdleSeconds`）
   - 回收站保留天数/执行时刻（`RB_*`、`RecycleBinKeepDays`、`RecycleBinTime`）
+  - 剪贴板历史上限范围与落盘路径（`CLIP_LIMIT_*`、`CLIP_MAX_ITEM_CHARS`、`CLIP_STORE_*`、`ClipListLimit`）
   - 启动闪屏尺寸/时长/配色（`SPLASH_*`）
   - 截图/选区/标注编辑窗参数（`SCREENSHOT_FILENAME`、`SEL_*`、`EDIT_*`、`SCREENSHOT_TIMEOUT_MS` 等）
   - 滚动截图参数（`SCROLL_POLL_MS`、`SCROLL_TIMEOUT_MS`、`SCROLL_TIP_*` 等）

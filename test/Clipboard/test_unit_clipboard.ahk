@@ -1,6 +1,9 @@
 ; ==================================================================
-; 单元测试：Clipboard 模块 —— 纯文本清洗
-; 覆盖纯函数：PlainTextClean（PastePlain.ahk）
+; 单元测试：Clipboard 模块 —— 纯函数层
+; 覆盖纯函数：
+;   Text.ahk    PlainTextClean / ClipEscape / ClipUnescape / ClipBuildRecord
+;               / ClipParseRecord / ClipTruncate / ClipPreviewText
+;               / ClipNewItem / ClipDisplayOrder / ClipDisplayIndex / ClipApplyLimit
 ; 单跑：AutoHotkey64 test\Clipboard\test_unit_clipboard.ahk
 ; 聚合：AutoHotkey64 test\run_all_tests.ahk
 ; 判定：失败数 > 0 时退出码非 0；详细结果见 junit_unit_clipboard.xml 与 stdout
@@ -10,7 +13,7 @@
 #ErrorStdOut
 #Warn All, StdOut
 ; 追加 #Warn All, Off：单测只 include Clipboard 链，未 include DebugLog，
-; PastePlain 内引用的函数名会被误报 UseUnsetLocal（跨模块误报，正式运行不含此问题）
+; Store/History/ListUI 内引用的跨模块函数名会被误报 UseUnsetLocal（正式运行不含此问题）
 #Warn All, Off
 
 #Include "..\lib\Yunit\Yunit.ahk"
@@ -18,7 +21,11 @@
 #Include "..\lib\Yunit\JUnit.ahk"
 #Include "..\..\src\Clipboard\Clipboard.ahk"
 
+; 供本文件多处复用的固定时间戳（14 位）
+CLIP_TS_TEST := "20260928143000"
+
 class ClipboardUnitTest {
+    ; ================= PlainTextClean =================
     test_去首尾空白() {
         Yunit.Assert(PlainTextClean("  hello  ") = "hello", "首尾空格应被去除")
         Yunit.Assert(PlainTextClean("`thello`t") = "hello", "首尾制表符应被去除")
@@ -44,6 +51,280 @@ class ClipboardUnitTest {
         Yunit.Assert(PlainTextClean("  中文 测试 ") = "中文 测试", "中文与内部空格应保留")
         Yunit.Assert(PlainTextClean(" 123 ") = "123", "数字串应保留")
         Yunit.Assert(PlainTextClean(" a=b;c ") = "a=b;c", "符号应保留")
+    }
+
+    ; ================= 转义 / 反转义 =================
+    test_转义覆盖四类特殊字符() {
+        Yunit.Assert(ClipEscape("\") = "\\", "单个反斜杠应变两个")
+        Yunit.Assert(ClipEscape("`r") = "\r", "回车应转义为 \\r")
+        Yunit.Assert(ClipEscape("`n") = "\n", "换行应转义为 \\n")
+        Yunit.Assert(ClipEscape("`t") = "\t", "制表符应转义为 \\t")
+    }
+
+    test_转义不重复处理已转义内容() {
+        ; 反斜杠必须最先转，否则 "\r" 这类「原本就长得像转义」的文本会被二次转义
+        Yunit.Assert(ClipEscape("\r") = "\\r", "字面 \\r 应变成反斜杠 + 字母 r，不得被当成 CR")
+        Yunit.Assert(ClipEscape("C:\temp\a.txt") = "C:\\temp\\a.txt", "Windows 路径应逐个反斜杠加倍")
+    }
+
+    test_反转义还原四类特殊字符() {
+        cases := [
+            ["\n", "`n"], ["\r", "`r"], ["\t", "`t"], ["\\", "\"],
+            ["C:\\temp\\a.txt", "C:\temp\a.txt"],
+            ["第一行\n第二行\n", "第一行`n第二行`n"],
+            ["a\tb\rc\nd", "a`tb`rc`nd"],
+        ]
+        for c in cases
+            Yunit.Assert(ClipUnescape(c[1]) = c[2], "反转义应还原: [" c[1] "] -> 实际 [" ClipUnescape(c[1]) "]")
+    }
+
+    test_反转义边界() {
+        Yunit.Assert(ClipUnescape("") = "", "空串应仍为空串")
+        Yunit.Assert(ClipUnescape("abc") = "abc", "无反斜杠时应原样返回（快路径）")
+        Yunit.Assert(ClipUnescape("a\") = "a\", "末尾孤立反斜杠应保留而不是被吞掉")
+        Yunit.Assert(ClipUnescape("a\qb") = "a\qb", "未知转义 \q 应原样保留两个字符")
+        Yunit.Assert(ClipUnescape("中文\q中文") = "中文\q中文", "未知转义不应破坏中文")
+    }
+
+    test_转义反转义往返一致() {
+        samples := ["", "纯文本", "a`tb", "行1`n行2", "行1`r`n行2", "C:\a\b\", "\", "`n", "\q", "混合 `t 换行`n 反斜杠\"]
+        for s in samples
+            Yunit.Assert(ClipUnescape(ClipEscape(s)) = s, "往返应完全一致: [" s "]")
+    }
+
+    ; ================= 落盘记录 =================
+    test_构建记录格式() {
+        rec := ClipBuildRecord(CLIP_TS_TEST, false, "hello")
+        Yunit.Assert(rec = CLIP_TS_TEST "`t0`thello", "未置顶记录的置顶位应为 0")
+        rec2 := ClipBuildRecord(CLIP_TS_TEST, true, "hi")
+        Yunit.Assert(rec2 = CLIP_TS_TEST "`t1`thi", "置顶记录的置顶位应为 1")
+    }
+
+    test_解析记录成功() {
+        pinned := false
+        outText := ""
+        ok := ClipParseRecord(CLIP_TS_TEST "`t0`thello", &pinned, &outText)
+        Yunit.Assert(ok, "合法记录应解析成功")
+        Yunit.Assert(pinned = false, "置顶位 0 应解析为 false")
+        Yunit.Assert(outText = "hello", "正文应正确取出")
+        ok2 := ClipParseRecord(CLIP_TS_TEST "`t1`thi", &pinned, &outText)
+        Yunit.Assert(ok2 && pinned, "置顶位 1 应解析为 true")
+    }
+
+    test_解析记录自动反转义() {
+        ; 记录文本字段里的 \t 是「反斜杠 + t」两个字符，落盘转义，不是真制表符
+        pinned := false
+        outText := ""
+        ok := ClipParseRecord(CLIP_TS_TEST "`t0`t" "a\\b\tc", &pinned, &outText)
+        Yunit.Assert(ok, "含转义的记录应解析成功")
+        Yunit.Assert(outText = "a\b" Chr(9) "c", "正文应反转义为单反斜杠与制表符，实际 [" outText "]")
+    }
+
+    test_解析记录拒绝坏行() {
+        pinned := false
+        outText := ""
+        Yunit.Assert(!ClipParseRecord("", &pinned, &outText), "空行应解析失败")
+        Yunit.Assert(!ClipParseRecord("没有制表符", &pinned, &outText), "缺字段应解析失败")
+        Yunit.Assert(!ClipParseRecord(CLIP_TS_TEST "`thello", &pinned, &outText), "只有 2 段应解析失败")
+        Yunit.Assert(!ClipParseRecord(CLIP_TS_TEST "`t0`ta`tb", &pinned, &outText), "4 段应解析失败")
+        Yunit.Assert(!ClipParseRecord("2026092814300`t0`thello", &pinned, &outText), "13 位时间戳应解析失败")
+        Yunit.Assert(!ClipParseRecord("202609281430000`t0`thello", &pinned, &outText), "15 位时间戳应解析失败")
+        Yunit.Assert(!ClipParseRecord("20260928ABC000`t0`thello", &pinned, &outText), "非数字时间戳应解析失败")
+        Yunit.Assert(!ClipParseRecord(CLIP_TS_TEST "`t2`thello", &pinned, &outText), "置顶位为 2 应解析失败")
+        Yunit.Assert(!ClipParseRecord(CLIP_TS_TEST "`tx`thello", &pinned, &outText), "置顶位非数字应解析失败")
+    }
+
+    test_记录构建解析往返() {
+        samples := ["", "单行", "多`n行文本", "带`t制表符", "C:\\Program Files\\x", "尾随反斜杠\\"]
+        for s in samples {
+            rec := ClipBuildRecord(CLIP_TS_TEST, true, s)
+            pinned := false
+            outText := "脏值"
+            ok := ClipParseRecord(rec, &pinned, &outText)
+            Yunit.Assert(ok && pinned && outText = s, "往返应一致: [" s "] 实际 [" outText "]")
+        }
+    }
+
+    ; ================= 截断 / 预览 =================
+    test_截断() {
+        Yunit.Assert(ClipTruncate("abc", 5) = "abc", "不超长应原样返回")
+        Yunit.Assert(ClipTruncate("abcdef", 5) = "abcde…", "超长应截断并补省略号")
+        Yunit.Assert(ClipTruncate("abcde", 5) = "abcde", "正好等于上限不应补省略号")
+        Yunit.Assert(ClipTruncate("abc", 0) = "", "上限为 0 应返回空串")
+        Yunit.Assert(ClipTruncate("abc", -1) = "", "负上限应返回空串")
+    }
+
+    test_预览折叠控制字符() {
+        Yunit.Assert(ClipPreviewText("a`r`nb", 100) = "a" CLIP_NEWLINE_MARK "b", "CRLF 应折成一个 ↵")
+        Yunit.Assert(ClipPreviewText("a`nb", 100) = "a" CLIP_NEWLINE_MARK "b", "裸 LF 应折成 ↵")
+        Yunit.Assert(ClipPreviewText("a`rb", 100) = "a" CLIP_NEWLINE_MARK "b", "裸 CR 应折成 ↵")
+        Yunit.Assert(ClipPreviewText("a`tb", 100) = "a b", "制表符应折成空格")
+    }
+
+    test_预览不破坏反斜杠() {
+        ; 预览不是落盘格式：反斜杠不该被转义，只做控制字符折叠与截断
+        Yunit.Assert(ClipPreviewText("C:\temp\x", 100) = "C:\temp\x", "反斜杠路径应原样显示")
+    }
+
+    test_预览按宽度截断() {
+        ; 语义是「先折 ↵ 再按宽度截断」，故 ↵ 位于截断范围之外时会被切掉
+        Yunit.Assert(ClipPreviewText("0123456789`n0123456789", 4) = "0123…", "应折完再按宽度截断")
+        Yunit.Assert(ClipPreviewText("ab`ncd", 10) = "ab" CLIP_NEWLINE_MARK "cd", "未超长时 ↵ 应保留")
+    }
+
+    ; ================= 历史项构造 =================
+    test_构造历史项() {
+        it := ClipNewItem(CLIP_TS_TEST, 1, "hello")
+        Yunit.Assert(it.ts = CLIP_TS_TEST, "时间戳应原样保存")
+        Yunit.Assert(it.pinned = true, "置顶标志应转成布尔 true")
+        Yunit.Assert(it.text = "hello", "正文应原样保存")
+        Yunit.Assert(it.truncated = false, "未超长不应打截断标记")
+    }
+
+    test_超长历史项被截断并打标记() {
+        big := ""
+        while StrLen(big) <= CLIP_MAX_ITEM_CHARS
+            big .= "0123456789"
+        it := ClipNewItem(CLIP_TS_TEST, false, big)
+        Yunit.Assert(it.truncated = true, "超长应打截断标记")
+        Yunit.Assert(StrLen(it.text) = CLIP_MAX_ITEM_CHARS, "超长应被截到上限长度")
+    }
+
+    ; ================= 排序 =================
+    test_显示排序置顶在前() {
+        a := ClipNewItem(CLIP_TS_TEST, false, "普通1")
+        b := ClipNewItem(CLIP_TS_TEST, true, "置顶1")
+        c := ClipNewItem(CLIP_TS_TEST, false, "普通2")
+        d := ClipNewItem(CLIP_TS_TEST, true, "置顶2")
+        out := ClipDisplayOrder([a, b, c, d])
+        Yunit.Assert(out.Length = 4, "排序不应丢条目")
+        Yunit.Assert(out[1].text = "置顶1" && out[2].text = "置顶2", "置顶项应聚在最前且保持原相对顺序")
+        Yunit.Assert(out[3].text = "普通1" && out[4].text = "普通2", "普通项应聚在后面且保持原相对顺序")
+    }
+
+    test_显示排序不改动入参数组() {
+        a := ClipNewItem(CLIP_TS_TEST, false, "普通")
+        b := ClipNewItem(CLIP_TS_TEST, true, "置顶")
+        src := [a, b]
+        ClipDisplayOrder(src)
+        Yunit.Assert(src[1].text = "普通", "排序函数不得就地重排入参数组")
+    }
+
+    test_显示排序空数组() {
+        Yunit.Assert(ClipDisplayOrder([]).Length = 0, "空数组排序应仍为空")
+    }
+
+    ; ================= 显示行号 -> 新近下标 换算 =================
+    test_显示下标换算() {
+        ; 新近顺序（ClipItems 的真实排列）：[普通1, 置顶1, 普通2, 置顶2] → 下标 1..4
+        items := []
+        items.Push(ClipNewItem(CLIP_TS_TEST, false, "普通1"))
+        items.Push(ClipNewItem(CLIP_TS_TEST, true, "置顶1"))
+        items.Push(ClipNewItem(CLIP_TS_TEST, false, "普通2"))
+        items.Push(ClipNewItem(CLIP_TS_TEST, true, "置顶2"))
+        ; 显示顺序应为：置顶1(下标2) 置顶2(下标4) 普通1(下标1) 普通2(下标3)
+        Yunit.Assert(ClipDisplayIndex(items, 1) = 2, "显示行 1 应映射到下标 2")
+        Yunit.Assert(ClipDisplayIndex(items, 2) = 4, "显示行 2 应映射到下标 4")
+        Yunit.Assert(ClipDisplayIndex(items, 3) = 1, "显示行 3 应映射到下标 1")
+        Yunit.Assert(ClipDisplayIndex(items, 4) = 3, "显示行 4 应映射到下标 3")
+    }
+
+    test_显示下标与显示排序一致() {
+        ; 钉住不变式：ClipDisplayOrder 的第 row 项，就是 items[ClipDisplayIndex(items, row)]
+        ; 两者必须由同一套分区规则得出，否则删除/置顶会改错条目
+        items := []
+        items.Push(ClipNewItem(CLIP_TS_TEST, false, "a"))
+        items.Push(ClipNewItem(CLIP_TS_TEST, true, "b"))
+        items.Push(ClipNewItem(CLIP_TS_TEST, false, "c"))
+        items.Push(ClipNewItem(CLIP_TS_TEST, true, "d"))
+        items.Push(ClipNewItem(CLIP_TS_TEST, false, "e"))
+        disp := ClipDisplayOrder(items)
+        Yunit.Assert(disp.Length = items.Length, "显示视图不应丢条目")
+        Loop disp.Length {
+            idx := ClipDisplayIndex(items, A_Index)
+            Yunit.Assert(idx >= 1 && idx <= items.Length, "映射出的下标应在范围内")
+            ; 逐字段比对，不做对象身份比较（AHK 的 == 对对象按值比较）
+            Yunit.Assert(items[idx].text = disp[A_Index].text
+                && items[idx].pinned = disp[A_Index].pinned,
+                "显示行 " A_Index " 的映射应指向显示顺序里的同一条")
+        }
+    }
+
+    test_显示下标越界返回零() {
+        items := [ClipNewItem(CLIP_TS_TEST, false, "a")]
+        Yunit.Assert(ClipDisplayIndex(items, 0) = 0, "行号 0 应返回 0")
+        Yunit.Assert(ClipDisplayIndex(items, -3) = 0, "负行号应返回 0")
+        Yunit.Assert(ClipDisplayIndex(items, 2) = 0, "超出条数应返回 0")
+        Yunit.Assert(ClipDisplayIndex([], 1) = 0, "空数组任何行号都应返回 0")
+    }
+
+    test_显示下标全置顶或全普通() {
+        onlyPinned := [ClipNewItem(CLIP_TS_TEST, true, "p1"), ClipNewItem(CLIP_TS_TEST, true, "p2")]
+        Yunit.Assert(ClipDisplayIndex(onlyPinned, 1) = 1 && ClipDisplayIndex(onlyPinned, 2) = 2,
+            "全置顶时应保持原下标")
+        onlyRest := [ClipNewItem(CLIP_TS_TEST, false, "r1"), ClipNewItem(CLIP_TS_TEST, false, "r2")]
+        Yunit.Assert(ClipDisplayIndex(onlyRest, 1) = 1 && ClipDisplayIndex(onlyRest, 2) = 2,
+            "全普通时应保持原下标")
+    }
+
+    ; ================= 条数上限 =================
+    test_上限只裁普通项() {
+        items := []
+        Loop 5
+            items.Push(ClipNewItem(CLIP_TS_TEST, false, "普通" A_Index))
+        items.Push(ClipNewItem(CLIP_TS_TEST, true, "置顶"))
+        ; 与 ClipNormalize 同一条流水线：直接在「新→旧」新近顺序上裁剪。
+        ; 普通项在新近顺序里天然最新在前，故「留前 limit 条」= 留最新 limit 条
+        out := ClipApplyLimit(items, 2)
+        Yunit.Assert(out.Length = 3, "2 条普通 + 1 条置顶应剩 3 条")
+        Yunit.Assert(out[1].text = "普通1" && out[2].text = "普通2", "普通项应保留最新的两条")
+        Yunit.Assert(out[3].text = "置顶", "置顶项应始终保留")
+    }
+
+    test_上限函数自身不排序() {
+        ; 不变式：ClipApplyLimit 只裁剪、不重排
+        ; （ClipNormalize 直接在 ClipItems 的新近顺序上调用它，不要再叠 ClipDisplayOrder）
+        items := [ClipNewItem(CLIP_TS_TEST, false, "普通"), ClipNewItem(CLIP_TS_TEST, true, "置顶")]
+        out := ClipApplyLimit(items, 5)
+        Yunit.Assert(out[1].text = "普通" && out[2].text = "置顶", "ClipApplyLimit 不应自行重排")
+    }
+
+    test_上限保留最新的() {
+        items := []
+        Loop 5
+            items.Push(ClipNewItem(CLIP_TS_TEST, false, "第" A_Index "条"))
+        out := ClipApplyLimit(items, 3)
+        Yunit.Assert(out.Length = 3, "应只留 3 条")
+        Yunit.Assert(out[1].text = "第1条" && out[2].text = "第2条" && out[3].text = "第3条",
+            "数组已按新→旧排列，应保留最前面的三条")
+    }
+
+    test_上限非法值夹取到一() {
+        items := [ClipNewItem(CLIP_TS_TEST, false, "a"), ClipNewItem(CLIP_TS_TEST, false, "b")]
+        Yunit.Assert(ClipApplyLimit(items, 0).Length = 1, "上限 0 应夹取为 1")
+        Yunit.Assert(ClipApplyLimit(items, -5).Length = 1, "负上限应夹取为 1")
+    }
+
+    test_上限不小于实际条数() {
+        items := [ClipNewItem(CLIP_TS_TEST, false, "a")]
+        out := ClipApplyLimit(items, 100)
+        Yunit.Assert(out.Length = 1, "上限远大于条数时应原样保留")
+    }
+
+    ; ================= 组合场景 =================
+    test_多置顶项全部越过上限() {
+        items := []
+        Loop 4
+            items.Push(ClipNewItem(CLIP_TS_TEST, true, "置顶" A_Index))
+        Loop 6
+            items.Push(ClipNewItem(CLIP_TS_TEST, false, "普通" A_Index))
+        ; ClipNormalize 的真实流水线：直接在新近顺序上裁剪，再派生显示顺序
+        out := ClipApplyLimit(items, 2)
+        Yunit.Assert(out.Length = 6, "4 条置顶 + 2 条普通 应剩 6 条")
+        Yunit.Assert(ClipDisplayOrder(out)[1].text = "置顶1"
+            && ClipDisplayOrder(out)[4].text = "置顶4", "显示视图里置顶项应排在最前")
+        Yunit.Assert(ClipDisplayOrder(out)[5].text = "普通1"
+            && ClipDisplayOrder(out)[6].text = "普通2", "普通项应只留最新两条")
     }
 }
 

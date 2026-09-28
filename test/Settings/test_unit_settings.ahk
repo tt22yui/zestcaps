@@ -31,7 +31,7 @@ DEBUG_LOG_ENABLED := false     ; 屏蔽日志写入
 #Include "..\..\src\Updater\Updater.ahk"
 ; 按 Main.ahk 的真实顺序补齐 Clipboard / Screenshot（Gdip 由 Screenshot 链式引入）：
 ; 一是让本测试运行在真实环境（含 Gdip 库），
-; 二是避免 Hotkeys.ahk 里对 PastePlain/SelectRegionToCapture 的跨模块误报告警
+; 二是避免 Hotkeys.ahk 里对 ClipboardListToggle/SelectRegionToCapture 的跨模块误报告警
 #Include "..\..\src\Clipboard\Clipboard.ahk"
 #Include "..\..\src\Screenshot\Screenshot.ahk"
 #Include "..\..\src\Common\Gdip_All_v2.ahk"   ; 显式引入 Gdip（验证它不再覆盖内置 IsNumber/IsInteger）

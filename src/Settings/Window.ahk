@@ -35,7 +35,7 @@ OpenSettings() {
     ; ---- 页签外：底部按钮 ----
     tabCtl.UseTab()    ; 回到页签外，底部按钮不受页签切换影响
     btnSave := settingsGui.Add("Button", "x210 y264 w116 h28", "保存并重启")
-    btnSave.OnEvent("Click", (*) => SaveSettings(settingsGui, c.cbIndicator.Value, c.cbPaste.Value, c.cbScreenshot.Value, c.cbStartup.Value, c.cbSplash.Value, c.cbDesktopShortcut.Value, c.cbAutoUpdate.Value, c.editPasteKey, c.editShotKey, c.rbCheck.Value, c.editKeepDays, c.editTimeHour, c.editTimeMin, c.cbAutoReset.Value, c.editResetSecs))
+    btnSave.OnEvent("Click", (*) => SaveSettings(settingsGui, c.cbIndicator.Value, c.cbPaste.Value, c.cbScreenshot.Value, c.cbStartup.Value, c.cbSplash.Value, c.cbDesktopShortcut.Value, c.cbAutoUpdate.Value, c.editPasteKey, c.editShotKey, c.rbCheck.Value, c.editKeepDays, c.editTimeHour, c.editTimeMin, c.cbAutoReset.Value, c.editResetSecs, c.editClipLimit))
     btnCancel := settingsGui.Add("Button", "x326 y264 w56 h28", "取消")
     btnCancel.OnEvent("Click", (*) => CloseSettings(settingsGui))
 
@@ -80,16 +80,23 @@ _SettingsBuildIndicator(gui, tabCtl, c) {
     c.cbIndicator.OnEvent("Click", (*) => _ToggleAutoResetEnabled(c.cbIndicator.Value, c.cbAutoReset, c.editResetSecs, c.uddResetSecs))
 }
 
-; ---- 剪贴板页：纯文本粘贴（开关 + 跟随页签的快捷键文本框）----
+; ---- 剪贴板页：历史列表（开关 + 快捷键 + 保留条数）----
 _SettingsBuildClipboard(gui, tabCtl, c) {
-    global PastePlainEnabled, PastePlainKey, HOTKEY_FORMAT_HINT
+    global ClipboardListEnabled, ClipListKey, HOTKEY_FORMAT_HINT
+    global CLIP_LIMIT_MIN, CLIP_LIMIT_MAX
     tabCtl.UseTab(3)
-    gui.Add("GroupBox", "x28 y40 w332 h116", "功能开关")
-    c.cbPaste := gui.Add("CheckBox", "x44 y64 w306", "纯文本粘贴")
-    c.cbPaste.Value := PastePlainEnabled
+    gui.Add("GroupBox", "x28 y40 w332 h136", "功能开关")
+    c.cbPaste := gui.Add("CheckBox", "x44 y64 w306", "剪贴板历史列表")
+    c.cbPaste.Value := ClipboardListEnabled
     gui.Add("Text", "x44 y96 w64 h20", "快捷键")
-    c.editPasteKey := gui.Add("Edit", "x110 y92 w208 h22", PastePlainKey)
-    gui.Add("Text", "x44 y164 w312 h20", HOTKEY_FORMAT_HINT)
+    c.editPasteKey := gui.Add("Edit", "x110 y92 w208 h22", ClipListKey)
+    ; 保留条数：可编辑下拉（常用档位可点选，也允许直接键入区间内任意值）
+    gui.Add("Text", "x44 y128 w64 h20", "保留条数")
+    c.editClipLimit := gui.Add("ComboBox", "x110 y124 w64", ["5", "10", "20", "30", "50", "100"])
+    c.editClipLimit.Text := Format("{}", ClipListLimit)
+    ; 置顶项不计入该上限（属收藏、永久保留），提示语据此说明
+    gui.Add("Text", "x44 y156 w312 h20", "普通历史条数（置顶项不计入，范围 " CLIP_LIMIT_MIN "-" CLIP_LIMIT_MAX "）")
+    gui.Add("Text", "x44 y182 w312 h20", HOTKEY_FORMAT_HINT)
 }
 
 ; ---- 截图页：区域截图（开关 + 跟随页签的快捷键文本框）----

@@ -14,7 +14,7 @@ if FileExist(resultFile)
     try FileDelete(resultFile)
 
 ; 按 Main.ahk 的真实加载顺序引入（含 Gdip 链），避免独立加载时的跨模块静态告警
-; （DebugLog / PastePlain / SelectRegionToCapture / SetStartup / SetDesktopShortcut 等）
+; （DebugLog / ClipboardListToggle / SelectRegionToCapture / SetStartup / SetDesktopShortcut 等）
 #Include "..\..\src\Config\Config.ahk"
 DEBUG_LOG_ENABLED := false                 ; 屏蔽日志写入
 #Include "..\..\src\DebugLog\DebugLog.ahk"

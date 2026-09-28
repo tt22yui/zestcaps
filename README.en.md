@@ -6,11 +6,11 @@
 
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-A macOS-style CapsLock input method switching tool: short-press to toggle between Chinese and English, long-press to toggle CapsLock. It also bundles everyday utilities such as an input state indicator, plain-text paste, and region screenshot. Built with AutoHotkey v2, portable and no installation required.
+A macOS-style CapsLock input method switching tool: short-press to toggle between Chinese and English, long-press to toggle CapsLock. It also bundles everyday utilities such as an input state indicator, clipboard history, and region screenshot. Built with AutoHotkey v2, portable and no installation required.
 
 ## Background
 
-The CapsLock-based input method switching on macOS has always been a great experience, but there was no good equivalent on Windows. So I built this CapsLock input switching tool with the help of AI, and packed in handy daily utilities such as screenshot and plain-text paste.
+The CapsLock-based input method switching on macOS has always been a great experience, but there was no good equivalent on Windows. So I built this CapsLock input switching tool with the help of AI, and packed in handy daily utilities such as screenshot and clipboard history.
 
 ## Features
 
@@ -27,9 +27,14 @@ The CapsLock-based input method switching on macOS has always been a great exper
 - State caching + repaint only on change, flicker-free and low resource usage
 - Toggleable in the settings window
 
-### 3. Plain-Text Paste (Ctrl+Shift+V)
+### 3. Clipboard History (Ctrl+Shift+V)
 
-- Automatically strips clipboard formatting and leading/trailing whitespace on paste
+- Press the hotkey to pop up the clipboard history window next to the cursor (10 rows by default, scrollable when longer); **clicking a row pastes it as-is** (original format) back into the previous window
+- Each row also offers two buttons: "paste as plain text" (strips formatting and leading/trailing whitespace) and "edit" (rewrite in place; clearing the content deletes the entry)
+- Supports **pinning favorites**: pinned entries always stay on top, are excluded from the item limit, and are kept forever
+- History is **stored as plain text** (at `src\Data\clipboard.txt` for source runs, UTF-8 without BOM) and restored across restarts
+- The item limit defaults to 10 and is adjustable in the settings window (5–100); duplicates are automatically "moved to the top" instead of added again
+- Text only; the window supports `↑`/`↓`/`PgUp`/`PgDn`/`Home`/`End` and the wheel to browse, and closes on `Esc` or focus loss
 - Toggleable in the settings window
 
 ### 4. Region Screenshot (F1)
@@ -100,8 +105,11 @@ src\
 ├── InputSwitch\
 │   └── CapsLock.ahk    CapsLock behavior (short/long press dispatch, modifier release)
 ├── Clipboard\
-│   ├── Clipboard.ahk   Clipboard module entry (plain-text paste)
-│   └── PastePlain.ahk  Plain-text paste (default Ctrl+Shift+V, configurable)
+│   ├── Clipboard.ahk   Clipboard module entry (includes the files below in order)
+│   ├── Text.ahk        Pure-function layer (clean/escape/record codec/preview/order/limit)
+│   ├── Store.ahk       Persistence layer (plain-text store, debounced writes, flush on exit)
+│   ├── History.ahk     Data layer (capture/dedupe/pin/edit, no UI)
+│   └── ListUI.ahk      Clipboard history window (control pool + inline buttons + edit mode)
 ├── RecycleBin\
 │   └── RecycleBin.ahk  Scheduled recycle bin cleanup (keep N days, daily fixed time)
 ├── Hotkeys\
@@ -118,7 +126,8 @@ src\
 │       ├── Overlay.ahk     Shared overlay component (mask cut-out + 4 borders)
 │       └── ToolbarUI.ahk   Shared toolbar component (color swatches / flat buttons / hover)
 ├── Common\
-│   └── Gdip_All_v2.ahk Gdip library (screenshot/splash; the only third-party dependency)
+│   ├── Gdip_All_v2.ahk Gdip library (screenshot/splash; the only third-party dependency)
+│   └── Monitor.ahk     Monitor/work-area queries (shared by screenshot and the clipboard window)
 └── TrayMenu\
     └── TrayMenu.ahk    Tray menu initialization (settings / restart / exit)
 build.bat               Build script (outputs output\zestcaps_v<version>.exe)
@@ -129,16 +138,18 @@ build.bat               Build script (outputs output\zestcaps_v<version>.exe)
 ## Configuration
 
 - `config.ini`: feature toggles and configurable hotkeys
-  - Initial feature toggle states, written back automatically when saving in the settings window (note the sections: `IndicatorEnabled` lives in `[Indicator]`, the rest in `[Features]`, recycle bin params in `[RecycleBin]`):
+  - Initial feature toggle states, written back automatically when saving in the settings window (note the sections: `IndicatorEnabled` lives in `[Indicator]`, the rest in `[Features]`, while recycle bin and clipboard params have their own sections):
     - `[Indicator]`: `IndicatorEnabled`
-    - `[Features]`: `PastePlainEnabled`, `ScreenshotEnabled`, `SplashEnabled`, `StartupEnabled`, `DesktopShortcutEnabled`, `RecycleBinEnabled`, `AutoUpdateEnabled`
+    - `[Features]`: `ClipboardListEnabled`, `ScreenshotEnabled`, `SplashEnabled`, `StartupEnabled`, `DesktopShortcutEnabled`, `RecycleBinEnabled`, `AutoUpdateEnabled`
+    - `[Clipboard]`: `Limit` (clipboard history item limit, 5–100, applies to regular history only)
     - `[RecycleBin]`: `KeepDays` (retention days), `Time` (daily execution time `HH:mm`)
-  - Configurable hotkeys (`[Hotkeys]` section: `PastePlain`, `Screenshot`), fill in AHK-native format directly in the settings window "hotkeys" text boxes (e.g. `^v`, `F1`); effective after save & restart
+  - Configurable hotkeys (`[Hotkeys]` section: `ClipList`, `Screenshot`), fill in AHK-native format directly in the settings window "hotkeys" text boxes (e.g. `^v`, `F1`); effective after save & restart
 - `src\Config\Config.ahk`: remaining hardcoded parameters
   - Menu text (`MENU_TITLE`, `MENU_SETTINGS`, `MENU_RESTART`, `MENU_EXIT`)
   - Indicator text/colors/size/offset/font (`IND_*`)
   - CapsLock short/long press thresholds (`CAPS_*`)
   - Recycle bin retention days / execution time (`RB_*`, `RecycleBinKeepDays`, `RecycleBinTime`)
+  - Clipboard history limit range and store path (`CLIP_LIMIT_*`, `CLIP_MAX_ITEM_CHARS`, `CLIP_STORE_*`, `ClipListLimit`)
   - Splash size/duration/colors (`SPLASH_*`)
   - Screenshot / selection / annotation-editor parameters (`SCREENSHOT_FILENAME`, `SEL_*`, `EDIT_*`, `SCREENSHOT_TIMEOUT_MS`, etc.)
 

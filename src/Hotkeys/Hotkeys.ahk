@@ -3,21 +3,22 @@
 ; 配置存 config.ini 的 [Hotkeys] 段（AHK 原生热键串，如 ^v / F1 / ^+f）
 ; 设置窗口「快捷键」文本框直接填写 AHK 原生格式 → 写回 ini → 重启生效（见 Settings.ahk）
 ; 当前可配置热键：
-;   PastePlainKey —— 纯文本粘贴（默认 ^+v = Ctrl+Shift+V）
+;   ClipListKey    —— 剪贴板列表（默认 ^+v = Ctrl+Shift+V）
 ;   ScreenshotKey —— 区域截图（默认 F1）
 ; ==================================================================
 
 ; ----- 默认热键（内置兜底：ini 缺失/非法时回退） -----
-PASTE_PLAIN_KEY_DEFAULT := "^+v"  ; 纯文本粘贴默认：Ctrl+Shift+V
+CLIP_LIST_KEY_DEFAULT := "^+v"  ; 剪贴板列表默认：Ctrl+Shift+V
 SCREENSHOT_KEY_DEFAULT := "F1"    ; 区域截图默认：F1
 HOTKEY_RESERVED        := "CapsLock"   ; 固定热键，禁止配置为其他功能（保护 Main.ahk 的 CapsLock::）
 
 ; ----- 从 config.ini 读取当前热键（无配置项时用默认值） -----
-PastePlainKey := IniRead(CONFIG_FILE, "Hotkeys", "PastePlain", PASTE_PLAIN_KEY_DEFAULT)
+; 读 ClipList：老配置里的 PastePlain 键位就此失效（该功能已并入列表，行内「纯文本」按钮承接）
+ClipListKey    := IniRead(CONFIG_FILE, "Hotkeys", "ClipList", CLIP_LIST_KEY_DEFAULT)
 ScreenshotKey := IniRead(CONFIG_FILE, "Hotkeys", "Screenshot", SCREENSHOT_KEY_DEFAULT)
 ; 启动校验：非法热键回退默认，避免注册时报错
-if !IsValidHotkey(PastePlainKey)
-    PastePlainKey := PASTE_PLAIN_KEY_DEFAULT
+if !IsValidHotkey(ClipListKey)
+    ClipListKey := CLIP_LIST_KEY_DEFAULT
 if !IsValidHotkey(ScreenshotKey)
     ScreenshotKey := SCREENSHOT_KEY_DEFAULT
 
@@ -28,12 +29,18 @@ if !IsValidHotkey(ScreenshotKey)
 ; 注册失败（如被系统/其他程序占用）仅记日志，不中断启动
 ; ==================================================================
 RegisterCustomHotkeys() {
-    global ScreenshotEnabled
-    ; AHK v2 约定：Hotkey 回调必须能接收热键名参数，0 参数函数（如 PastePlain/SelectRegionToCapture）
-    ; 需用变参闭包 `(*) => 函数()` 包裹，否则抛 "Invalid callback function" 导致注册静默失败
-    try Hotkey(PastePlainKey, (*) => PastePlain(), "On")
-    catch as err
-        DebugLog("快捷键注册失败: " PastePlainKey " → " err.Message)
+    global ClipboardListEnabled, ScreenshotEnabled
+    ; AHK v2 约定：Hotkey 回调必须能接收热键名参数，0 参数函数（如 ClipboardListToggle /
+    ; SelectRegionToCapture）需用变参闭包 `(*) => 函数()` 包裹，否则抛
+    ; "Invalid callback function" 导致注册静默失败
+    ; 剪贴板列表功能关闭时不注册热键：不注册即恢复系统/应用原生行为，
+    ; 注册着等于把该键吞掉（同截图功能关闭时的处理）
+    if ClipboardListEnabled {
+        try Hotkey(ClipListKey, (*) => ClipboardListToggle(), "On")
+        catch as clipErr
+            DebugLog("快捷键注册失败: " ClipListKey " → " clipErr.Message)
+    } else
+        DebugLog("剪贴板列表功能已关闭，跳过注册快捷键 " ClipListKey)
     ; 截图功能关闭时不注册热键：SelectRegionToCapture 会直接 return（不透传），
     ; 注册着等于把该键吞掉（F1 在游戏/帮助里按不动）；不注册即恢复系统/应用原生行为
     if ScreenshotEnabled {

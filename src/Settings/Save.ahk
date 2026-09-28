@@ -35,12 +35,26 @@ ReadRBTime(hourEdit, minEdit) {
 ; editPasteKey/editShotKey：两个快捷键文本框（AHK 原生格式，如 ^v / F1）
 ; rbOn / editKeepDays / editTimeHour / editTimeMin：回收站页开关、保留天数、每日清空时刻（时/分两个 UpDown 编辑框）
 ; autoResetOn / editResetSecs：指示器页「空闲自动复位到英文」开关与空闲秒数
-SaveSettings(GuiObj, IndicatorOn, PasteOn, ScreenshotOn, StartupOn, SplashOn, DesktopShortcutOn, AutoUpdateOn, editPasteKey, editShotKey, rbOn, editKeepDays, editTimeHour, editTimeMin, autoResetOn, editResetSecs) {
+; editClipLimit：剪贴板页「普通历史条数」可编辑下拉（置顶项属收藏，不计入该上限）
+SaveSettings(GuiObj, IndicatorOn, PasteOn, ScreenshotOn, StartupOn, SplashOn, DesktopShortcutOn, AutoUpdateOn, editPasteKey, editShotKey, rbOn, editKeepDays, editTimeHour, editTimeMin, autoResetOn, editResetSecs, editClipLimit) {
     global CONFIG_FILE
+    global CLIP_LIMIT_MIN, CLIP_LIMIT_MAX
     ; 快捷键冲突校验（非法 / CapsLock / 两功能相同均在此拦截）
-    err := ValidateHotkeyPair(editPasteKey.Value, editShotKey.Value, "纯文本粘贴", "区域截图")
+    err := ValidateHotkeyPair(editPasteKey.Value, editShotKey.Value, "剪贴板列表", "区域截图")
     if err != "" {
         MsgBox err, "设置", "IconX"
+        return
+    }
+    ; 剪贴板条数校验：非数字 / 越界都在保存前拦下并明确提示，而不是静默改成别的值
+    ; 归一化先行：中文输入法下很容易把 ０９ 这种全角数字打进框里
+    clipLimit := NormalizeDigits(editClipLimit.Text)
+    if !IsIntText(clipLimit) {
+        MsgBox "历史条数需填写 " CLIP_LIMIT_MIN "-" CLIP_LIMIT_MAX " 之间的整数。", "设置", "IconX"
+        return
+    }
+    clipLimit := Integer(clipLimit)
+    if (clipLimit < CLIP_LIMIT_MIN || clipLimit > CLIP_LIMIT_MAX) {
+        MsgBox "历史条数需在 " CLIP_LIMIT_MIN "-" CLIP_LIMIT_MAX " 之间（当前 " clipLimit "）。", "设置", "IconX"
         return
     }
     ; 回收站参数校验（清空时刻格式与范围 / 保留天数合法性）+ 自动复位空闲秒数校验
@@ -59,7 +73,7 @@ SaveSettings(GuiObj, IndicatorOn, PasteOn, ScreenshotOn, StartupOn, SplashOn, De
     }
     try {
         IniWrite (IndicatorOn ? 1 : 0), CONFIG_FILE, "Indicator", "IndicatorEnabled"
-        IniWrite (PasteOn ? 1 : 0), CONFIG_FILE, "Features", "PastePlainEnabled"
+        IniWrite (PasteOn ? 1 : 0), CONFIG_FILE, "Features", "ClipboardListEnabled"
         IniWrite (ScreenshotOn ? 1 : 0), CONFIG_FILE, "Features", "ScreenshotEnabled"
         IniWrite (StartupOn ? 1 : 0), CONFIG_FILE, "Features", "StartupEnabled"
         IniWrite (DesktopShortcutOn ? 1 : 0), CONFIG_FILE, "Features", "DesktopShortcutEnabled"
@@ -72,8 +86,10 @@ SaveSettings(GuiObj, IndicatorOn, PasteOn, ScreenshotOn, StartupOn, SplashOn, De
         IniWrite ReadRBTime(editTimeHour, editTimeMin), CONFIG_FILE, "RecycleBin", "Time"
         ; 自动复位空闲秒数写回（重启后由 Config.ahk 读取并夹取到合法区间）
         IniWrite Integer(NormalizeDigits(editResetSecs.Text)), CONFIG_FILE, "AutoReset", "IdleSeconds"
+        ; 剪贴板普通历史条数写回（重启后由 Config.ahk 读取并夹取到合法区间）
+        IniWrite clipLimit, CONFIG_FILE, "Clipboard", "Limit"
         ; 快捷键配置写回（重启后由 Hotkeys.ahk 读取并动态注册）
-        IniWrite editPasteKey.Value, CONFIG_FILE, "Hotkeys", "PastePlain"
+        IniWrite editPasteKey.Value, CONFIG_FILE, "Hotkeys", "ClipList"
         IniWrite editShotKey.Value, CONFIG_FILE, "Hotkeys", "Screenshot"
         ; 同步开机启动快捷方式（config.ini 状态与系统启动项保持一致）
         SetStartup(StartupOn)

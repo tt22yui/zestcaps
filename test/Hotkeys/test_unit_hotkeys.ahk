@@ -21,10 +21,10 @@
 
 class HotkeysUnitTest {
     test_当前配置热键有效() {
-        Yunit.Assert(PastePlainKey != "" && ScreenshotKey != "", "当前热键不应为空")
-        Yunit.Assert(IsValidHotkey(PastePlainKey), "PastePlainKey 应合法，实际: [" PastePlainKey "]")
+        Yunit.Assert(ClipListKey != "" && ScreenshotKey != "", "当前热键不应为空")
+        Yunit.Assert(IsValidHotkey(ClipListKey), "ClipListKey 应合法，实际: [" ClipListKey "]")
         Yunit.Assert(IsValidHotkey(ScreenshotKey), "ScreenshotKey 应合法，实际: [" ScreenshotKey "]")
-        Yunit.Assert(PastePlainKey != ScreenshotKey, "两功能热键不应相同")
+        Yunit.Assert(ClipListKey != ScreenshotKey, "两功能热键不应相同")
     }
 
     test_IsValidHotkey合法键() {
