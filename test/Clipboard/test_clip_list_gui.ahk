@@ -4,11 +4,13 @@
 ;   - InitClipboardHistory 启动链路（载入落盘 + 注册监听）不抛异常
 ;   - 浮窗渲染：空历史占位、每行 4 个控件（行背景 + 置顶 + 纯文本 + 编辑）
 ;   - 行内 Tag 定位：行号 -> 行背景文字（验证「显示行号 == 存储下标」的不变式）
-;   - 置顶 / 取消置顶、编辑提交、空文本保存即删除、行号失效保护
 ;   - 行内序号前缀、按像素宽度截断的长文本预览（不是按字符数）
+;   - 置顶 / 取消置顶、编辑提交（鼠标点底部「取消 / 保存 / 保存并粘贴」+ 键盘提交）、
+;     空文本保存即删除、行号失效保护
 ;   - 键盘选中模型：↑ ↓ PgUp PgDn Home End 移动「选中项」本身（不是在滚动视图），
 ;     且选中项恒落在可见窗口内；滚轮只滚动视图并把选中项带到边界
 ;   - 行内三个按钮与整行的「真实 Click 事件链路」（回归：Click 回调误写成 ByRef 形参）
+;   - 失焦自动关闭必须区分「焦点在浮窗内部迁移」（回归：一进编辑态就自杀）
 ;   - 浮窗落位：落在输入法指示器的位置、开启期间抑制指示器（关掉恢复）、不越出工作区
 ;     （回归：物理/逻辑像素混用）
 ;   - 落盘往返：含制表符/换行/反斜杠的文本经 写盘 -> 读回 完全一致
@@ -178,6 +180,11 @@ HitProcName(hwnd) {
         return "(未知)"
 }
 
+; 模拟光标移到某控件上：WM_MOUSEMOVE 必须 PostMessage（走消息队列）才会被 OnMessage 拦到
+HoverTipAt(hwnd) {
+    DllCall("PostMessage", "ptr", hwnd, "uint", 0x200, "uptr", 0, "ptr", (4 | (4 << 16)))
+    Sleep 80
+}
 
 ; 控件在屏幕上的矩形（像素）
 CtrlRect(hwnd) {
@@ -256,6 +263,8 @@ CommitEdit(text) {
 
 RunChecks() {
     global ClipItems, ClipGui, ClipScroll, ClipSel, ClipEditing, ClipEditBox, ClipListLimit, ClipRows, ClipHoverRow
+    global ClipEditBtnSave, ClipEditBtnSavePaste, ClipEditBtnCancel
+    global ClipEditHead, ClipEditCount, ClipHoverTip
     global IndicatorCaptureSuppress, IndicatorCaptureSuppressCount
     global ClipAnchorX, ClipAnchorY
 
@@ -300,12 +309,134 @@ RunChecks() {
     ClipListEnterEdit(1)
     Check(ClipEditing, "应进入编辑态")
     Check(ClipEditBox.Visible, "编辑态应显示多行 Edit 控件")
-    ; 编辑态下整窗切成输入框：行与占位全部隐藏，只留输入框 + 提示条 = 2 个可见控件
-    Check(CountVisible(ClipGui) = 2, "编辑态应只剩输入框与提示条，实际 " CountVisible(ClipGui))
-    CommitEdit("改过的内容")
-    Check(!ClipEditing, "提交后应退出编辑态")
-    Check(ClipGetTextByDisplay(1) = "改过的内容", "提交后文本应已更新，实际 [" ClipGetTextByDisplay(1) "]")
+    ; 编辑态下整窗切成：标题条（左说明 + 右字数）+ 输入卡片 + 底部操作条（提示 + 三个按钮）= 7 个可见控件
+    ; 回归：早期底部只有一行 dim 文字「Ctrl+Enter 保存」，没有任何可点的入口，
+    ;   拿鼠标操作的用户找不到「保存」（键盘快捷键不能是唯一的保存方式）
+    Check(CountVisible(ClipGui) = 7, "编辑态应只剩标题条 / 输入卡片 / 操作条，实际 " CountVisible(ClipGui))
+    Check(ClipEditHead.Visible && ClipEditCount.Visible && ClipEditTip.Visible
+        && ClipEditBtnSave.Visible && ClipEditBtnSavePaste.Visible && ClipEditBtnCancel.Visible,
+        "编辑态应显示标题条与「取消 / 保存 / 保存并粘贴」按钮")
+    Check(ClipEditHead.Text = "编辑 · 第 1 条", "标题条应写明正在编辑第几条，实际 [" ClipEditHead.Text "]")
+    Check(ClipEditCount.Text = StrLen(ClipEditBox.Value) " 字",
+        "标题条应显示实时字数，实际 [" ClipEditCount.Text "]")
+    Check(ClipEditBtnCancel.Text = "取消" && ClipEditBtnSave.Text = "保存" && ClipEditBtnSavePaste.Text = "保存并粘贴",
+        "三个按钮都应带文字标签")
+    ; 回归：输入框必须占满卡片高度。曾用 `r8` 指定高度，而 AHK 的 Edit 里 R 会**覆盖 H** ——
+    ;   控件只按 8 行文字高（≈150 物理像素），窗口却按整块高，输入框下方留出一大片空白
+    boxR := CtrlRect(ClipEditBox.Hwnd)
+    boxHpx := CLIP_EDIT_BOX_H * A_ScreenDPI / 96
+    Check(Abs(boxR.h - boxHpx) <= 3, "编辑框高度应为 CLIP_EDIT_BOX_H（实际 " boxR.h "，期望 " boxHpx "）")
+    winR := CtrlRect(ClipGui.Hwnd)
+    padPx := CLIP_EDIT_PAD * A_ScreenDPI / 96
+    Check(Abs(boxR.x - winR.x - padPx) <= 2 && Abs((winR.x + winR.w) - (boxR.x + boxR.w) - padPx) <= 2,
+        "输入卡片左右应各留 " padPx " 物理像素（左 " (boxR.x - winR.x) "／右 "
+        ((winR.x + winR.w) - (boxR.x + boxR.w)) "）")
+    headR := CtrlRect(ClipEditHead.Hwnd)
+    countR := CtrlRect(ClipEditCount.Hwnd)
+    tipR := CtrlRect(ClipEditTip.Hwnd)
+    Check(Abs(headR.h - CLIP_EDIT_HEAD_H * A_ScreenDPI / 96) <= 2,
+        "标题条高度应为 " CLIP_EDIT_HEAD_H " 逻辑像素（实际 " headR.h "）")
+    Check(!RectsIntersect(headR, countR), "标题条左右两块不得重叠")
+    Check(Abs(tipR.y - (boxR.y + boxR.h) - CLIP_EDIT_GAP * A_ScreenDPI / 96) <= 2,
+        "输入卡片与操作条之间应留 CLIP_EDIT_GAP，实际 " (tipR.y - (boxR.y + boxR.h)))
+    ; 输入卡片是「平板」：既不要系统滚动条、也不要客户区边框 —— 这两样本机都按经典（未主题化）
+    ;   样式绘制，深色界面里就是一条亮白滚动条 + 一圈浅色边框
+    boxStyle := DllCall("GetWindowLongPtr", "ptr", ClipEditBox.Hwnd, "int", -16, "ptr")
+    boxExStyle := DllCall("GetWindowLongPtr", "ptr", ClipEditBox.Hwnd, "int", -20, "ptr")
+    Check(!(boxStyle & 0x00200000), "输入框不应带系统滚动条（WS_VSCROLL）")
+    Check(!(boxExStyle & 0x00000200), "输入框不应带客户区边框（WS_EX_CLIENTEDGE）")
+    ; 文本四周留白：EM_SETMARGINS（0xD3）只管左右，上下留不出来（首行顶在卡片上缘），得靠
+    ;   EM_SETRECT（0xB3）设「排版矩形」。⚠️ 该矩形的坐标**不随 A_ScreenDPI 缩放**：本进程 DPI 感知，
+    ;   Add(...) 的 w/h 由 AHK 按 A_ScreenDPI/96 放大，而消息里的坐标就是物理像素 —— 断言同口径换算
+    fmtR := Buffer(16)
+    SendMessage(0x00B2, 0, fmtR.Ptr, ClipEditBox)
+    cliR := Buffer(16)
+    DllCall("GetClientRect", "ptr", ClipEditBox.Hwnd, "ptr", cliR)
+    padXPx := Round(CLIP_TEXT_PAD_X * A_ScreenDPI / 96)
+    padYPx := Round(CLIP_TEXT_PAD_Y * A_ScreenDPI / 96)
+    Check(NumGet(fmtR, 0, "int") = padXPx && NumGet(fmtR, 4, "int") = padYPx
+        && NumGet(fmtR, 8, "int") = NumGet(cliR, 8, "int") - padXPx
+        && NumGet(fmtR, 12, "int") = NumGet(cliR, 12, "int") - padYPx,
+        "输入框排版矩形应四周留白 " padXPx "/" padYPx " 物理像素（实际 "
+        NumGet(fmtR, 0, "int") "," NumGet(fmtR, 4, "int") "," NumGet(fmtR, 8, "int") ","
+        NumGet(fmtR, 12, "int") "；客户区 " NumGet(cliR, 8, "int") "x" NumGet(cliR, 12, "int") "）")
+    ; 进入编辑态时光标应落在开头、且没有「全选」（否则接着输入会把整条内容替换掉）
+    selS := Buffer(4)
+    selE := Buffer(4)
+    SendMessage(0x00B0, selS.Ptr, selE.Ptr, ClipEditBox)
+    Check(NumGet(selS, "int") = 0 && NumGet(selE, "int") = 0,
+        "进入编辑态应把光标放到开头并清掉全选（实际选 " NumGet(selS, "int") "–" NumGet(selE, "int") "）")
+    ; 三个按钮横向互不重叠（越窄越容易踩：物理像素换算会四舍五入）
+    cancelR := CtrlRect(ClipEditBtnCancel.Hwnd)
+    saveR := CtrlRect(ClipEditBtnSave.Hwnd)
+    savePasteR := CtrlRect(ClipEditBtnSavePaste.Hwnd)
+    Check(!RectsIntersect(tipR, cancelR) && !RectsIntersect(cancelR, saveR) && !RectsIntersect(saveR, savePasteR),
+        "编辑态操作条四个控件不得互相重叠（提示 " tipR.x "," tipR.w " / 取消 " cancelR.x "," cancelR.w
+        " / 保存 " saveR.x "," saveR.w " / 保存并粘贴 " savePasteR.x "," savePasteR.w "）")
+    Check(tipR.x < cancelR.x && cancelR.x < saveR.x && saveR.x < savePasteR.x,
+        "操作条应由左到右依次为 提示 / 取消 / 保存 / 保存并粘贴（主操作靠右）")
+    Check(Abs((savePasteR.x + savePasteR.w) - (boxR.x + boxR.w)) <= 2,
+        "操作条右缘应与输入卡片右缘对齐（" (savePasteR.x + savePasteR.w) " vs " (boxR.x + boxR.w) "）")
+    ; 悬停反馈：光标移到操作条按钮上要把它点亮（列表态整行高亮那套的编辑态版本）
+    HoverTipAt(ClipEditBtnSave.Hwnd)
+    Check(ClipHoverTip = "save", "悬停「保存」应点亮它，实际 [" ClipHoverTip "]")
+    HoverTipAt(ClipEditBtnSavePaste.Hwnd)
+    Check(ClipHoverTip = "savepaste", "悬停「保存并粘贴」应点亮它，实际 [" ClipHoverTip "]")
+    HoverTipAt(ClipEditBtnCancel.Hwnd)
+    Check(ClipHoverTip = "cancel", "悬停「取消」应点亮它，实际 [" ClipHoverTip "]")
+    HoverTipAt(ClipEditBox.Hwnd)
+    Check(ClipHoverTip = "", "光标移出按钮应清掉悬停，实际 [" ClipHoverTip "]")
+    ; 滚轮：输入框没有系统滚动条（深色里那条亮白滚动条已去掉），滚轮改由浮窗自己转成
+    ;   EM_LINESCROLL —— 多行 Edit 在没有 WS_VSCROLL 时自己不理 WM_MOUSEWHEEL
+    longLines := ""
+    Loop 40
+        longLines .= "第 " A_Index " 行：撑出滚动空间的文本。`r`n"
+    ClipEditBox.Value := RTrim(longLines, "`r`n")
+    Sleep 100
+    first0 := SendMessage(0x00CE, 0, 0, ClipEditBox)      ; EM_GETFIRSTVISIBLELINE
+    ClipListOnWheel(WheelParam(-120), 0, 0, ClipEditBox.Hwnd)
+    Sleep 80
+    first1 := SendMessage(0x00CE, 0, 0, ClipEditBox)
+    Check(first1 > first0, "编辑态滚轮应滚动输入框文本（" first0 " -> " first1 "）")
+    Check(ClipScroll = 1, "编辑态滚轮不应动列表的滚动位置，实际 " ClipScroll)
+    ClipListOnWheel(WheelParam(120), 0, 0, ClipEditBox.Hwnd)
+    Sleep 80
+    Check(SendMessage(0x00CE, 0, 0, ClipEditBox) < first1, "编辑态滚轮上滚应回到前面")
+    ; 鼠标路径：点「保存」按钮提交（走真实 Click 事件链路，与行内按钮同一类回归）
+    ; 字数随输入实时更新：必须走真实输入（WM_CHAR）—— AHK 的 Edit 在程序设值时**不触发** Change，
+    ; 产品里唯一的程序设值处（ClipListEnterEdit）自己补了一次刷新
+    DllCall("PostMessage", "ptr", ClipEditBox.Hwnd, "uint", 0x0102, "uptr", Ord("字"), "ptr", 0)
+    Sleep 120
+    Check(ClipEditCount.Text = StrLen(ClipEditBox.Value) " 字",
+        "输入后字数应实时更新（实际 [" ClipEditCount.Text "]，文本长度 " StrLen(ClipEditBox.Value) "）")
+    ClipEditBox.Value := "改过的内容"
+    ClickCtrl(ClipEditBtnSave.Hwnd)
+    Check(!ClipEditing, "点「保存」应退出编辑态")
+    Check(ClipGetTextByDisplay(1) = "改过的内容", "点「保存」后文本应已更新，实际 [" ClipGetTextByDisplay(1) "]")
     Check(ClipItemCount() = 3, "编辑不应改变条数")
+    ; 鼠标路径：点「取消」放弃修改
+    ClipListEnterEdit(1)
+    Check(ClipEditing, "取消场景应能进入编辑态")
+    ClipEditBox.Value := "不该被保存"
+    ClickCtrl(ClipEditBtnCancel.Hwnd)
+    Check(!ClipEditing, "点「取消」应退出编辑态")
+    Check(ClipGetTextByDisplay(1) = "改过的内容", "取消不应改写内容，实际 [" ClipGetTextByDisplay(1) "]")
+    ; 鼠标路径：「保存并粘贴」先落库再粘贴。这里只驱动「清空文本」的情形 ——
+    ; 粘贴那一步会真的发 ^v，测试进程没有前台窗口，会把内容打进别的程序，故只到「删除落库」为止；
+    ; 「保存 + 真的粘进目标窗口」由真机探针（自建窗口当粘贴目标）覆盖。
+    ClipListEnterEdit(1)
+    Check(ClipEditing, "保存并粘贴场景应能进入编辑态")
+    ClipEditBox.Value := ""
+    ClickCtrl(ClipEditBtnSavePaste.Hwnd)
+    Check(!ClipEditing, "点「保存并粘贴」（空文本）应退出编辑态")
+    Check(ClipItemCount() = 2, "点「保存并粘贴」时清空文本应删除该条，实际 " ClipItemCount())
+    ClipAdd("补回来", false)
+    Check(ClipGetTextByDisplay(1) = "补回来", "补回一条供后续小节使用")
+    ; 键盘路径仍可用：Ctrl+Enter 与「保存」按钮走同一个提交函数
+    ClipListEnterEdit(1)
+    CommitEdit("键盘保存")
+    Check(!ClipEditing, "键盘提交后应退出编辑态")
+    Check(ClipGetTextByDisplay(1) = "键盘保存", "键盘提交应生效，实际 [" ClipGetTextByDisplay(1) "]")
 
     ; ---------------- 空文本保存 = 删除 ----------------
     EnsureOpen()
@@ -521,10 +652,6 @@ RunChecks() {
     ClipAdd("占位行", false)
     ClipSetTextByDisplay(1, "")
     Check(ClipItemCount() = 0, "按钮测试：占位行应已删除")
-    ; ⚠️ 本阶段「失焦即关」还分不清「焦点在浮窗内部迁移」：真实点击让浮窗拿到焦点后，
-    ;   焦点一被系统挪走浮窗就被关掉，下面的 Click 链路断言会随机误报。本节只验 Click
-    ;   链路，先临时摘掉 0x0008 钩子，点完再接回去（后续小节照旧在注册态）。
-    OnMessage(0x0008, ClipListOnLostFocus, 0)
     ClickCtrl(ClipRows[1].bg.Hwnd)
     ClickCtrl(ClipRows[1].plain.Hwnd)
     Check(ClipGui ? true : false, "空历史下点整行 / 纯文本应早退，不关闭浮窗")
@@ -540,7 +667,10 @@ RunChecks() {
     Check(ClipIsPinnedByDisplay(1), "点置顶按钮应真的置顶（Click 事件必须触发到回调）")
     ClickCtrl(ClipRows[1].pin.Hwnd)
     Check(!ClipIsPinnedByDisplay(1), "再点置顶按钮应取消置顶")
-    OnMessage(0x0008, ClipListOnLostFocus)
+    ClickCtrl(ClipRows[1].edit.Hwnd)
+    Check(ClipEditing, "点编辑按钮应进入编辑态")
+    Check(ClipEditBox.Visible, "点编辑按钮后应显示多行 Edit 控件")
+    ClipEditExit()
     ; 悬停：真实 WM_MOUSEMOVE 必须点亮整行
     ; 回归：曾用 MouseGetPos 第 4 个输出参数当控件对象（v2 里它是 ClassNN 字符串），
     ;   鼠标一划过浮窗就抛异常，悬停高亮整条失效
@@ -555,6 +685,8 @@ RunChecks() {
     DllCall("PostMessage", "ptr", ClipGui.Hwnd, "uint", 0x200, "uptr", 0, "ptr", 0)
     Sleep 150
     Check(ClipHoverRow = 0, "鼠标移出到浮窗空白处应清除悬停，实际 ClipHoverRow=" ClipHoverRow)
+    ; 本节刻意让 0x0008 钩子处于注册态：「点编辑按钮」会真的把焦点交给子 Edit，
+    ; 若失焦处理不区分「内部迁移」，这里就会把浮窗关掉，上面的断言随之失败。
     ; 断言跑完再注销，避免后续小节被测试机上的焦点漂移干扰（与 EnsureOpen 同策略）。
     OnMessage(0x0008, ClipListOnLostFocus, 0)
 
@@ -632,6 +764,19 @@ RunChecks() {
     ClipListOpen()
     Check(ClipGui ? true : false, "重新打开浮窗以便验证失焦关闭")
     focusHwnd := ClipGui.Hwnd
+    ; 焦点在浮窗**内部**迁移不算失焦：进入编辑态时焦点从窗口本身交给子 Edit，
+    ; 同样会收到 WM_KILLFOCUS，早期实现无条件关窗 —— 一进编辑态就自杀，
+    ; 用户看到的就是「点编辑按钮没反应」。
+    ; ⚠️ WM_KILLFOCUS 的 **wParam** 才是「将要获得焦点的窗口」（lParam 未使用）
+    ClipListEnterEdit(1)
+    Check(ClipEditing, "焦点迁移用例：应已进入编辑态")
+    DllCall("PostMessage", "ptr", focusHwnd, "uint", 0x0008, "uptr", ClipEditBox.Hwnd, "ptr", 0)
+    Sleep 120
+    Check(ClipGui ? true : false, "焦点移到浮窗内的子控件不应关闭浮窗")
+    Check(ClipEditing, "焦点内部迁移后应仍处于编辑态")
+    ClipEditExit()
+    Check(!ClipEditing, "退出编辑态应复位 ClipEditing")
+    ; 外部失焦仍必须关闭（设计行为）：wParam=0 表示没有窗口接手焦点
     PostMessage(0x0008, 0, 0, focusHwnd)
     Sleep 120
     Check(!ClipGui, "失焦后浮窗应自动关闭")

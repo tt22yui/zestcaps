@@ -22,6 +22,8 @@
 ;   常态 UI_SURFACE / 悬停 UI_SURFACE_HOVER / 键盘选中 UI_ACCENT_WASH + UI_ACCENT_TEXT
 ; 操作模型：
 ;   鼠标——单击行 = 原样粘贴；行内三个按钮 = 置顶 / 纯文本粘贴 / 编辑；
+;         编辑态 = 顶部标题条（第几条 + 实时字数）+ 输入卡片 + 底部「取消 / 保存 / 保存并粘贴」按钮
+;         （清空内容保存即删除）；快捷键 Ctrl+Enter 保存、Esc 取消
 ;   键盘——↑↓ 移动「高亮选中项」，Enter 粘贴选中项，Home / End 到首尾，PgUp / PgDn 翻屏；
 ;         滚轮只滚动视图（选中项被滚出可见区时带到最近边界，保证「选中一定可见」）
 ; 事件分发：控件用 .Tag 携带行号 + 共享回调，滚动重定位时只需改 Tag，无需重建闭包
@@ -46,9 +48,21 @@ CLIP_ROW_H        := 30      ; 行高（像素）
 CLIP_WIN_W        := 320     ; 浮窗宽度（像素，逻辑；125% 屏上约 400 物理像素）
 CLIP_VISIBLE_ROWS := 10      ; 最多显示几行，超出滚动
 CLIP_BTN_W        := 26      ; 行内按钮宽度（像素）
-CLIP_TIP_H        := 18      ; 编辑态底部提示条高度（像素）
 CLIP_BG_W         := CLIP_WIN_W - CLIP_BTN_W * 3   ; 行背景宽度：止于按钮列左侧，与按钮不重叠（见 ClipListBuildControls 的说明）
 CLIP_INDEX_W      := 30      ; 行首序号区宽度（像素，含 " 1. " 与左留白）
+; ----- 编辑态几何（标题条 + 输入卡片 + 底部操作条，从上到下铺满整窗）-----
+CLIP_EDIT_HEAD_H  := 24      ; 标题条高度（像素）
+CLIP_EDIT_PAD     := 8       ; 输入卡片与窗口左右边的留白（像素）
+CLIP_EDIT_GAP     := 6       ; 输入卡片与底部操作条之间的留白（像素）
+CLIP_TIP_H        := 30      ; 底部操作条高度（像素；与行高同高——按钮是舒服的点击目标）
+CLIP_TIP_BTN_W    := 56      ; 「取消 / 保存」按钮宽度（像素）
+CLIP_TIP_BTN_WIDE := 84      ; 「保存并粘贴」按钮宽度（像素，5 个汉字放不下 56）
+CLIP_TIP_GAP      := 2       ; 操作条控件之间的缝隙（像素，防止物理像素换算后差出 1px 重叠）
+CLIP_EDIT_BOX_H   := CLIP_VISIBLE_ROWS * CLIP_ROW_H - CLIP_EDIT_HEAD_H - CLIP_EDIT_GAP - CLIP_TIP_H
+CLIP_TEXT_PAD_X   := 12      ; 输入框内文本的左右留白（逻辑像素；贴边时首字紧挨边框，读起来憋）
+CLIP_TEXT_PAD_Y   := 12      ; 输入框内文本的上下留白（逻辑像素；EM_SETMARGINS 只管左右，上下要靠 EM_SETRECT）
+CLIP_COUNT_W      := 96      ; 标题条右侧「字数」区宽度（像素）
+CLIP_ACCENT_BTN_HOVER := "2A3A5E"   ; 主按钮（保存并粘贴）的悬停底色：比 UI_ACCENT_WASH 亮一档
 CLIP_ICON_FONT    := "Segoe MDL2 Assets"   ; 图标字体（Win10/11 自带；其字形字宽/字面高度一致，混排天然对齐）
 
 ; MDL2 图标码位（已用 GetGlyphIndicesW(GGI_MARK_NONEXISTING_GLYPHS) 逐一核实确有字形）
@@ -70,7 +84,13 @@ ClipGui       := 0            ; 列表浮窗 Gui 对象（0 = 未打开）
 ClipRows      := []           ; 控件池：每项 {bg, pin, plain, edit, hwnd, hover}
 ClipEmpty     := 0            ; 「剪贴板历史为空」占位 Text
 ClipEditBox   := 0            ; 编辑态的多行 Edit 控件
-ClipEditTip   := 0            ; 编辑态底部提示条
+ClipEditHead  := 0            ; 编辑态标题条：「编辑 · 第 N 条」
+ClipEditCount := 0            ; 编辑态标题条右侧的实时字数
+ClipEditTip   := 0            ; 编辑态底部操作条的提示文字
+ClipEditBtnSave := 0          ; 编辑态「保存」按钮
+ClipEditBtnSavePaste := 0     ; 编辑态「保存并粘贴」按钮
+ClipEditBtnCancel := 0        ; 编辑态「取消」按钮
+ClipHoverTip  := ""           ; 编辑态操作条上被悬停的按钮（"" / "cancel" / "save" / "savepaste"）
 ClipScroll    := 1            ; 首个可见行下标（1 起始）
 ClipPrevHwnd  := 0            ; 打开浮窗前的前台窗口（粘贴后回跳用）
 ClipEditing   := false        ; 是否处于整窗编辑态
@@ -143,6 +163,7 @@ ClipListOpen() {
 
 ClipListClose() {
     global ClipGui, ClipEditing, ClipEditBox, ClipEditTip, ClipEditRow, ClipHit, ClipHoverRow, ClipRows, ClipSel
+    global ClipEditBtnSave, ClipEditBtnSavePaste, ClipEditBtnCancel, ClipEditHead, ClipEditCount, ClipHoverTip
     if !ClipGui
         return
     ; 与 ClipListOpen 末尾的抑制成对：这里尽早恢复，后面几步（注销钩子 / 销毁窗口）万一抛异常，
@@ -158,7 +179,13 @@ ClipListClose() {
     ClipGui := 0
     ClipRows := []
     ClipEditBox := 0
+    ClipEditHead := 0
+    ClipEditCount := 0
     ClipEditTip := 0
+    ClipEditBtnSave := 0
+    ClipEditBtnSavePaste := 0
+    ClipEditBtnCancel := 0
+    ClipHoverTip := ""
     ClipEditing := false
     ClipEditRow := 0
     ClipHit := Map()
@@ -177,6 +204,8 @@ ClipListRefreshIfOpen() {
 ; ------------------------------------------------------------------
 ClipListBuildControls() {
     global ClipGui, ClipRows, ClipEmpty, ClipEditBox, ClipEditTip, ClipHit
+    global ClipEditBtnSave, ClipEditBtnSavePaste, ClipEditBtnCancel
+    global ClipEditHead, ClipEditCount
     ClipRows := []
     ClipHit := Map()
     y := 0
@@ -224,13 +253,106 @@ ClipListBuildControls() {
     ; 空历史占位（居中一行）
     ClipEmpty := ClipGui.Add("Text", "x0 y0 w" CLIP_WIN_W " h" CLIP_ROW_H
         " Background" UI_SURFACE " c" UI_TEXT_DIM " Center", "剪贴板历史为空")
-    ; 编辑态：多行输入框 + 底部提示条（同样一次建好，切换只改 Visible）
-    boxH := CLIP_VISIBLE_ROWS * CLIP_ROW_H - CLIP_TIP_H
-    box := ClipGui.Add("Edit", "x0 y0 w" CLIP_WIN_W " h" boxH " r8 Background" UI_SURFACE " c" UI_TEXT, "")
+    ; 编辑态：标题条（这是什么 / 正在改第几条 / 实时字数）+ 输入卡片 + 底部操作条，
+    ;   同样一次建好，切换只改 Visible。
+    ; ⚠️ 早期这里只放了一行 dim 文字「Ctrl+Enter 保存」，没有任何可点的入口 —— 用户拿鼠标操作时
+    ;   找不到保存的地方（键盘快捷键不能是唯一的保存方式）。现在补上按钮，快捷键（Ctrl+Enter / Esc）继续可用。
+    ; 版面栅格：正文、操作条一律左右各留 CLIP_EDIT_PAD（卡片 8..312），标题条也照此对齐
+    barRight := CLIP_WIN_W - CLIP_EDIT_PAD
+    barY := CLIP_EDIT_HEAD_H + CLIP_EDIT_BOX_H + CLIP_EDIT_GAP
+    ; 标题条左右两块同底色相邻（左块与字数之间留 4px 缝，避免物理像素换算后差出 1px 重叠）
+    headW := barRight - CLIP_EDIT_PAD - CLIP_COUNT_W - 4
+    ClipEditHead := ClipGui.Add("Text", "x" CLIP_EDIT_PAD " y0 w" headW " h" CLIP_EDIT_HEAD_H
+        " Left 0x200 Background" UI_BG " c" UI_TEXT_DIM, "编辑 · 第 1 条")
+    ; 右侧字数实时显示：长文本要粘进表单时，顺手能看到长度
+    ClipEditCount := ClipGui.Add("Text", "x" (CLIP_EDIT_PAD + headW + 4) " y0 w" CLIP_COUNT_W
+        " h" CLIP_EDIT_HEAD_H " Right 0x200 Background" UI_BG " c" UI_TEXT_DIM, "")
+    ; 输入卡片：左右各留 CLIP_EDIT_PAD，与标题条、操作条之间靠底色自然分段
+    ; ⚠️ 多行靠 Multi 声明，高度只给 H —— 不要用 R（行数）：AHK 的 Edit 里 **R 会覆盖 H**，
+    ;   控件高度只按「N 行文字」算（实测 r8 ≈ 150 物理像素），而窗口高度是按整块算的，
+    ;   于是输入框下方留出一大片空白，看着像窗口没画完。
+    box := ClipGui.Add("Edit", "x" CLIP_EDIT_PAD " y" CLIP_EDIT_HEAD_H
+        " w" (CLIP_WIN_W - CLIP_EDIT_PAD * 2) " h" CLIP_EDIT_BOX_H
+        " Multi -VScroll -E0x200 Background" UI_SURFACE " c" UI_TEXT, "")
     box.SetFont("s9", "Microsoft YaHei")
-    ClipEditTip := ClipGui.Add("Text", "x0 y" boxH " w" CLIP_WIN_W " h" CLIP_TIP_H
-        " Background" UI_BG " c" UI_TEXT_DIM, "Ctrl+Enter 保存　Esc 取消")
+    ; 文本四周留白：EM_SETMARGINS（0xD3）只管左右，上下留不出距离（首行会顶在卡片上缘）——
+    ;   改用 EM_SETRECT（0xB3）设「排版矩形」，一次把上下左右都收进去。多行 Edit 的**换行宽度**
+    ;   也由这个矩形决定，所以右 / 下边界要给到「客户区 - 留白」。
+    ;   ⚠️ 该矩形的坐标**不随 A_ScreenDPI 缩放**（本进程 DPI 感知：Add(...) 的 w/h 由 AHK 按
+    ;   A_ScreenDPI/96 放大，而消息里的坐标就是物理像素），所以留白要自己换算，否则 125% 屏上
+    ;   12px 的留白只画成 9.6px 逻辑像素（实测过：不换算时看着还是贴边）。
+    ;   控件尺寸固定（编辑态窗口尺寸固定），设一次即可
+    fmt := Buffer(16)
+    DllCall("GetClientRect", "ptr", box.Hwnd, "ptr", fmt)
+    padXPx := Round(CLIP_TEXT_PAD_X * A_ScreenDPI / 96)
+    padYPx := Round(CLIP_TEXT_PAD_Y * A_ScreenDPI / 96)
+    NumPut("int", padXPx, fmt, 0)
+    NumPut("int", padYPx, fmt, 4)
+    NumPut("int", NumGet(fmt, 8, "int") - padXPx, fmt, 8)
+    NumPut("int", NumGet(fmt, 12, "int") - padYPx, fmt, 12)
+    try DllCall("SendMessage", "ptr", box.Hwnd, "uint", 0x00B3, "uptr", 0, "ptr", fmt)
+    ; ⚠️ 去掉系统滚动条（-VScroll）与客户区边框（-E0x200）：本机实测这两样都按**经典**
+    ;   （未主题化）样式绘制 —— 深色界面右边缘挂一条亮白滚动条、卡片外圈一圈浅色边框，
+    ;   整片深色里格外刺眼；换主题名（DarkMode_Explorer / DarkMode_CFD）都不生效。
+    ;   边框交给留白与底色区分；滚动改由 ClipListOnWheel 把滚轮转成 EM_LINESCROLL
+    ;   （多行 Edit 在没有 WS_VSCROLL 时自己**不理** WM_MOUSEWHEEL，实测视图纹丝不动），
+    ;   文本长度另由标题条的字数显示给出提示。
+    ; 实时字数：Change 只在**用户输入**时触发（程序设值不触发，故 ClipListEnterEdit 自己补一次刷新）
+    box.OnEvent("Change", ClipEditChanged)
+    ; 操作条从右往左排：最右是主操作「保存并粘贴」（强调色），其左依次「保存」「取消」；
+    ; 与卡片右缘同一条竖线（barRight），控件之间留 2px：按物理像素换算会四舍五入，相切也可能差出 1px 重叠
+    hintW := barRight - (CLIP_TIP_BTN_W * 2 + CLIP_TIP_BTN_WIDE + CLIP_TIP_GAP * 3)
+    ; 提示文字只留「清空即删除」这一条从界面上看不出来的语义（宽 320 下没有放快捷键提示的余量）
+    ClipEditTip := ClipGui.Add("Text", "x" CLIP_EDIT_PAD " y" barY " w" (hintW - CLIP_EDIT_PAD) " h" CLIP_TIP_H
+        " Left 0x200 Background" UI_BG " c" UI_TEXT_DIM, "清空即删除")
+    bx := hintW + CLIP_TIP_GAP
+    ; 「取消」是次要动作，文字压暗一档，把注意力让给右侧两个保存动作
+    ClipEditBtnCancel := ClipGui.Add("Text", "x" bx " y" barY " w" CLIP_TIP_BTN_W " h" CLIP_TIP_H
+        " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, "取消")
+    ClipEditBtnCancel.OnEvent("Click", ClipEditCancelClick)
+    ClipEditBtnCancel.ToolTip := "放弃本次修改（Esc）"
+    bx += CLIP_TIP_BTN_W + CLIP_TIP_GAP
+    ClipEditBtnSave := ClipGui.Add("Text", "x" bx " y" barY " w" CLIP_TIP_BTN_W " h" CLIP_TIP_H
+        " Center 0x200 Background" UI_SURFACE " c" UI_TEXT, "保存")
+    ClipEditBtnSave.OnEvent("Click", ClipEditSaveClick)
+    ClipEditBtnSave.ToolTip := "保存修改（Ctrl+Enter）；清空内容即删除该条"
+    bx += CLIP_TIP_BTN_W + CLIP_TIP_GAP
+    ClipEditBtnSavePaste := ClipGui.Add("Text", "x" bx " y" barY " w" CLIP_TIP_BTN_WIDE " h" CLIP_TIP_H
+        " Center 0x200 Background" UI_ACCENT_WASH " c" UI_ACCENT_TEXT, "保存并粘贴")
+    ClipEditBtnSavePaste.OnEvent("Click", ClipEditSavePasteClick)
+    ClipEditBtnSavePaste.ToolTip := "保存修改并立刻粘贴到原来的窗口"
     ClipEditBox := box
+}
+
+; 标题条文字：正在编辑第几条 + 实时字数（空文本时也不改口 —— 「清空即删除」由操作条提示负责，避免重复）
+ClipEditHeadRefresh() {
+    global ClipEditHead, ClipEditCount, ClipEditRow, ClipEditBox
+    if !ClipEditHead
+        return
+    ClipEditHead.Text := "编辑 · 第 " ClipEditRow " 条"
+    ClipEditCount.Text := StrLen(ClipEditBox.Value) " 字"
+}
+
+; 输入框内容变化（每个按键都会来）→ 刷新标题条字数
+ClipEditChanged(ctrl, info) {
+    ClipEditHeadRefresh()
+}
+
+; 编辑态整条「外壳」显隐（标题条 + 底部提示与三个按钮）
+; 输入卡片由 ClipListRender / ClipEditHide 单独开关（它不属于这条外壳）
+ClipEditBarVisible(on) {
+    ClipEditHead.Visible := on
+    ClipEditCount.Visible := on
+    ClipEditTip.Visible := on
+    ClipEditBtnSave.Visible := on
+    ClipEditBtnSavePaste.Visible := on
+    ClipEditBtnCancel.Visible := on
+}
+
+; 退出编辑态的显隐复位（提交 / 取消共用；列表侧的重绘由调用方负责）
+ClipEditHide() {
+    ClipEditBox.Visible := false
+    ClipEditBarVisible(false)
 }
 
 ; ------------------------------------------------------------------
@@ -258,19 +380,19 @@ ClipListRender() {
     ClipEnsureSelVisible()
 
     if ClipEditing {
-        ; 编辑态：只留输入框与提示条（行与占位全部隐藏）
+        ; 编辑态：只留标题条与输入卡片、底部操作条（行与占位全部隐藏）
         for slot in ClipRows {
             ClipHideRow(slot)
         }
         ClipEmpty.Visible := false
         ClipEditBox.Visible := true
-        ClipEditTip.Visible := true
+        ClipEditBarVisible(true)
         ClipListPosition()
         return
     }
 
     ClipEditBox.Visible := false
-    ClipEditTip.Visible := false
+    ClipEditBarVisible(false)
     ClipEmpty.Visible := (total = 0)
     Loop CLIP_VISIBLE_ROWS {
         slot := ClipRows[A_Index]
@@ -372,6 +494,25 @@ ClipPaintRow(row) {
     ClipApplyRowColors(slot, row, it.pinned)
 }
 
+; 编辑态操作条：控件 hwnd → 按钮名（"" = 光标不在按钮上）
+ClipTipHitName(h) {
+    global ClipEditBtnCancel, ClipEditBtnSave, ClipEditBtnSavePaste
+    if ClipEditBtnCancel && h = ClipEditBtnCancel.Hwnd
+        return "cancel"
+    if ClipEditBtnSave && h = ClipEditBtnSave.Hwnd
+        return "save"
+    if ClipEditBtnSavePaste && h = ClipEditBtnSavePaste.Hwnd
+        return "savepaste"
+    return ""
+}
+
+; 按 ClipHoverTip 重画操作条三个按钮的底色（悬停亮一档）；主按钮保持强调色系
+ClipPaintTips() {
+    global ClipEditBtnCancel, ClipEditBtnSave, ClipEditBtnSavePaste, ClipHoverTip
+    try ClipEditBtnCancel.Opt("Background" (ClipHoverTip = "cancel" ? UI_SURFACE_HOVER : UI_SURFACE))
+    try ClipEditBtnSave.Opt("Background" (ClipHoverTip = "save" ? UI_SURFACE_HOVER : UI_SURFACE))
+    try ClipEditBtnSavePaste.Opt("Background" (ClipHoverTip = "savepaste" ? CLIP_ACCENT_BTN_HOVER : UI_ACCENT_WASH))
+}
 
 ; ------------------------------------------------------------------
 ; 浮窗落位（纯几何，便于单测；所有参数必须同一坐标系下的像素）
@@ -466,16 +607,35 @@ ClipPlainClick(ctrl, info) {
 ClipEditClick(ctrl, info) {
     ClipListEnterEdit(ctrl.Tag)
 }
+; 编辑态底部条的三个按钮：与键盘路径（Ctrl+Enter / Esc）走同一套提交 / 取消逻辑
+ClipEditSaveClick(ctrl, info) {
+    ClipEditCommit()
+}
+; 「保存并粘贴」：先按「保存」落库（清空文本即删除该条），再把编辑后的内容粘回原窗口。
+; 顺序不能反：先提交才会把浮窗画回列表态，紧接着的粘贴再关掉浮窗、把焦点还给原窗口。
+ClipEditSavePasteClick(ctrl, info) {
+    text := ClipEditBox.Value
+    ClipEditCommit()
+    ClipPasteText(text)
+}
+ClipEditCancelClick(ctrl, info) {
+    ClipEditExit()
+}
 
 ; ------------------------------------------------------------------
 ; 粘贴：写剪贴板 → 关闭浮窗 → 把焦点还给原窗口 → ^v
 ; plain=true 时先做纯文本清洗（去首尾空白），与原纯文本粘贴语义一致
 ; ------------------------------------------------------------------
 ClipPasteRow(row, plain) {
-    global ClipPrevHwnd
     text := ClipGetTextByDisplay(row)
     if plain
         text := PlainTextClean(text)
+    ClipPasteText(text)
+}
+
+; 粘贴指定文本（行点击粘贴与「保存并粘贴」共用）；空文本直接返回，无内容可粘
+ClipPasteText(text) {
+    global ClipPrevHwnd
     if text = ""
         return
     ClipWriteClipboard(text)
@@ -497,7 +657,7 @@ ClipPasteRow(row, plain) {
 ; 整窗切换比在行内塞控件更省心，误触概率也更小
 ; ------------------------------------------------------------------
 ClipListEnterEdit(row) {
-    global ClipGui, ClipEditing, ClipEditRow, ClipEditBox
+    global ClipGui, ClipEditing, ClipEditRow, ClipEditBox, ClipHoverRow, ClipHoverTip
     if !ClipGui || ClipEditing
         return
     text := ClipGetTextByDisplay(row)
@@ -505,12 +665,20 @@ ClipListEnterEdit(row) {
         return
     ClipEditing := true
     ClipEditRow := row
+    ; 进编辑态前的悬停态一律清掉：列表行悬停不再有意义，操作条按钮也不该带着上次的高亮
+    ClipHoverRow := 0
+    ClipHoverTip := ""
+    ClipPaintTips()
     ; Text 属性原样存取不翻译换行；多行输入要用 Value（内部走 CRLF 转换）
     ClipEditBox.Value := text
     ClipEditBox.Visible := true
     ClipListRender()
+    ClipEditHeadRefresh()
     ClipEditBox.Focus()
-    Send "{Home}"
+    ; 光标放到开头，并清掉 WM_SETTEXT 带来的「全选」（否则接着输入会把整条内容替换掉）：
+    ; 直接发 EM_SETSEL(0xB1)，不走注入按键 —— 注入按键在某些输入状态下根本到不了控件
+    ; （本机实测 Send 的按键对任何窗口都不生效，而 SendMessage 直投消息有效）
+    SendMessage(0x00B1, 0, 0, ClipEditBox)
 }
 
 ; 提交编辑：空文本视为删除该条
@@ -521,15 +689,19 @@ ClipEditCommit() {
     row := ClipEditRow
     text := ClipEditBox.Value
     ClipEditing := false
-    ClipEditBox.Visible := false
-    ClipSetTextByDisplay(row, text)
+    ClipEditHide()
+    ; 行号可能已失效（编辑期间历史被裁剪 / 重排）：数据层会拒绝，这里自己重绘回列表
+    if !ClipSetTextByDisplay(row, text)
+        ClipListRender()
 }
 
 ; 放弃编辑（不改内容）
 ClipEditExit() {
-    global ClipEditing, ClipEditBox
+    global ClipEditing, ClipHoverTip
     ClipEditing := false
-    ClipEditBox.Visible := false
+    ClipHoverTip := ""
+    ClipPaintTips()
+    ClipEditHide()
     ClipListRender()
 }
 
@@ -645,7 +817,7 @@ ClipListOnKey(w, l, m, h) {
 ;   直接右移得到 65416（正数），再 /120 就是 545，滚一格会直接跳到最底。
 ;   实测对照：raw=0xFF880000 naive=65416 signed16=-120
 ClipListOnWheel(w, l, m, h) {
-    global ClipGui, ClipScroll
+    global ClipGui, ClipScroll, ClipEditing, ClipEditBox
     if !ClipGui || !ClipIsOwnHwnd(h)
         return ""
     delta := (w >> 16) & 0xFFFF
@@ -653,6 +825,15 @@ ClipListOnWheel(w, l, m, h) {
         delta -= 0x10000
     if delta = 0
         return ""
+    ; 编辑态：滚轮翻输入框的文本视图，且**不要**动列表的滚动位置 ——
+    ;   否则退出编辑态后列表会莫名其妙停在别处。
+    ;   输入框没有系统滚动条（见建控件处的说明），而多行 Edit 在没有 WS_VSCROLL 时
+    ;   自己不理 WM_MOUSEWHEEL（实测：消息收到了、视图一动不动），
+    ;   所以这里补一条 EM_LINESCROLL(0xB6) 路径：lParam 为正向下，一格滚 3 行。
+    if ClipEditing {
+        SendMessage(0x00B6, 0, -3 * Round(delta / 120), ClipEditBox)
+        return ""
+    }
     total := ClipItemCount()
     if total > CLIP_VISIBLE_ROWS {
         maxScroll := Max(1, total - CLIP_VISIBLE_ROWS + 1)
@@ -678,6 +859,14 @@ ClipListOnMouseMove(w, l, m, h) {
     global ClipGui, ClipEditing, ClipHit, ClipHoverRow, ClipRows, ClipHoverTip
     if !ClipGui || !ClipIsOwnHwnd(h)
         return ""
+    if ClipEditing {
+        name := ClipTipHitName(h)
+        if name != ClipHoverTip {
+            ClipHoverTip := name
+            ClipPaintTips()
+        }
+        return ""
+    }
     ; h 就是收到 WM_MOUSEMOVE 的窗口：行内控件都注册了 Click（AHK 会自动补 SS_NOTIFY），
     ; 于是它们对命中测试可见，鼠标划过时消息直达「光标下那个控件」本身；
     ; 再把控件 hwnd 经 ClipHit 反查成「行槽位 → 当前显示行号」。
@@ -700,7 +889,13 @@ ClipListOnMouseMove(w, l, m, h) {
 
 ; 失焦（点了浮窗之外）即关闭：AlwaysOnTop 浮窗若不自动消失会一直压在别的窗口上
 ; 延迟一拍关闭：销毁窗口不能在它自己的消息处理过程中同步做（与截图文本框提交同策略）
+; ⚠️ 必须排除「焦点在浮窗内部迁移」：进入编辑态时焦点从窗口本身交给子 Edit，同样会收到
+;   WM_KILLFOCUS；不过滤的话一进编辑态就自杀，表现为「点编辑按钮没反应」。
+;   ⚠️ WM_KILLFOCUS 的 **wParam** 才是「将要获得焦点的窗口」（lParam 未使用），
+;     用错参数会让浮窗永不自动关闭 —— 而「用错的那个参数」恰好总能被识别成自己人。
 ClipListOnLostFocus(w, l, m, h) {
+    if ClipIsOwnHwnd(w)
+        return ""
     SetTimer ClipListClose, -10
     return ""
 }
