@@ -26,6 +26,10 @@
 ;         （清空内容保存即删除）；快捷键 Ctrl+Enter 保存、Esc 取消
 ;   键盘——↑↓ 移动「高亮选中项」，Enter 粘贴选中项，Home / End 到首尾，PgUp / PgDn 翻屏；
 ;         滚轮只滚动视图（选中项被滚出可见区时带到最近边界，保证「选中一定可见」）
+; 兜底——空闲自动关闭：浮窗全程持有焦点，正常靠「失焦即关」收场；但浮窗也可能**根本没拿到焦点**
+;   （热键被别的程序抢走 / 前台窗口不给焦点），这时 WM_KILLFOCUS 永远不会来，窗口就无声地一直压
+;   在屏幕上，还把输入法指示器按在隐藏态。故再加一道时间兜底：连续 CLIP_IDLE_MS 毫秒没有任何
+;   交互（按键 / 点击 / 滚轮 / 鼠标移动）就自己关掉 —— 见 ClipIdleCheck / ClipArmIdleTimer
 ; 事件分发：控件用 .Tag 携带行号 + 共享回调，滚动重定位时只需改 Tag，无需重建闭包
 ; 悬停：OnMessage(0x200)，用消息自带的目标 hwnd 在 ClipHit 里反查行（比逐控件坐标判定省事）
 ;   ⚠️ 别改用 MouseGetPos 的第 4 个输出参数：v2 里它是 ClassNN 字符串，不是控件对象
@@ -65,6 +69,12 @@ CLIP_COUNT_W      := 96      ; 标题条右侧「字数」区宽度（像素）
 CLIP_ACCENT_BTN_HOVER := "2A3A5E"   ; 主按钮（保存并粘贴）的悬停底色：比 UI_ACCENT_WASH 亮一档
 CLIP_ICON_FONT    := "Segoe MDL2 Assets"   ; 图标字体（Win10/11 自带；其字形字宽/字面高度一致，混排天然对齐）
 
+; ----- 空闲自动关闭（防假死兜底，见文件头部说明）-----
+; 连续这么多毫秒没有任何交互就自动关掉浮窗。编辑态只在「一字未改」时算空闲：改过内容就绝不
+; 自动关 —— 用户敲了一半的字比「浮窗别一直压着屏幕」重要得多。
+; ⚠️ ≤0 表示关闭该功能（回归测试长跑期间用它，避免中途被自动关闭而随机失败）
+CLIP_IDLE_MS      := 30000   ; 空闲多久自动关闭（毫秒）
+
 ; MDL2 图标码位（已用 GetGlyphIndicesW(GGI_MARK_NONEXISTING_GLYPHS) 逐一核实确有字形）
 CLIP_ICON_STAR      := Chr(0xE734)   ; 未置顶（空心星）
 CLIP_ICON_STAR_FILL := Chr(0xE735)   ; 已置顶（实心星）
@@ -100,6 +110,8 @@ ClipSel       := 1            ; 键盘选中的显示行号（1 起；↑↓ 移
 ClipHoverRow  := 0            ; 鼠标悬停的显示行号（0 = 无；整行高亮用）
 ClipAnchorX   := 0            ; 打开浮窗时的光标位置（物理像素）：落点只按它算（见 ClipListPosition）
 ClipAnchorY   := 0
+ClipIdleSince := 0            ; 最后一次交互的时刻（A_TickCount；空闲超时按它判，见 ClipIdleCheck）
+ClipEditDirty := false        ; 编辑框内容是否被改过：改过就不允许空闲超时关窗（见 ClipIdleCheck）
 
 ; ------------------------------------------------------------------
 ; 打开 / 关闭
@@ -113,7 +125,7 @@ ClipboardListToggle() {
 
 ClipListOpen() {
     global ClipGui, ClipScroll, ClipPrevHwnd, ClipEditing, ClipEditRow, ClipSel, ClipHoverRow
-    global ClipAnchorX, ClipAnchorY
+    global ClipAnchorX, ClipAnchorY, ClipEditDirty
     if ClipGui
         return
     ; 记录打开前的活动窗口：浮窗会抢焦点，粘贴后要把焦点还回去
@@ -129,6 +141,8 @@ ClipListOpen() {
     ClipHoverRow := 0
     ClipEditing := false
     ClipEditRow := 0
+    ClipEditDirty := false
+    ClipIdleTouch()               ; 空闲计时从打开这一刻起算
 
     g := Gui("+AlwaysOnTop -Caption +ToolWindow")
     g.BackColor := UI_BG
@@ -148,8 +162,10 @@ ClipListOpen() {
     OnMessage(0x100, ClipListOnKey)
     OnMessage(0x20A, ClipListOnWheel)
     OnMessage(0x200, ClipListOnMouseMove)
+    OnMessage(0x201, ClipListOnLButtonDown)
     OnMessage(0x2A3, ClipListOnMouseLeave)
     OnMessage(0x0008, ClipListOnLostFocus)
+    ClipArmIdleTimer()
     ; 落点一并写进日志：排查「按了热键没反应」时先分辨是浮窗没开、还是开到了屏幕外
     ;（高分屏上曾因物理/逻辑像素混用把浮窗整块甩到屏幕外，日志里却只有一句「已打开」）
     wr := Buffer(16)
@@ -165,8 +181,11 @@ ClipListOpen() {
 ClipListClose() {
     global ClipGui, ClipEditing, ClipEditBox, ClipEditTip, ClipEditRow, ClipHit, ClipHoverRow, ClipRows, ClipSel
     global ClipEditBtnSave, ClipEditBtnSavePaste, ClipEditBtnCancel, ClipEditHead, ClipEditCount, ClipHoverTip
+    global ClipIdleSince, ClipEditDirty
     if !ClipGui
         return
+    ; 先撤掉空闲计时器：下面几步（注销钩子 / 销毁窗口）万一抛异常，它不能再对着已失效的会话状态触发
+    SetTimer ClipIdleCheck, 0
     ; 与 ClipListOpen 末尾的抑制成对：这里尽早恢复，后面几步（注销钩子 / 销毁窗口）万一抛异常，
     ; 也不会把指示器一直按在隐藏态
     ClipSuppressIndicator(false)
@@ -174,6 +193,7 @@ ClipListClose() {
     OnMessage(0x100, ClipListOnKey, 0)
     OnMessage(0x20A, ClipListOnWheel, 0)
     OnMessage(0x200, ClipListOnMouseMove, 0)
+    OnMessage(0x201, ClipListOnLButtonDown, 0)
     OnMessage(0x2A3, ClipListOnMouseLeave, 0)
     OnMessage(0x0008, ClipListOnLostFocus, 0)
     try ClipGui.Destroy()
@@ -193,6 +213,44 @@ ClipListClose() {
     ClipHit := Map()
     ClipSel := 1
     ClipHoverRow := 0
+    ClipIdleSince := 0
+    ClipEditDirty := false
+}
+
+; 空闲计时：每次真实交互都刷新一次时间戳（调用点见 ClipListOnKey / OnWheel / OnMouseMove /
+; OnLButtonDown；打开浮窗时也算一次，避免「刚打开就按上一轮的旧时间戳被立刻关掉」）
+ClipIdleTouch() {
+    global ClipIdleSince
+    ClipIdleSince := A_TickCount
+}
+
+; 按当前超时值给空闲计时器上表。
+; 间隔取 min(1000, 超时)：超时被改小（回归测试会改成百毫秒级）时也能按比例更快跳到；
+; 超时 ≤0 视为关闭该功能，直接把计时器撤掉（SetTimer 的 0 就是撤表）。
+ClipArmIdleTimer() {
+    global CLIP_IDLE_MS
+    if CLIP_IDLE_MS <= 0 {
+        SetTimer ClipIdleCheck, 0
+        return
+    }
+    SetTimer ClipIdleCheck, CLIP_IDLE_MS < 1000 ? Max(50, CLIP_IDLE_MS) : 1000
+}
+
+; 空闲到点（SetTimer）：距离最后一次交互超过 CLIP_IDLE_MS 就关窗（见文件头部说明）。
+; 编辑态例外：内容被改过就不关 —— 用户敲了一半的内容比「浮窗别压着屏幕」重要得多；
+;   一字未改时与列表态同等处理（进来看两眼就走的情况同样要能自己收场）。
+; ⚠️ 判定只看时间戳，不看鼠标在不在浮窗上：光标停在浮窗里不动不算交互，该关还是要关。
+ClipIdleCheck() {
+    global ClipGui, ClipIdleSince, ClipEditing, ClipEditDirty, CLIP_IDLE_MS
+    if !ClipGui
+        return
+    if A_TickCount - ClipIdleSince < CLIP_IDLE_MS
+        return
+    if ClipEditing && ClipEditDirty
+        return
+    DebugLog("剪贴板: 浮窗空闲超过 " CLIP_IDLE_MS "ms 无交互，自动关闭"
+        (ClipEditing ? "（编辑态，内容未改动）" : ""))
+    ClipListClose()
 }
 
 ; 数据层改完历史后调用：浮窗没开就是空操作，供 History.ahk 统一回调
@@ -339,7 +397,12 @@ ClipEditHeadRefresh() {
 }
 
 ; 输入框内容变化（每个按键都会来）→ 刷新标题条字数
+; 同时标记「已改动」：空闲超时对编辑态的豁免就靠它（见 ClipIdleCheck）。
+; ⚠️ 只在这个 Change 事件里置位 —— 程序化赋值（进编辑态时的 .Value := text）不会触发 Change，
+;   故进编辑态必须先手动清成 false（见 ClipListEnterEdit），否则一进去就被当成改过。
 ClipEditChanged(ctrl, info) {
+    global ClipEditDirty
+    ClipEditDirty := true
     ClipEditHeadRefresh()
 }
 
@@ -708,7 +771,7 @@ ClipPasteTargetAlive(target) {
 ; 整窗切换比在行内塞控件更省心，误触概率也更小
 ; ------------------------------------------------------------------
 ClipListEnterEdit(row) {
-    global ClipGui, ClipEditing, ClipEditRow, ClipEditBox, ClipHoverRow, ClipHoverTip
+    global ClipGui, ClipEditing, ClipEditRow, ClipEditBox, ClipHoverRow, ClipHoverTip, ClipEditDirty
     if !ClipGui || ClipEditing
         return
     text := ClipGetTextByDisplay(row)
@@ -716,6 +779,9 @@ ClipListEnterEdit(row) {
         return
     ClipEditing := true
     ClipEditRow := row
+    ; 一字未改：空闲超时照样生效（用户进来看两眼就走的场景）。程序化赋值不会触发 Change，
+    ;   所以必须在这里显式清掉上一次编辑留下的标记。
+    ClipEditDirty := false
     ; 进编辑态前的悬停态一律清掉：列表行悬停不再有意义，操作条按钮也不该带着上次的高亮
     ClipHoverRow := 0
     ClipHoverTip := ""
@@ -818,6 +884,7 @@ ClipListOnKey(w, l, m, h) {
     global ClipGui, ClipEditing, ClipSel
     if !ClipGui || !ClipIsOwnHwnd(h)
         return ""
+    ClipIdleTouch()                    ; 有按键就算交互（编辑框里打字同样走这条：控件属于本线程）
     if ClipEditing {
         if w = 0x1B {                      ; Esc：取消
             ClipEditExit()
@@ -871,6 +938,7 @@ ClipListOnWheel(w, l, m, h) {
     global ClipGui, ClipScroll, ClipEditing, ClipEditBox
     if !ClipGui || !ClipIsOwnHwnd(h)
         return ""
+    ClipIdleTouch()                    ; 滚轮算交互
     delta := (w >> 16) & 0xFFFF
     if delta >= 0x8000
         delta -= 0x10000
@@ -910,6 +978,9 @@ ClipListOnMouseMove(w, l, m, h) {
     global ClipGui, ClipEditing, ClipHit, ClipHoverRow, ClipRows, ClipHoverTip
     if !ClipGui || !ClipIsOwnHwnd(h)
         return ""
+    ; 鼠标在浮窗上移动算交互：系统只在光标真的动了才发 WM_MOUSEMOVE，光标停在浮窗里不动
+    ;   是不会来的 —— 故「算交互」不会让浮窗因为鼠标恰好停在自己身上而永远不关
+    ClipIdleTouch()
     ; 预约 WM_MOUSELEAVE：光标一移出浮窗，消息就全归别的窗口，浮窗再也收不到鼠标消息，
     ;   最后划过的那一行底色会一直留在屏幕上（系统只在「预约后移出该窗口」时补发这一条，
     ;   且一次预约只管一次移出，故每次移动都要重约）
@@ -989,6 +1060,19 @@ ClipListOnMouseLeave(w, l, m, h) {
     old := ClipHoverRow
     ClipHoverRow := 0
     ClipPaintRow(old)
+    return ""
+}
+
+; 鼠标按下（WM_LBUTTONDOWN(0x201)）：算一次交互（刷新空闲计时）。
+; 为什么单独挂钩子、而不在 7 个点击回调（点行 / 置顶 / 纯文本 / 编辑 / 三个操作条按钮）里各写一句：
+;   这些回调都是「按下 → 抬起 → Click 事件」三步才到，且分散在多处；按下这一拍统一在窗口消息
+;   层面就能截到，一处收口。消息必须原样放行（return ""），否则控件收不到按下、Click 事件失效。
+; 注：点击通常伴随 WM_MOUSEMOVE，但不必然（鼠标不动直接按下去），故这一条不能省。
+ClipListOnLButtonDown(w, l, m, h) {
+    global ClipGui
+    if !ClipGui || !ClipIsOwnHwnd(h)
+        return ""
+    ClipIdleTouch()
     return ""
 }
 

@@ -11,6 +11,7 @@
 ;     且选中项恒落在可见窗口内；滚轮只滚动视图并把选中项带到边界
 ;   - 行内三个按钮与整行的「真实 Click 事件链路」（回归：Click 回调误写成 ByRef 形参）
 ;   - 失焦自动关闭必须区分「焦点在浮窗内部迁移」（回归：一进编辑态就自杀）
+;   - 空闲自动关闭（防假死兜底）：到点会关、有交互不关、编辑态内容改过就不关
 ;   - 浮窗落位：落在输入法指示器的位置、开启期间抑制指示器（关掉恢复）、不越出工作区
 ;     （回归：物理/逻辑像素混用）
 ;   - 落盘往返：含制表符/换行/反斜杠的文本经 写盘 -> 读回 完全一致
@@ -282,6 +283,12 @@ RunChecks() {
     global ClipEditHead, ClipEditCount, ClipHoverTip
     global IndicatorCaptureSuppress, IndicatorCaptureSuppressCount
     global ClipAnchorX, ClipAnchorY
+    global CLIP_IDLE_MS, ClipIdleSince, ClipEditDirty
+
+    ; 本套断言大量是「直接调函数」而非产生真实交互，浮窗会长时间处于「无交互」状态 —— 先把空闲
+    ; 超时设成「关闭」（≤0 即关闭该功能，见 ClipArmIdleTimer），否则中途被它关掉会变成随机假失败。
+    ; 该行为在最后一节用自己的小节确定性验证。
+    CLIP_IDLE_MS := 0
 
     ; ---------------- 启动链路 ----------------
     InitClipboardHistory()
@@ -849,6 +856,69 @@ RunChecks() {
     Sleep 120
     Check(!ClipGui, "失焦后浮窗应自动关闭")
     Check(WinExist("ahk_id " focusHwnd) = 0, "失焦关闭后窗口不应残留")
+
+    ; ---------------- 空闲自动关闭（防假死的兜底）----------------
+    ; 设计行为：浮窗全程持有焦点，正常靠「失焦即关」收场；但浮窗若**根本没拿到焦点**
+    ;   （热键被别的程序抢走 / 前台窗口不给焦点），WM_KILLFOCUS 永远不会来，浮窗就会一直压在
+    ;   屏幕上、把输入法指示器按在隐藏态。兜底 = 连续 CLIP_IDLE_MS 没有任何交互（按键 / 点击 /
+    ;   滚轮 / 鼠标移动）就自动关闭。
+    ; ①② 用真实计时器验「计时器真的上了表、到点真的会关」与「有交互就不关」（间隔随超时值走，
+    ;   见 ClipArmIdleTimer，故这里把超时改小后等它自己到点，而不是直接调 ClipIdleCheck）。
+    CLIP_IDLE_MS := 400
+    ClipListOpen()
+    OnMessage(0x0008, ClipListOnLostFocus, 0)     ; 测试进程无前台窗口，避免浮窗被回收
+    Check(ClipGui ? true : false, "空闲用例：浮窗应已打开")
+    Check(Abs(A_TickCount - ClipIdleSince) < 2000,
+        "打开浮窗应刷新空闲起点（实际距现在 " (A_TickCount - ClipIdleSince) "ms）")
+    Sleep 1200
+    Check(!ClipGui, "空闲超过 CLIP_IDLE_MS 应自动关闭")
+    Check(!IndicatorCaptureSuppress && IndicatorCaptureSuppressCount = 0,
+        "空闲自动关闭也必须恢复输入法指示器，实际计数=" IndicatorCaptureSuppressCount)
+
+    ; ② 有交互就不该关：每 160ms 投递一条 WM_MOUSEMOVE（真实交互链路，会刷新空闲起点），
+    ;    累计时长已明显超过 CLIP_IDLE_MS，浮窗必须还活着
+    ClipListOpen()
+    OnMessage(0x0008, ClipListOnLostFocus, 0)
+    t0 := A_TickCount
+    loop 6 {
+        Sleep 120
+        DllCall("PostMessage", "ptr", ClipGui.Hwnd, "uint", 0x200, "uptr", 0, "ptr", 0)
+        Sleep 40                                   ; 让消息循环把这条消息处理掉（刷新时间戳）
+    }
+    Check(A_TickCount - t0 > CLIP_IDLE_MS,
+        "前置：本用例累计时长应已超过 CLIP_IDLE_MS（实际 " (A_TickCount - t0) "ms）")
+    Check(ClipGui ? true : false, "持续有交互（鼠标移动）时不应自动关闭")
+
+    ; ③④⑤ 只看「策略」，与计时器无关：改用显式时间戳 + 直接调 ClipIdleCheck 驱动，结果确定且不耗时
+    ;   （超时同时改回一个大值：免得准备步骤的耗时把浮窗提前关掉）
+    CLIP_IDLE_MS := 60000
+
+    ; ③ 编辑态、一字未改：与列表态同等处理（进来看了两眼就走）
+    ClipAdd("空闲用例甲", false)
+    ClipListRender()
+    ClipListEnterEdit(1)
+    Check(ClipEditing, "空闲用例：应已进入编辑态")
+    Check(!ClipEditDirty, "刚进入编辑态应视为「未改动」")
+    ClipIdleSince := A_TickCount - CLIP_IDLE_MS - 1000     ; 摆成「早已超时」
+    ClipIdleCheck()
+    Check(!ClipGui, "编辑态一字未改时应按空闲关闭")
+
+    ; ④ 编辑态、内容改过：绝不自动关闭（用户敲了一半的字不能丢）
+    ClipListOpen()
+    OnMessage(0x0008, ClipListOnLostFocus, 0)
+    ClipListEnterEdit(1)
+    ClipEditBox.Value := "改过了"
+    ClipEditChanged(ClipEditBox, "")              ; 模拟 Change 事件（程序化赋值不触发它）
+    Check(ClipEditDirty, "改动编辑框内容后应标记为已改动")
+    ClipIdleSince := A_TickCount - CLIP_IDLE_MS - 1000
+    ClipIdleCheck()
+    Check(ClipGui ? true : false, "编辑态有未保存改动时不应自动关闭")
+    Check(ClipEditing, "编辑态有改动时应保持编辑态")
+    ; ⑤ 退出编辑态回到列表态：「已改动」标记不得残留（否则列表态的空闲超时永远失效）
+    ClipEditExit()
+    ClipIdleSince := A_TickCount - CLIP_IDLE_MS - 1000
+    ClipIdleCheck()
+    Check(!ClipGui, "退出编辑态回到列表态后，空闲超时应重新生效")
 }
 
 RunChecks()
