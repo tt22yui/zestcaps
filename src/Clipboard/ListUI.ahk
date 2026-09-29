@@ -551,8 +551,8 @@ ClipPlacement(mx, my, w, h, wa, offX, offY) {
 ; 定位：把浮窗搬到输入法指示器的位置（光标右下方），并让指示器在浮窗期间隐藏
 ; ⚠️ 坐标有两套，必须换算，否则高分屏上浮窗会甩到「光标坐标 × 缩放比」处：
 ;   · GetCursorPos / MonitorGetWorkArea 给的是**物理像素**；
-;   · 本窗口没加 -DPIScale（见文件头），Gui.Move 的位置与尺寸都会被 AHK 按
-;     A_ScreenDPI/96 缩放，所以传进去的必须是**逻辑像素**。
+;   · 本窗口没加 -DPIScale（见文件头），Gui.Move 的位置与尺寸都会被 AHK 按**所在显示器那一档**
+;     缩放（`ClipDpiScale`），所以传进去的必须是**逻辑像素**。
 ;   实测 125% 屏上旧写法把浮窗放到光标坐标的 1.25 倍处（偏出约 290px），且夹取时混用
 ;   两套单位，右边会顶出屏幕。这里先统一换算成逻辑像素，再全部在逻辑像素下计算。
 ; ⚠️ 锚点用 GetCursorPos 取而不是 MouseGetPos：后者受全局 CoordMode 影响，而
@@ -570,14 +570,39 @@ ClipListPosition(mx := "auto", my := "auto") {
     if (mx = "auto" || my = "auto")
         mx := ClipAnchorX, my := ClipAnchorY
     MonitorGetWorkArea(MonitorIndexAt(mx, my), &wl, &wt, &wr, &wb)
-    ; 物理像素 → 逻辑像素（Gui.Move 与控件尺寸用的那套）
-    scale := A_ScreenDPI / 96
+    ; 物理像素 → 逻辑像素（Gui.Move 与控件尺寸用的那套）；缩放比取**锚点所在显示器**那一档
+    scale := ClipDpiScale(mx, my)
     lx := mx / scale, ly := my / scale
     wl /= scale, wt /= scale, wr /= scale, wb /= scale
     ; 指示器偏移是物理像素（它用 SetWindowPos 物理坐标定位），故换算到逻辑像素再套用
     p := ClipPlacement(lx, ly, CLIP_WIN_W, h, {l: wl, t: wt, r: wr, b: wb}
         , IND_OFFSET_X / scale, IND_OFFSET_Y / scale)
     ClipGui.Move(p.x, p.y, CLIP_WIN_W, h)
+}
+
+; 物理像素 → AHK 逻辑像素的缩放比（本进程 DPI 感知，Gui.Move / 控件尺寸都会被 AHK 再缩放一次）
+; ⚠️ 不能直接用 A_ScreenDPI：多显示器各自设了不同缩放时它给的是主屏（系统）那一档，光标在副屏上
+;   就会按错的因子换算 —— 落点整体偏移，夹取用的工作区边界也跟着错。取法：用锚点问「它落在哪个
+;   显示器」（MonitorFromPoint）→ 取该显示器的有效 DPI（GetDpiForMonitor）。
+;   单屏 / 锚点在主屏时结果与 A_ScreenDPI 完全一致；API 拿不到（老系统）时回退到 A_ScreenDPI。
+ClipDpiScale(px, py) {
+    static MONITOR_DEFAULTTONEAREST := 2
+    static MDT_EFFECTIVE_DPI := 0
+    ; POINT 结构按值传：8 字节 = x 在低 32 位、y 在高 32 位（负数坐标靠补码天然成立）
+    pt := (py << 32) | (px & 0xFFFFFFFF)
+    hMon := 0
+    try
+        hMon := DllCall("MonitorFromPoint", "int64", pt, "uint", MONITOR_DEFAULTTONEAREST, "ptr")
+    if hMon {
+        dpiX := 0, dpiY := 0
+        try {
+            hr := DllCall("Shcore\GetDpiForMonitor", "ptr", hMon, "int", MDT_EFFECTIVE_DPI
+                , "uint*", &dpiX, "uint*", &dpiY, "int")
+            if (hr = 0 && dpiX >= 96)
+                return dpiX / 96
+        }
+    }
+    return A_ScreenDPI / 96
 }
 
 ; ------------------------------------------------------------------

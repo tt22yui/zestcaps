@@ -776,6 +776,10 @@ RunChecks() {
     ClipScroll := 1
     ClipListRender()                              ; 3 行 → 浮窗高度固定，落点可精确断言
     MonitorGetWorkArea(MonitorGetPrimary(), &pwl, &pwt, &pwr, &pwb)
+    ; 换算用的缩放比按「锚点所在显示器」取：主屏（原点所在屏）那一档必须与 A_ScreenDPI 一致，
+    ;   副屏异缩放时才会不同（多屏异缩放在本机测不了，故这里只钉住主屏这一档的接口正确）
+    Check(ClipDpiScale(0, 0) = A_ScreenDPI / 96,
+        "主屏缩放比应与 A_ScreenDPI 一致，实际 " ClipDpiScale(0, 0) " vs " A_ScreenDPI / 96)
     ; ① 光标在工作区右侧中部（右、下都放得下）→ 必须落在指示器位置：
     ;    浮窗左上角 = 光标 + (IND_OFFSET_X, IND_OFFSET_Y)，即指示器本来出现的那个点
     ;    （x 要给浮窗宽高留足余量：贴太右会被夹取，断言就测不到「指示器位置」本身了）
