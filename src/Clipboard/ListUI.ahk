@@ -148,6 +148,7 @@ ClipListOpen() {
     OnMessage(0x100, ClipListOnKey)
     OnMessage(0x20A, ClipListOnWheel)
     OnMessage(0x200, ClipListOnMouseMove)
+    OnMessage(0x2A3, ClipListOnMouseLeave)
     OnMessage(0x0008, ClipListOnLostFocus)
     ; 落点一并写进日志：排查「按了热键没反应」时先分辨是浮窗没开、还是开到了屏幕外
     ;（高分屏上曾因物理/逻辑像素混用把浮窗整块甩到屏幕外，日志里却只有一句「已打开」）
@@ -173,6 +174,7 @@ ClipListClose() {
     OnMessage(0x100, ClipListOnKey, 0)
     OnMessage(0x20A, ClipListOnWheel, 0)
     OnMessage(0x200, ClipListOnMouseMove, 0)
+    OnMessage(0x2A3, ClipListOnMouseLeave, 0)
     OnMessage(0x0008, ClipListOnLostFocus, 0)
     try ClipGui.Destroy()
     ; 控件对象随窗口一起失效，必须整池丢弃，否则下次打开会往已销毁的控件上写
@@ -883,6 +885,10 @@ ClipListOnMouseMove(w, l, m, h) {
     global ClipGui, ClipEditing, ClipHit, ClipHoverRow, ClipRows, ClipHoverTip
     if !ClipGui || !ClipIsOwnHwnd(h)
         return ""
+    ; 预约 WM_MOUSELEAVE：光标一移出浮窗，消息就全归别的窗口，浮窗再也收不到鼠标消息，
+    ;   最后划过的那一行底色会一直留在屏幕上（系统只在「预约后移出该窗口」时补发这一条，
+    ;   且一次预约只管一次移出，故每次移动都要重约）
+    ClipTrackLeave(h)
     if ClipEditing {
         name := ClipTipHitName(h)
         if name != ClipHoverTip {
@@ -908,6 +914,56 @@ ClipListOnMouseMove(w, l, m, h) {
         ClipPaintRow(old)
     if row
         ClipPaintRow(row)
+    return ""
+}
+
+; 让系统在鼠标移出 hwnd 时补发一条 WM_MOUSELEAVE(0x2A3)。
+; 为什么需要：见 ClipListOnMouseMove 里的说明 —— 不做这件事，移出浮窗后悬停底色会一直亮着
+;   （消息归属别的窗口，浮窗永远等不到「清除」那一拍）。
+; ⚠️ TRACKMOUSEEVENT 的 cbSize 必须按目标架构给（含 DWORD 后的对齐填充：x64 = 24、x86 = 16），
+;   给错结构大小会被直接拒绝，表现为「预约了却从不来消息」。
+ClipTrackLeave(hwnd) {
+    static TME_LEAVE := 0x00000002
+    static size := A_PtrSize = 8 ? 24 : 16
+    tme := Buffer(size, 0)
+    NumPut("uint", size, tme, 0)          ; cbSize
+    NumPut("uint", TME_LEAVE, tme, 4)     ; dwFlags
+    NumPut("ptr", hwnd, tme, 8)           ; hwndTrack
+    ; 预约失败（极罕见）只是收不到 WM_MOUSELEAVE，不该把悬停本身一起拖垮
+    try
+        return DllCall("TrackMouseEvent", "ptr", tme)
+    catch
+        return 0
+}
+
+; 鼠标移出（WM_MOUSELEAVE(0x2A3)）：清掉悬停高亮（预约见 ClipTrackLeave）
+; ⚠️ 必须先确认「移出的是不是当前亮着的那一行」：两行之间移动时，旧行的 LEAVE 可能晚于新行的
+;   MOUSEMOVE 到达（都是投递消息），无条件清除会把刚点亮的新行也灭掉，鼠标停在行上却没有高亮。
+ClipListOnMouseLeave(w, l, m, h) {
+    global ClipGui, ClipEditing, ClipHit, ClipRows, ClipHoverRow, ClipHoverTip
+    if !ClipGui || !ClipIsOwnHwnd(h)
+        return ""
+    if ClipEditing {
+        ; 编辑态点亮的不是行，而是操作条按钮（ClipHoverTip 存按钮名）
+        name := ClipTipHitName(h)
+        if name && name != ClipHoverTip
+            return ""
+        if ClipHoverTip != "" {
+            ClipHoverTip := ""
+            ClipPaintTips()
+        }
+        return ""
+    }
+    if !ClipHoverRow
+        return ""
+    slotIdx := ClipHit.Has(h) ? ClipHit[h] : 0
+    row := slotIdx ? ClipRows[slotIdx].bg.Tag : 0
+    if row && row != ClipHoverRow
+        return ""
+    ; 先改状态再重画：ClipPaintRow 是按当前 ClipHoverRow 决定底色的
+    old := ClipHoverRow
+    ClipHoverRow := 0
+    ClipPaintRow(old)
     return ""
 }
 

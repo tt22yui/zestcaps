@@ -180,9 +180,21 @@ HitProcName(hwnd) {
         return "(未知)"
 }
 
-; 模拟光标移到某控件上：WM_MOUSEMOVE 必须 PostMessage（走消息队列）才会被 OnMessage 拦到
+; 模拟光标移到某控件上：WM_MOUSEMOVE 必须 PostMessage（走消息队列）才会被 OnMessage 拦到。
+; ⚠️ 期间先摘掉 0x2A3（WM_MOUSELEAVE）：产品在 WM_MOUSEMOVE 里会顺手预约「移出通知」，而合成
+;   消息时真实光标并不在控件上 —— 系统对这种窗口会**立刻**补发一条真实 MOUSELEAVE（本机实测：
+;   同一 tick 内就到达），把刚点亮的悬停瞬间清掉，「点亮」类断言必挂。摘掉期间让这条排队消息
+;   被忽略并排空，之后再接回，后面的「移出清除」断言才有意义。
 HoverTipAt(hwnd) {
+    OnMessage(0x2A3, ClipListOnMouseLeave, 0)
     DllCall("PostMessage", "ptr", hwnd, "uint", 0x200, "uptr", 0, "ptr", (4 | (4 << 16)))
+    Sleep 80
+    OnMessage(0x2A3, ClipListOnMouseLeave)
+}
+
+; 模拟光标移出某控件 / 整个浮窗：WM_MOUSELEAVE(0x2A3) 同样必须 PostMessage 才会被拦到
+LeaveCtrl(hwnd) {
+    DllCall("PostMessage", "ptr", hwnd, "uint", 0x2A3, "uptr", 0, "ptr", 0)
     Sleep 80
 }
 
@@ -386,6 +398,12 @@ RunChecks() {
     Check(ClipHoverTip = "cancel", "悬停「取消」应点亮它，实际 [" ClipHoverTip "]")
     HoverTipAt(ClipEditBox.Hwnd)
     Check(ClipHoverTip = "", "光标移出按钮应清掉悬停，实际 [" ClipHoverTip "]")
+    ; 移出**浮窗**（而不是移到浮窗里别的控件）：移出后不再有 WM_MOUSEMOVE，只能靠 WM_MOUSELEAVE
+    ;   兜底，否则按钮高亮会一直亮着
+    HoverTipAt(ClipEditBtnSave.Hwnd)
+    Check(ClipHoverTip = "save", "前置：悬停「保存」应先点亮，实际 [" ClipHoverTip "]")
+    LeaveCtrl(ClipEditBtnSave.Hwnd)
+    Check(ClipHoverTip = "", "编辑态移出浮窗应清掉按钮高亮（WM_MOUSELEAVE），实际 [" ClipHoverTip "]")
     ; 滚轮：输入框没有系统滚动条（深色里那条亮白滚动条已去掉），滚轮改由浮窗自己转成
     ;   EM_LINESCROLL —— 多行 Edit 在没有 WS_VSCROLL 时自己不理 WM_MOUSEWHEEL
     longLines := ""
@@ -697,14 +715,26 @@ RunChecks() {
     ClipListRender()
     Check(ClipRows[1].bg.Visible, "悬停测试：第 1 行应可见")
     ParkPopupAwayFromCursor()     ; 先躲开真实光标（见函数注释），否则下面的断言会被真实鼠标覆盖
-    ; ⚠️ 必须用 PostMessage（走消息队列）：OnMessage 是在脚本消息循环里拦截的，
-    ;   SendMessage 直接调 wndproc，绕过队列，回调不会被触发 —— 那样测出来是假失败
-    DllCall("PostMessage", "ptr", ClipRows[1].bg.Hwnd, "uint", 0x200, "uptr", 0, "ptr", (4 | (4 << 16)))
-    Sleep 150
+    ; ⚠️ 消息要 PostMessage 走消息队列（OnMessage 在脚本消息循环里拦的是队列消息；SendMessage
+    ;   直接调 wndproc，回调不会被触发，测出来是假失败）。0x2A3 的摘挂由 HoverTipAt 负责。
+    HoverTipAt(ClipRows[1].bg.Hwnd)
     Check(ClipHoverRow = ClipRows[1].bg.Tag, "鼠标移到行内控件上应点亮整行，实际 ClipHoverRow=" ClipHoverRow)
-    DllCall("PostMessage", "ptr", ClipGui.Hwnd, "uint", 0x200, "uptr", 0, "ptr", 0)
-    Sleep 150
+    HoverTipAt(ClipGui.Hwnd)
     Check(ClipHoverRow = 0, "鼠标移出到浮窗空白处应清除悬停，实际 ClipHoverRow=" ClipHoverRow)
+    ; 移出**浮窗**（不是移到窗口内空白处）：移出后不再有任何 WM_MOUSEMOVE，必须靠 WM_MOUSELEAVE
+    ;   兜底清除 —— 否则最后划过的那一行底色会一直亮在屏幕上（回归）
+    HoverTipAt(ClipRows[1].bg.Hwnd)
+    Check(ClipHoverRow = ClipRows[1].bg.Tag, "前置：第 1 行应已被悬停点亮，实际 " ClipHoverRow)
+    LeaveCtrl(ClipRows[1].bg.Hwnd)
+    Check(ClipHoverRow = 0, "鼠标移出浮窗应清掉悬停（WM_MOUSELEAVE），实际 " ClipHoverRow)
+    ; 两行之间移动：旧行的 LEAVE 可能晚于新行的 MOUSEMOVE 到达，不得把刚点亮的新行也灭掉
+    HoverTipAt(ClipRows[2].bg.Hwnd)
+    Check(ClipHoverRow = ClipRows[2].bg.Tag, "前置：第 2 行应已被悬停点亮，实际 " ClipHoverRow)
+    LeaveCtrl(ClipRows[1].bg.Hwnd)
+    Check(ClipHoverRow = ClipRows[2].bg.Tag,
+        "旧行的 MOUSELEAVE 不应清掉新行的悬停，实际 ClipHoverRow=" ClipHoverRow)
+    LeaveCtrl(ClipRows[2].bg.Hwnd)
+    Check(ClipHoverRow = 0, "新行自己移出后也应清掉，实际 " ClipHoverRow)
     ; 本节至此把 0x0008 钩子摘掉（它在「点编辑按钮」那两行前后才临时接回），
     ; 避免后续小节被测试机上的焦点漂移干扰（与 EnsureOpen 同策略）。
     OnMessage(0x0008, ClipListOnLostFocus, 0)
