@@ -5,7 +5,10 @@
 ;   - 浮窗渲染：空历史占位、每行 4 个控件（行背景 + 置顶 + 纯文本 + 编辑）
 ;   - 行内 Tag 定位：行号 -> 行背景文字（验证「显示行号 == 存储下标」的不变式）
 ;   - 置顶 / 取消置顶、编辑提交、空文本保存即删除、行号失效保护
-;   - 滚动：↑ ↓ PgUp PgDn Home End 与滚轮，且只在可见 10 行内渲染
+;   - 行内序号前缀、按像素宽度截断的长文本预览（不是按字符数）
+;   - 键盘选中模型：↑ ↓ PgUp PgDn Home End 移动「选中项」本身（不是在滚动视图），
+;     且选中项恒落在可见窗口内；滚轮只滚动视图并把选中项带到边界
+;   - 行内三个按钮与整行的「真实 Click 事件链路」（回归：Click 回调误写成 ByRef 形参）
 ;   - 浮窗落位：落在输入法指示器的位置、开启期间抑制指示器（关掉恢复）、不越出工作区
 ;     （回归：物理/逻辑像素混用）
 ;   - 落盘往返：含制表符/换行/反斜杠的文本经 写盘 -> 读回 完全一致
@@ -120,9 +123,9 @@ CountVisible(g) {
     return n
 }
 
-; 取某行「行背景」控件的文字：行背景最宽（铺满整行），
-; 按钮只有 CLIP_BTN_W 且是图标，据此识别行背景
-RowLabel(g, rowNo) {
+; 取某行「行背景」控件的原始文字（含行首序号，如 "  1. 第三条"）
+; 行背景文字最长（序号 + 预览），三个按钮只有单字符图标，据此识别行背景
+RowRawText(g, rowNo) {
     for c in GuiControls(g) {
         try {
             if c.Visible && c.Tag = rowNo && StrLen(c.Text) > 1
@@ -132,6 +135,10 @@ RowLabel(g, rowNo) {
     return ""
 }
 
+; 取某行行背景的预览正文：剥掉行首序号前缀，便于与条目正文直接比对
+RowLabel(g, rowNo) {
+    return RegExReplace(RowRawText(g, rowNo), "^\s*\d+\.\s", "")
+}
 
 ; 统计某行可见且带该 Tag 的控件数（每行应为 4 个：行背景 + 三个按钮）
 RowCtrlCount(g, rowNo) {
@@ -151,6 +158,25 @@ WheelParam(delta) {
     return ((delta & 0xFFFF) << 16) & 0xFFFFFFFF
 }
 
+; 用真实鼠标消息点击控件，走 Gui 的 Click 事件链路
+; （ControlClick 对静态控件报「Target control not found」，故直接投递鼠标消息。
+;   AHK 对控件通知的派发不在 SendMessage 内同步完成，返回后要让消息循环跑一拍）
+ClickCtrl(h) {
+    lp := 6 | (6 << 16)
+    DllCall("SendMessage", "ptr", h, "uint", 0x0201, "uptr", 0x0001, "ptr", lp)   ; WM_LBUTTONDOWN
+    DllCall("SendMessage", "ptr", h, "uint", 0x0202, "uptr", 0x0000, "ptr", lp)   ; WM_LBUTTONUP
+    Sleep 150
+}
+
+; 命中窗口的进程名：用来区分「浮窗自己的控件」与「第三方窗口压在浮窗上」
+HitProcName(hwnd) {
+    if !hwnd
+        return "(空)"
+    try
+        return WinGetProcessName("ahk_id " hwnd)
+    catch
+        return "(未知)"
+}
 
 
 ; 控件在屏幕上的矩形（像素）
@@ -166,6 +192,34 @@ RectsIntersect(a, b) {
     return !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y)
 }
 
+; 把浮窗显式摆到「真实光标所在半屏的反方向」那一角。
+; 悬停断言只验证「消息 → 行」的映射，但浮窗若正好落在**真实光标身下**，系统会给它补发
+; 真实的 WM_MOUSEMOVE（鼠标没动、窗口挪过来了），悬停行会被真实光标覆盖成别的值 ——
+; 表现为偶发失败。落位规则本来就会把浮窗夹到目标角，故取对角的角点当定位点即可，
+; 天然与真实光标分开（浮窗尺寸远小于半个工作区）。
+ParkPopupAwayFromCursor() {
+    cp := Buffer(8)
+    DllCall("GetCursorPos", "ptr", cp)
+    cx := NumGet(cp, 0, "int"), cy := NumGet(cp, 4, "int")
+    MonitorGetWorkArea(MonitorIndexAt(cx, cy), &wl, &wt, &wr, &wb)
+    ; 角点取「工作区内侧 ±1」：越出工作区的坐标会落到别的显示器上，MonitorIndexAt 就选错屏了
+    px := (cx < (wl + wr) // 2) ? wr - 1 : wl + 1
+    py := (cy < (wt + wb) // 2) ? wb - 1 : wt + 1
+    ClipListPosition(px, py)
+    Sleep 80
+}
+
+; 控件中心点上「实际会收到鼠标消息」的窗口：WindowFromPoint 与真实鼠标路由同一套命中测试
+; （会跳过对命中测试透明的窗口）。屏幕坐标为负（显示器在左/上方）时无法打包成 POINT，
+; 返回 -1 表示本机无法判定，调用方按「跳过」处理。
+HitUnder(hwnd) {
+    r := CtrlRect(hwnd)
+    x := r.x + r.w // 2
+    y := r.y + r.h // 2
+    if (x < 0 || y < 0)
+        return -1
+    return DllCall("WindowFromPoint", "int64", (y << 32) | (x & 0xFFFFFFFF), "ptr")
+}
 
 ; 统计落盘文件里能解析成合法记录的行数（坏行会被 ClipParseRecord 拒绝）
 CountParsableLines(path) {
@@ -176,13 +230,13 @@ CountParsableLines(path) {
     } catch {
         return 0
     }
-    for ln in StrSplit(content, "`n") {
-        ln := StrReplace(ln, "`r")
-        if ln = ""
+    for line in StrSplit(content, "`n") {
+        line := StrReplace(line, "`r")
+        if line = ""
             continue
         p := false
         t := ""
-        if ClipParseRecord(ln, &p, &t)
+        if ClipParseRecord(line, &p, &t)
             n++
     }
     return n
@@ -201,7 +255,7 @@ CommitEdit(text) {
 }
 
 RunChecks() {
-    global ClipItems, ClipGui, ClipScroll, ClipEditing, ClipEditBox, ClipListLimit
+    global ClipItems, ClipGui, ClipScroll, ClipSel, ClipEditing, ClipEditBox, ClipListLimit, ClipRows, ClipHoverRow
     global IndicatorCaptureSuppress, IndicatorCaptureSuppressCount
     global ClipAnchorX, ClipAnchorY
 
@@ -225,6 +279,9 @@ RunChecks() {
     Check(RowCtrlCount(ClipGui, 2) = 4, "第 2 行应有 4 个控件")
     Check(RowLabel(ClipGui, 1) = "第三条", "第 1 行应是最新一条，实际 [" RowLabel(ClipGui, 1) "]")
     Check(RowLabel(ClipGui, 3) = "第一条", "第 3 行应是最旧一条，实际 [" RowLabel(ClipGui, 3) "]")
+    Check(RowRawText(ClipGui, 1) = "  1. 第三条", "第 1 行应带序号前缀，实际 [" RowRawText(ClipGui, 1) "]")
+    Check(RowRawText(ClipGui, 10) = "", "只有 3 条时第 10 行不应渲染")
+    Check(ClipSel = 1, "打开时默认选中第 1 行（最新一条），实际 " ClipSel)
 
     ; 控件池不随条目增减而变（AHK v2 无法销毁控件，靠 Visible 复用）
     poolSize := GuiControls(ClipGui).Length
@@ -312,20 +369,39 @@ RunChecks() {
     h := EnsureOpen()
     Check(CountVisible(ClipGui) = 10 * 4, "条目超过可见行数时仍只显示 10 行，实际 " CountVisible(ClipGui))
     Check(ClipScroll = 1, "初始滚动位置应为 1")
+    Check(ClipSel = 1, "初始选中项应为第 1 行")
 
+    ; ---------------- 键盘选中模型（移动的是「选中项」，不是滚动视图）----------------
+    ; 早期实现里 ↑↓ 只滚动列表、屏幕上没有任何选中标记，Enter 粘的是「首可见行」，
+    ; 用户无从判断会粘哪一条 —— 这正是「交互不合用」的根因，故逐条钉住语义。
     ClipListOnKey(0x28, 0, 0, h)        ; ↓
-    Check(ClipScroll = 2, "↓ 应下移一行")
+    Check(ClipSel = 2, "↓ 应把选中项下移一行，实际 " ClipSel)
+    Check(ClipScroll = 1, "选中项仍在首屏内时视图不应滚动，实际 " ClipScroll)
     ClipListOnKey(0x26, 0, 0, h)        ; ↑
-    Check(ClipScroll = 1, "↑ 应上移一行")
+    Check(ClipSel = 1, "↑ 应把选中项上移一行，实际 " ClipSel)
+    ClipListOnKey(0x26, 0, 0, h)        ; ↑ 越界
+    Check(ClipSel = 1, "顶部再按 ↑ 应停在 1，实际 " ClipSel)
     ClipListOnKey(0x22, 0, 0, h)        ; PgDn
-    Check(ClipScroll = Min(maxScroll, 11), "PgDn 应下翻一屏")
+    Check(ClipSel = Min(expectTotal, 11), "PgDn 应把选中项下移一屏，实际 " ClipSel)
+    Check(ClipScroll = 2, "选中项移出首屏后视图应跟上，实际 " ClipScroll)
+    Check(ClipSel >= ClipScroll && ClipSel <= ClipScroll + 9,
+        "选中行必须落在可见窗口内（scroll=" ClipScroll " sel=" ClipSel "）")
     ClipListOnKey(0x21, 0, 0, h)        ; PgUp
-    Check(ClipScroll = 1, "PgUp 应上翻一屏")
+    Check(ClipSel = 1, "PgUp 应把选中项移回首行，实际 " ClipSel)
+    Check(ClipScroll = 1, "PgUp 后视图应回到顶部，实际 " ClipScroll)
     ClipListOnKey(0x23, 0, 0, h)        ; End
-    Check(ClipScroll = maxScroll, "End 应跳到最底")
+    Check(ClipSel = expectTotal, "End 应选中最早一条，实际 " ClipSel)
+    Check(ClipScroll = maxScroll, "End 后视图应滚到最底，实际 " ClipScroll)
     ClipListOnKey(0x24, 0, 0, h)        ; Home
-    Check(ClipScroll = 1, "Home 应回到最新")
+    Check(ClipSel = 1, "Home 应选中最新一条，实际 " ClipSel)
+    Check(ClipScroll = 1, "Home 后视图应回到顶部，实际 " ClipScroll)
+    ; Enter 粘贴的是 ClipSel 指向的那一条（不真的发 ^v：会粘进当前前台窗口，
+    ; 这里只钉住「选中行 -> 真实条目」这条映射本身）
+    ClipMoveSelTo(3)
+    Check(ClipSel = 3 && ClipGetTextByDisplay(ClipSel) != "", "选中行必须指向一条真实条目")
+    Check(CountVisible(ClipGui) = 10 * 4, "选中项移动后仍只渲染 10 行，实际 " CountVisible(ClipGui))
 
+    ; ---------------- 滚轮：滚的是视图，选中项被带出可见区时贴到边界 ----------------
     ; 滚轮：wParam 低位是按键状态、高位是有符号增量（120 的整数倍，向下为负）
     ; ⚠️ 必须用真实消息的形状（无符号 32 位）构造，否则测不出解码 bug：
     ;   真实向下滚一格是 0xFF880000（右移得 65416），而不是 64 位符号扩展的 -120
@@ -338,12 +414,44 @@ RunChecks() {
         ClipListOnWheel(WheelParam(-120), 0, 0, h)   ; 一路滚到底，验证不越界
     Check(ClipScroll = maxScroll, "滚到底应停在最后一屏（" maxScroll "），实际 " ClipScroll)
     Check(ClipScroll = Floor(ClipScroll), "滚动位置应始终是整数，实际 " ClipScroll)
+    Check(ClipSel >= ClipScroll && ClipSel <= ClipScroll + 9,
+        "滚到底后选中行仍须可见（scroll=" ClipScroll " sel=" ClipSel "）")
+    selBefore := ClipSel
     ClipListOnKey(0x26, 0, 0, h)
-    ClipListOnKey(0x26, 0, 0, h)
-    Check(ClipScroll = maxScroll - 2, "到底后 ↑ 仍应可上移")
+    Check(ClipSel = selBefore - 1, "到底后 ↑ 应仍可上移选中项，实际 " ClipSel)
+    Check(ClipSel >= ClipScroll && ClipSel <= ClipScroll + 9,
+        "上移后选中行仍须可见（scroll=" ClipScroll " sel=" ClipSel "）")
     ; 非本浮窗的按键一律不处理（消息回调必须自行按 hwnd 过滤）
     Check(ClipListOnKey(0x28, 0, 0, 0) = "", "非本浮窗的按键应原样交给系统")
-    Check(ClipScroll = maxScroll - 2, "非本浮窗的按键不应改变滚动位置")
+    Check(ClipSel = selBefore - 1, "非本浮窗的按键不应改变选中项")
+
+    ; ---------------- 长文本预览按像素宽度截断 ----------------
+    ; 早期把「像素宽度」当「字符数」传进 ClipPreviewText（传了 382 个字符），
+    ; 一整段文本会被塞进一行、被控件裁掉，行里根本读不出内容。
+    ; ⚠️ 不要写死行号：置顶项恒排在显示第 1 行，这里按「哪一行带省略号」定位
+    longText := ""
+    Loop 40
+        longText .= "中文测试ABC"
+    ClipAdd(longText, false)
+    ClipScroll := 1
+    ClipSel := 1
+    ClipListRender()
+    rawLong := ""
+    Loop 10 {
+        t := RowRawText(ClipGui, A_Index)
+        if InStr(t, "…") {
+            rawLong := t
+            break
+        }
+    }
+    Check(rawLong != "", "超宽预览应带省略号（可见 10 行内）")
+    Check(StrLen(rawLong) > 0 && StrLen(rawLong) < 80,
+        "一行预览长度应受像素宽度约束，实际 " StrLen(rawLong) " 字")
+    found := false
+    for it in ClipItems
+        if it.text = longText
+            found := true
+    Check(found, "预览截断不得改动存储的原文")
 
     ; ---------------- 本浮窗 hwnd 识别 ----------------
     EnsureOpen()
@@ -356,6 +464,99 @@ RunChecks() {
     Check(ClipIsOwnHwnd(childHwnd), "子控件 hwnd 应识别为本浮窗")
     Check(!ClipIsOwnHwnd(0), "0 应识别为非本浮窗")
 
+    ; ---------------- 行内控件命中测试：按钮必须真的收得到点击 ----------------
+    ; 背景：行背景原先是铺满整行的一张 Text，四个控件都注册了 Click（AHK 自动补 SS_NOTIFY，
+    ;   因而都对命中测试可见），而 AHK v2 **先建的子控件在上层** —— 后建的行背景把先建的
+    ;   三个按钮整个盖住，点行内任何位置都命中行背景：表现为「按钮没反应、点哪都直接粘贴」。
+    ;   合成点击是直接投给控件本身的，绕过命中测试，抓不到这个；必须问系统的命中结果。
+    ClipListClose()
+    ClipListOpen()
+    while ClipItemCount() > 0
+        ClipSetTextByDisplay(1, "")
+    ClipAdd("命中测试：第一条要足够长，把行内预览撑满，看看会不会压到右侧按钮上", false)
+    ClipAdd("命中测试：第二条", false)
+    ClipScroll := 1
+    ClipListRender()
+    Loop 2 {
+        rowIdx := A_Index
+        rr := ClipRows[rowIdx]
+        bgR := CtrlRect(rr.bg.Hwnd)
+        for c in [rr.pin, rr.plain, rr.edit] {
+            cr := CtrlRect(c.Hwnd)
+            Check(!RectsIntersect(bgR, cr),
+                "行 " rowIdx "：行背景不得与行内按钮重叠（重叠即按钮点不到）")
+            Check(cr.x >= bgR.x + bgR.w,
+                "行 " rowIdx "：按钮应完全落在行背景右侧（按钮 x=" cr.x "，行背景右缘=" bgR.x + bgR.w "）")
+        }
+        ; 系统命中测试：这些控件的中心点必须回到控件自己（-1 = 本机坐标无法判定，跳过）
+        ; ⚠️ 允许「命中第三方窗口」：常驻工具可能挂着铺满工作区的隐形窗口，在 z 序高于浮窗时
+        ;   在 z 序高于浮窗时把整片区域盖住，此时系统命中结果当然不是浮窗控件 —— 属环境干扰，
+        ;   不是浮窗自己的层级问题。真正要钉死的是：命中不得是本浮窗的**其它控件**
+        ;   （那正是「行背景盖住按钮，点哪都没反应」的形态）
+        for c in [rr.bg, rr.pin, rr.plain, rr.edit] {
+            u := HitUnder(c.Hwnd)
+            Check(u = -1 || u = c.Hwnd || !ClipIsOwnHwnd(u),
+                "行 " rowIdx "：控件中心点不得被本浮窗的其它控件抢走（命中 hwnd=" u " 进程=" HitProcName(u)
+                "，控件 hwnd=" c.Hwnd "）")
+        }
+    }
+
+    ; ---------------- 行内按钮 / 整行：真实 Click 事件链路 ----------------
+    ; 背景：四个点击回调曾被写成 `ClipXxxClick(ctrl, &info)`。AHK v2 里 `&info` 是
+    ;   「按引用传参」，而 Gui 的 Click 事件传进来的是一个整数，绑定当场抛
+    ;   「Parameter #2 ... requires a variable reference」，函数体一行都不执行 ——
+    ;   表现为「点整行、点三个按钮全都没反应」。此前测试全部直接调函数，从未触发事件，
+    ;   所以整条点击链路全废也没被测出来。本节用真实鼠标消息驱动控件，钉住事件链路本身。
+    ; ⚠️「整行 / 纯文本」的回调会真的 Send "^v"：在跑测试的机器上会粘进用户当前窗口。
+    ;   故只在**空历史**下驱动它们（ClipPasteRow 取不到文本会早退，不发 ^v），
+    ;   作用是把「回调里还有没有 ByRef 形参」暴露成运行期异常（OnError -> 非零退出）。
+    ;   先建一条再清空：新建控件池时 Tag 是「未赋值」，读 Tag 本身就抛异常，
+    ;   必须先绑过一次（留下越界的陈旧 Tag），测到的才是回调而不是 Tag 读取。
+    ClipListClose()
+    ClipListOpen()                    ; 用 ClipListOpen（非 EnsureOpen）以确保 0x0008 钩子在注册态
+    Check(ClipGui ? true : false, "按钮测试：浮窗应已打开")
+    while ClipItemCount() > 0
+        ClipSetTextByDisplay(1, "")
+    Check(ClipItemCount() = 0, "按钮测试：应已清空历史")
+    ClipAdd("占位行", false)
+    ClipSetTextByDisplay(1, "")
+    Check(ClipItemCount() = 0, "按钮测试：占位行应已删除")
+    ; ⚠️ 本阶段「失焦即关」还分不清「焦点在浮窗内部迁移」：真实点击让浮窗拿到焦点后，
+    ;   焦点一被系统挪走浮窗就被关掉，下面的 Click 链路断言会随机误报。本节只验 Click
+    ;   链路，先临时摘掉 0x0008 钩子，点完再接回去（后续小节照旧在注册态）。
+    OnMessage(0x0008, ClipListOnLostFocus, 0)
+    ClickCtrl(ClipRows[1].bg.Hwnd)
+    ClickCtrl(ClipRows[1].plain.Hwnd)
+    Check(ClipGui ? true : false, "空历史下点整行 / 纯文本应早退，不关闭浮窗")
+    Check(ClipItemCount() = 0, "空历史下点整行 / 纯文本不应新增条目")
+
+    ; 有数据时驱动两个「无副作用」按钮：置顶 / 编辑（可观测，能正面证明事件真的触发）
+    ClipAdd("按钮乙", false)
+    ClipAdd("按钮甲", false)
+    ClipScroll := 1
+    ClipListRender()
+    Check(RowLabel(ClipGui, 1) = "按钮甲", "按钮测试：第 1 行应是按钮甲，实际 [" RowLabel(ClipGui, 1) "]")
+    ClickCtrl(ClipRows[1].pin.Hwnd)
+    Check(ClipIsPinnedByDisplay(1), "点置顶按钮应真的置顶（Click 事件必须触发到回调）")
+    ClickCtrl(ClipRows[1].pin.Hwnd)
+    Check(!ClipIsPinnedByDisplay(1), "再点置顶按钮应取消置顶")
+    OnMessage(0x0008, ClipListOnLostFocus)
+    ; 悬停：真实 WM_MOUSEMOVE 必须点亮整行
+    ; 回归：曾用 MouseGetPos 第 4 个输出参数当控件对象（v2 里它是 ClassNN 字符串），
+    ;   鼠标一划过浮窗就抛异常，悬停高亮整条失效
+    ClipListRender()
+    Check(ClipRows[1].bg.Visible, "悬停测试：第 1 行应可见")
+    ParkPopupAwayFromCursor()     ; 先躲开真实光标（见函数注释），否则下面的断言会被真实鼠标覆盖
+    ; ⚠️ 必须用 PostMessage（走消息队列）：OnMessage 是在脚本消息循环里拦截的，
+    ;   SendMessage 直接调 wndproc，绕过队列，回调不会被触发 —— 那样测出来是假失败
+    DllCall("PostMessage", "ptr", ClipRows[1].bg.Hwnd, "uint", 0x200, "uptr", 0, "ptr", (4 | (4 << 16)))
+    Sleep 150
+    Check(ClipHoverRow = ClipRows[1].bg.Tag, "鼠标移到行内控件上应点亮整行，实际 ClipHoverRow=" ClipHoverRow)
+    DllCall("PostMessage", "ptr", ClipGui.Hwnd, "uint", 0x200, "uptr", 0, "ptr", 0)
+    Sleep 150
+    Check(ClipHoverRow = 0, "鼠标移出到浮窗空白处应清除悬停，实际 ClipHoverRow=" ClipHoverRow)
+    ; 断言跑完再注销，避免后续小节被测试机上的焦点漂移干扰（与 EnsureOpen 同策略）。
+    OnMessage(0x0008, ClipListOnLostFocus, 0)
 
     ; ---------------- 浮窗落位：指示器位置，且开启期间指示器让位 ----------------
     ; 需求：浮窗出现在输入法指示器的位置（光标右下方，偏移 IND_OFFSET_X/Y）；指示器在浮窗

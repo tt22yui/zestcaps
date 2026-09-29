@@ -3,6 +3,7 @@
 ; 覆盖纯函数：
 ;   Text.ahk    PlainTextClean / ClipEscape / ClipUnescape / ClipBuildRecord
 ;               / ClipParseRecord / ClipTruncate / ClipPreviewText
+;               / ClipCharUnits / ClipPreviewByPx
 ;               / ClipNewItem / ClipDisplayOrder / ClipDisplayIndex / ClipApplyLimit
 ;   ListUI.ahk  ClipPlacement（浮窗落位纯几何：指示器位置 + 翻上 / 夹取）
 ; 单跑：AutoHotkey64 test\Clipboard\test_unit_clipboard.ahk
@@ -176,6 +177,31 @@ class ClipboardUnitTest {
         Yunit.Assert(ClipPreviewText("ab`ncd", 10) = "ab" CLIP_NEWLINE_MARK "cd", "未超长时 ↵ 应保留")
     }
 
+    test_字符宽度单位() {
+        Yunit.Assert(ClipCharUnits("a") = 1, "ASCII 应记 1 个半角单位")
+        Yunit.Assert(ClipCharUnits(" ") = 1, "空格应记 1 个半角单位")
+        Yunit.Assert(ClipCharUnits("中") = 2, "汉字应记 2 个半角单位")
+        Yunit.Assert(ClipCharUnits("，") = 2, "全角标点应记 2 个半角单位")
+        Yunit.Assert(ClipCharUnits("") = 0, "空串应记 0 个单位")
+    }
+
+    test_按像素宽度预览() {
+        ; 半角单位宽 CLIP_PREVIEW_UNIT_PX(6px)：48px = 8 个单位，便于按整算断言
+        Yunit.Assert(ClipPreviewByPx("", 100) = "", "空串应返回空串")
+        Yunit.Assert(ClipPreviewByPx("abc", 0) = "", "宽度 0 应返回空串")
+        Yunit.Assert(ClipPreviewByPx("abc", -5) = "", "负宽度应返回空串")
+        Yunit.Assert(ClipPreviewByPx("abc", 100) = "abc", "放得下应原样返回（不补省略号）")
+        Yunit.Assert(ClipPreviewByPx("abcdefgh", 48) = "abcdefgh", "正好占满 8 个单位不应补省略号")
+        Yunit.Assert(ClipPreviewByPx("abcdefghi", 48) = "abcdefgh…", "超一个半角字符应截断并补省略号")
+        Yunit.Assert(ClipPreviewByPx("中文测试啊", 48) = "中文测试…", "全角字符应按 2 个单位计算")
+    }
+
+    test_按像素宽度预览先折叠控制字符() {
+        Yunit.Assert(ClipPreviewByPx("a`r`nb", 100) = "a" CLIP_NEWLINE_MARK "b", "CRLF 应先折成一个 ↵")
+        Yunit.Assert(ClipPreviewByPx("a`tb", 100) = "a b", "制表符应先折成空格")
+        ; ↵(U+21B5) 也是全角字符，按 2 个单位算：12px = 2 个单位，只放得下一个 a
+        Yunit.Assert(ClipPreviewByPx("a`nb", 12) = "a…", "折出的 ↵ 与汉字同权（占 2 个单位）")
+    }
 
     ; ================= 历史项构造 =================
     test_构造历史项() {

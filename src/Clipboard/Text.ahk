@@ -131,6 +131,45 @@ ClipPreviewText(text, maxChars) {
 }
 
 ; ------------------------------------------------------------------
+; 行内预览的「像素宽度」截断
+; 为什么不能只看字符数：浮窗行高是固定像素，同样 40 个字符在半角文本里只占半行、
+;   在全角文本里会顶满一行 —— 只按字符数截断要么浪费半行、要么被控件裁掉（长日志
+;   / 代码尤其明显）。实测宽度需要 GDI 调用，对一行 26px 的预览不值得，故按估算宽度。
+; ------------------------------------------------------------------
+CLIP_PREVIEW_UNIT_PX := 6      ; 一个「半角单位」在 9pt Microsoft YaHei 下的估算像素宽
+
+; 单字符占几个半角单位：ASCII 与拉丁扩展记 1，其余（汉字 / 全角标点 / 韩文等）记 2
+ClipCharUnits(ch) {
+    if ch = ""
+        return 0
+    return Ord(ch) < 0x1100 ? 1 : 2
+}
+
+; 按像素宽度生成预览：先折叠换行 / 制表符（与 ClipPreviewText 同一套），再按估算宽度截断
+ClipPreviewByPx(text, maxPx) {
+    s := ClipPreviewText(text, 0x7FFFFFFF)   ; 只折叠控制字符，不按字符数截断
+    if maxPx <= 0 || s = ""
+        return ""
+    budget := Floor(maxPx / CLIP_PREVIEW_UNIT_PX)
+    if budget < 2
+        budget := 2
+    out := ""
+    used := 0
+    i := 1
+    n := StrLen(s)
+    while i <= n {
+        ch := SubStr(s, i, 1)
+        w := ClipCharUnits(ch)
+        if used + w > budget
+            return out "…"
+        out .= ch
+        used += w
+        i += 1
+    }
+    return out
+}
+
+; ------------------------------------------------------------------
 ; 构造一条历史项（超长文本在此截断并打标记，UI 据此显示「已截断」角标）
 ; 返回对象：{ts, pinned, text, truncated}
 ; ------------------------------------------------------------------

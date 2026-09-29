@@ -9,9 +9,24 @@
 ;     不再跟随鼠标）：浮窗打开期间把指示器抑制掉、关闭后再恢复（见 ClipSuppressIndicator），
 ;     两者不会同时出现 —— 见 ClipPlacement / ClipListPosition
 ; 行结构：一个 Text 当行背景（同时是「点行即原样粘贴」的命中区）+ 三个 Text 当按钮；
-;   行内按钮在行背景之后创建 → z 序在上，点击优先命中按钮（与工具栏 Text 按钮同原理）
+;   行背景左对齐、行首带序号（" 1. "），预览按像素宽度截断（见 ClipPreviewByPx）——
+;   早期用 Center 且按「字符数」截断，长文本会顶满一行并钻到右侧按钮底下，完全读不出来；
+;   行背景与三个按钮**横向不重叠**：行背景只铺到按钮列左侧（CLIP_BG_W），按钮铺满行高占满右侧列。
+;   ⚠️ 早期写法是「行背景铺满整行 + 按钮叠在上面」，并想当然认为「后建的按钮 z 序在上」——
+;   AHK v2 实际相反：**先建的子控件在上层**，后建的会被压在下面。四个控件都注册了 Click
+;   （AHK 会自动补 SS_NOTIFY，因而都对命中测试可见），于是最上层那张铺满整行的行背景
+;   把三个按钮整个盖住：点行内任何位置都命中行背景 → 一律「点行粘贴」，按钮永远收不到点击。
+;   现在靠「几何不重叠」从结构上根除，不再依赖 z 序语义（工具栏的装饰性外框之所以没事，
+;   是因为它没注册 Click → 没有 SS_NOTIFY → 命中测试透明，消息会穿到下层控件）
+; 行三态（必须整行同色，否则选中行像「色带中间挖了三个洞」）：
+;   常态 UI_SURFACE / 悬停 UI_SURFACE_HOVER / 键盘选中 UI_ACCENT_WASH + UI_ACCENT_TEXT
+; 操作模型：
+;   鼠标——单击行 = 原样粘贴；行内三个按钮 = 置顶 / 纯文本粘贴 / 编辑；
+;   键盘——↑↓ 移动「高亮选中项」，Enter 粘贴选中项，Home / End 到首尾，PgUp / PgDn 翻屏；
+;         滚轮只滚动视图（选中项被滚出可见区时带到最近边界，保证「选中一定可见」）
 ; 事件分发：控件用 .Tag 携带行号 + 共享回调，滚动重定位时只需改 Tag，无需重建闭包
-; 悬停：OnMessage(0x200) + MouseGetPos 的控件输出做命中（比逐控件坐标判定省事）
+; 悬停：OnMessage(0x200)，用消息自带的目标 hwnd 在 ClipHit 里反查行（比逐控件坐标判定省事）
+;   ⚠️ 别改用 MouseGetPos 的第 4 个输出参数：v2 里它是 ClassNN 字符串，不是控件对象
 ; 键盘：AHK v2 的 GUI 控件没有 KeyDown 事件，一律走 OnMessage(0x100)
 ;
 ; ⚠️ 控件池（重要）：AHK v2 的 Gui 对象没有 Remove()，GuiCtrl 也没有 Dispose()，
@@ -27,11 +42,13 @@
 ; ==================================================================
 
 ; ----- 浮窗几何与样式 -----
-CLIP_ROW_H        := 26      ; 行高（像素）
-CLIP_WIN_W        := 480     ; 浮窗宽度（像素）
+CLIP_ROW_H        := 30      ; 行高（像素）
+CLIP_WIN_W        := 320     ; 浮窗宽度（像素，逻辑；125% 屏上约 400 物理像素）
 CLIP_VISIBLE_ROWS := 10      ; 最多显示几行，超出滚动
 CLIP_BTN_W        := 26      ; 行内按钮宽度（像素）
 CLIP_TIP_H        := 18      ; 编辑态底部提示条高度（像素）
+CLIP_BG_W         := CLIP_WIN_W - CLIP_BTN_W * 3   ; 行背景宽度：止于按钮列左侧，与按钮不重叠（见 ClipListBuildControls 的说明）
+CLIP_INDEX_W      := 30      ; 行首序号区宽度（像素，含 " 1. " 与左留白）
 CLIP_ICON_FONT    := "Segoe MDL2 Assets"   ; 图标字体（Win10/11 自带；其字形字宽/字面高度一致，混排天然对齐）
 
 ; MDL2 图标码位（已用 GetGlyphIndicesW(GGI_MARK_NONEXISTING_GLYPHS) 逐一核实确有字形）
@@ -39,6 +56,14 @@ CLIP_ICON_STAR      := Chr(0xE734)   ; 未置顶（空心星）
 CLIP_ICON_STAR_FILL := Chr(0xE735)   ; 已置顶（实心星）
 CLIP_ICON_PLAIN     := Chr(0xE8A5)   ; 纯文本粘贴
 CLIP_ICON_EDIT      := Chr(0xE70F)   ; 编辑
+
+; 行底色三态（常态 / 悬停 / 键盘选中）直接引用设计语言 token，且只在函数里读：
+; ⚠️ 不能写成顶层常量 —— 本模块必须能脱离 Config.ahk 单独 include（单测就只 include
+;   Clipboard 链），顶层执行时 UI_* 尚未定义，会直接抛「unset variable」。
+;   常态 UI_SURFACE ／ 悬停 UI_SURFACE_HOVER ／ 选中 UI_ACCENT_WASH + UI_ACCENT_TEXT
+
+; 行内预览可用像素宽（ClipPreviewByPx 按此截断；行背景宽 - 行首序号区）
+CLIP_PREVIEW_PX  := CLIP_BG_W - CLIP_INDEX_W
 
 ; ----- 浮窗会话状态 -----
 ClipGui       := 0            ; 列表浮窗 Gui 对象（0 = 未打开）
@@ -50,8 +75,9 @@ ClipScroll    := 1            ; 首个可见行下标（1 起始）
 ClipPrevHwnd  := 0            ; 打开浮窗前的前台窗口（粘贴后回跳用）
 ClipEditing   := false        ; 是否处于整窗编辑态
 ClipEditRow   := 0            ; 编辑中的行号
-ClipHit       := Map()        ; hwnd -> 悬停底色（行内按钮用）
-ClipHoverHwnd := 0            ; 当前悬停的 hwnd（0 = 无）
+ClipHit       := Map()        ; 控件 hwnd -> 行槽位下标（把任意行内控件反查成整行）
+ClipSel       := 1            ; 键盘选中的显示行号（1 起；↑↓ 移动，Enter 粘贴它）
+ClipHoverRow  := 0            ; 鼠标悬停的显示行号（0 = 无；整行高亮用）
 ClipAnchorX   := 0            ; 打开浮窗时的光标位置（物理像素）：落点只按它算（见 ClipListPosition）
 ClipAnchorY   := 0
 
@@ -66,7 +92,7 @@ ClipboardListToggle() {
 }
 
 ClipListOpen() {
-    global ClipGui, ClipScroll, ClipPrevHwnd, ClipEditing, ClipEditRow
+    global ClipGui, ClipScroll, ClipPrevHwnd, ClipEditing, ClipEditRow, ClipSel, ClipHoverRow
     global ClipAnchorX, ClipAnchorY
     if ClipGui
         return
@@ -79,6 +105,8 @@ ClipListOpen() {
     DllCall("GetCursorPos", "ptr", cp)
     ClipAnchorX := NumGet(cp, 0, "int"), ClipAnchorY := NumGet(cp, 4, "int")
     ClipScroll := 1
+    ClipSel := 1                  ; 打开时默认选中最新一条
+    ClipHoverRow := 0
     ClipEditing := false
     ClipEditRow := 0
 
@@ -114,7 +142,7 @@ ClipListOpen() {
 }
 
 ClipListClose() {
-    global ClipGui, ClipEditing, ClipEditBox, ClipEditTip, ClipEditRow, ClipHit, ClipHoverHwnd, ClipRows
+    global ClipGui, ClipEditing, ClipEditBox, ClipEditTip, ClipEditRow, ClipHit, ClipHoverRow, ClipRows, ClipSel
     if !ClipGui
         return
     ; 与 ClipListOpen 末尾的抑制成对：这里尽早恢复，后面几步（注销钩子 / 销毁窗口）万一抛异常，
@@ -134,7 +162,8 @@ ClipListClose() {
     ClipEditing := false
     ClipEditRow := 0
     ClipHit := Map()
-    ClipHoverHwnd := 0
+    ClipSel := 1
+    ClipHoverRow := 0
 }
 
 ; 数据层改完历史后调用：浮窗没开就是空操作，供 History.ahk 统一回调
@@ -153,30 +182,42 @@ ClipListBuildControls() {
     y := 0
     ; 用 Loop 计数而非 for i in <数字>：AHK v2 数字不可枚举（无 Range() 内置函数）
     Loop CLIP_VISIBLE_ROWS {
-        bx := CLIP_WIN_W - CLIP_BTN_W * 3
-        ; 行背景：铺满整行，同时是「点行即原样粘贴」的命中区
-        bg := ClipGui.Add("Text", "x0 y" y " w" CLIP_WIN_W " h" CLIP_ROW_H
-            " Center 0x200 Background" UI_SURFACE " c" UI_TEXT, "")
+        bx := CLIP_BG_W          ; 按钮列紧接行背景右缘，两者零重叠（见下）
+        ; 行背景：铺「行首序号 + 预览文本」区（宽 CLIP_BG_W，**只到按钮列左侧**），
+        ;   同时是「点行即原样粘贴」的命中区。
+        ; 左对齐：行首放序号、其后是预览文本；居中/右对齐会让长文本钻到右侧按钮底下。
+        ; ⚠️ 宽度必须止于按钮列左侧，不能铺满整行：AHK v2 **先建的子控件在上层**，
+        ;   铺满整行的背景会把后面创建的三个按钮整个盖住 —— 点击全部落到背景上，
+        ;   表现为「按钮没反应、点哪都直接粘贴」。靠几何不重叠根除，别依赖 z 序。
+        bg := ClipGui.Add("Text", "x0 y" y " w" CLIP_BG_W " h" CLIP_ROW_H
+            " Left 0x200 Background" UI_SURFACE " c" UI_TEXT, "")
         bg.OnEvent("Click", ClipRowClick)
+        ; 三个行内按钮：铺满行高（与行背景同高，右侧列无缝隙），彼此与行背景都不重叠
         ; 置顶按钮：已置顶用实心星 + 强调色，一眼区分收藏项
-        pin := ClipGui.Add("Text", "x" bx " y" (y + 2) " w" CLIP_BTN_W " h" (CLIP_ROW_H - 4)
+        pin := ClipGui.Add("Text", "x" bx " y" y " w" CLIP_BTN_W " h" CLIP_ROW_H
             " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, CLIP_ICON_STAR)
         pin.SetFont("s9", CLIP_ICON_FONT)
         pin.OnEvent("Click", ClipPinClick)
+        pin.ToolTip := "置顶 / 取消置顶（置顶项永远排在前面）"
         ; 纯文本粘贴按钮
-        plain := ClipGui.Add("Text", "x" (bx + CLIP_BTN_W) " y" (y + 2) " w" CLIP_BTN_W " h" (CLIP_ROW_H - 4)
+        plain := ClipGui.Add("Text", "x" (bx + CLIP_BTN_W) " y" y " w" CLIP_BTN_W " h" CLIP_ROW_H
             " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, CLIP_ICON_PLAIN)
         plain.SetFont("s9", CLIP_ICON_FONT)
         plain.OnEvent("Click", ClipPlainClick)
+        plain.ToolTip := "纯文本粘贴（去掉首尾空白）"
         ; 编辑按钮
-        btnEdit := ClipGui.Add("Text", "x" (bx + CLIP_BTN_W * 2) " y" (y + 2) " w" CLIP_BTN_W " h" (CLIP_ROW_H - 4)
+        btnEdit := ClipGui.Add("Text", "x" (bx + CLIP_BTN_W * 2) " y" y " w" CLIP_BTN_W " h" CLIP_ROW_H
             " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, CLIP_ICON_EDIT)
         btnEdit.SetFont("s9", CLIP_ICON_FONT)
         btnEdit.OnEvent("Click", ClipEditClick)
-        ; 悬停命中表：只登记行内三个按钮（行背景随行移动，不做逐行底色切换）
-        ClipHit[pin.Hwnd] := pin
-        ClipHit[plain.Hwnd] := plain
-        ClipHit[btnEdit.Hwnd] := btnEdit
+        btnEdit.ToolTip := "编辑这条（清空内容保存即删除）"
+        ; 悬停命中表：登记整行 4 个控件 → 行槽位下标。
+        ; 光标落在行内任意控件（含 3 个按钮）都要把「整行」点亮，否则行看着不像能点
+        slotIdx := A_Index
+        ClipHit[bg.Hwnd] := slotIdx
+        ClipHit[pin.Hwnd] := slotIdx
+        ClipHit[plain.Hwnd] := slotIdx
+        ClipHit[btnEdit.Hwnd] := slotIdx
         ClipRows.Push({bg: bg, pin: pin, plain: plain, edit: btnEdit})
         y += CLIP_ROW_H
     }
@@ -197,7 +238,7 @@ ClipListBuildControls() {
 ; 每行 4 个控件 = 行背景 + 置顶 + 纯文本 + 编辑
 ; ------------------------------------------------------------------
 ClipListRender() {
-    global ClipGui, ClipScroll, ClipEditing, ClipRows, ClipEmpty
+    global ClipGui, ClipScroll, ClipEditing, ClipRows, ClipEmpty, ClipSel
     if !ClipGui
         return
     total := ClipItemCount()
@@ -207,6 +248,14 @@ ClipListRender() {
         ClipScroll := maxScroll
     if ClipScroll < 1
         ClipScroll := 1
+    ; 选中行同样要夹取：删除 / 置顶重排 / 上限裁剪都会让旧行号失效
+    if total < 1
+        ClipSel := 1
+    else if ClipSel > total
+        ClipSel := total
+    if ClipSel < 1
+        ClipSel := 1
+    ClipEnsureSelVisible()
 
     if ClipEditing {
         ; 编辑态：只留输入框与提示条（行与占位全部隐藏）
@@ -243,7 +292,7 @@ ClipHideRow(slot) {
     slot.edit.Visible := false
 }
 
-; 把一个控件槽绑定到指定条目：改文字、改 Tag、改图标与强调色，并显示
+; 把一个控件槽绑定到指定条目：改文字、改 Tag、改图标，再按三态上色，并显示
 ; Tag 携带的是「浮窗里看到的行号」，故滚动后必须逐行重挂
 ; 条目按显示行号取（ClipItems 是新近顺序，显示顺序是派生视图）
 ClipListBindRow(slot, row) {
@@ -253,26 +302,75 @@ ClipListBindRow(slot, row) {
         return
     }
     slot.bg.Visible := true
-    slot.bg.Text := ClipPreviewText(it.text, CLIP_WIN_W - CLIP_BTN_W * 3 - 20)
+    ; 行首序号 + 按「像素宽度」截断的预览（不是按字符数，见 ClipPreviewByPx 的说明）
+    slot.bg.Text := ClipRowPrefix(row) ClipPreviewByPx(it.text, CLIP_PREVIEW_PX)
     slot.bg.Tag := row
-    ; 置顶态：实心星 + 强调色；取消置顶回落空心星 + 次要色
-    if it.pinned {
-        slot.pin.Text := CLIP_ICON_STAR_FILL
-        slot.pin.Opt("c" UI_ACCENT)
-    } else {
-        slot.pin.Text := CLIP_ICON_STAR
-        slot.pin.Opt("c" UI_TEXT_DIM)
-    }
+    ; 置顶态只看图标字形（实心/空心星）；具体颜色由 ClipApplyRowColors 按三态统一决定，
+    ; 否则「已置顶的选中行」会出现强调色落在靛墨底上看不清的问题
+    slot.pin.Text := it.pinned ? CLIP_ICON_STAR_FILL : CLIP_ICON_STAR
     slot.pin.Visible := true
     slot.pin.Tag := row
     slot.plain.Visible := true
     slot.plain.Tag := row
     slot.edit.Visible := true
     slot.edit.Tag := row
+    ClipApplyRowColors(slot, row, it.pinned)
+}
+
+; 行首序号：" 1. " / " 10. "（个位数补前导空格，数字列右对齐便于纵向扫读）
+ClipRowPrefix(row) {
+    if row < 10
+        return "  " row ". "
+    return " " row ". "
 }
 
 ; ------------------------------------------------------------------
+; 行三态上色：键盘选中 > 鼠标悬停 > 常态
+; 行背景与行内三个按钮必须同为一种底色，否则选中行会像「色带中间挖了三个洞」
+;（按钮是不透明 Text 控件，没法做成透明，只能整行跟着变）
 ; ------------------------------------------------------------------
+ClipApplyRowColors(slot, row, pinned) {
+    global ClipSel, ClipHoverRow
+    selected := (row = ClipSel)
+    hovered := (!selected && row = ClipHoverRow)
+    bg := UI_SURFACE            ; 常态
+    textFg := UI_TEXT
+    pinFg := pinned ? UI_ACCENT : UI_TEXT_DIM
+    btnFg := UI_TEXT_DIM
+    if selected {
+        bg := UI_ACCENT_WASH    ; 选中：深靛墨底 + 亮靛文字
+        textFg := UI_ACCENT_TEXT
+        pinFg := UI_ACCENT_TEXT
+        btnFg := UI_ACCENT_TEXT
+    } else if hovered {
+        bg := UI_SURFACE_HOVER  ; 悬停：比常态亮一档的灰
+    }
+    try slot.bg.Opt("Background" bg)
+    try slot.bg.Opt("c" textFg)
+    try slot.pin.Opt("Background" bg)
+    try slot.pin.Opt("c" pinFg)
+    try slot.plain.Opt("Background" bg)
+    try slot.plain.Opt("c" btnFg)
+    try slot.edit.Opt("Background" bg)
+    try slot.edit.Opt("c" btnFg)
+}
+
+; 重画屏幕上某一行（悬停态变化时只动变化的那两行，不整屏重渲染，避免闪烁）
+ClipPaintRow(row) {
+    global ClipGui, ClipScroll, ClipRows
+    if !ClipGui
+        return
+    slotIdx := row - ClipScroll + 1
+    if slotIdx < 1 || slotIdx > CLIP_VISIBLE_ROWS
+        return
+    slot := ClipRows[slotIdx]
+    if !slot.bg.Visible
+        return
+    it := ClipItemByDisplay(row)
+    if !it
+        return
+    ClipApplyRowColors(slot, row, it.pinned)
+}
 
 
 ; ------------------------------------------------------------------
@@ -350,17 +448,22 @@ ClipSuppressIndicator(on) {
 
 ; ------------------------------------------------------------------
 ; 共享事件回调（首参即控件，Tag 携带行号）
+; ⚠️ 第二参必须写成普通形参（info），绝不能写 `&info`：
+;   v1 的 ByRef 习惯在 v2 里是「按引用传参」，而 Click 事件传进来的是一个整数，
+;   绑定 ByRef 形参会直接抛「Parameter #2 ... requires a variable reference」，
+;   于是**每次点击都失败且函数体一行都不执行**（表现为「点了没反应」）。
+;   这条曾让整个浮窗的点击链路（粘贴 / 置顶 / 纯文本 / 编辑）全部失效。
 ; ------------------------------------------------------------------
-ClipRowClick(ctrl, &info) {
+ClipRowClick(ctrl, info) {
     ClipPasteRow(ctrl.Tag, false)
 }
-ClipPinClick(ctrl, &info) {
+ClipPinClick(ctrl, info) {
     ClipTogglePinByDisplay(ctrl.Tag)
 }
-ClipPlainClick(ctrl, &info) {
+ClipPlainClick(ctrl, info) {
     ClipPasteRow(ctrl.Tag, true)
 }
-ClipEditClick(ctrl, &info) {
+ClipEditClick(ctrl, info) {
     ClipListEnterEdit(ctrl.Tag)
 }
 
@@ -430,13 +533,66 @@ ClipEditExit() {
     ClipListRender()
 }
 
+; ------------------------------------------------------------------
+; 选中项移动 / 可见性
+; 「选中行 -> 要粘的那条」是唯一的映射，所以选中行必须始终合法且可见，
+; 否则用户看不到 Enter 会粘哪一条（早期只滚动、无选中，等于键盘不可用）
+; ------------------------------------------------------------------
+ClipMoveSel(delta) {
+    global ClipSel
+    ClipMoveSelTo(ClipSel + delta)
+}
+
+ClipMoveSelTo(row) {
+    global ClipSel
+    total := ClipItemCount()
+    if total < 1
+        row := 1
+    if row < 1
+        row := 1
+    if row > total
+        row := total
+    if row = ClipSel
+        return
+    ClipSel := row
+    ClipListRender()          ; 渲染收口处会调 ClipEnsureSelVisible 把视图跟上
+}
+
+; 把视图滚到选中行所在处（不改变选中项本身）
+ClipEnsureSelVisible() {
+    global ClipScroll, ClipSel
+    maxScroll := Max(1, ClipItemCount() - CLIP_VISIBLE_ROWS + 1)
+    if ClipSel < ClipScroll
+        ClipScroll := ClipSel
+    if ClipSel > ClipScroll + CLIP_VISIBLE_ROWS - 1
+        ClipScroll := ClipSel - CLIP_VISIBLE_ROWS + 1
+    if ClipScroll > maxScroll
+        ClipScroll := maxScroll
+    if ClipScroll < 1
+        ClipScroll := 1
+}
+
+; 滚轮滚的是「视图」而不是选中项；选中项被滚出可见区时带到最近边界，
+; 以维持「选中项永远可见」这条不变式
+ClipDragSelIntoView() {
+    global ClipScroll, ClipSel
+    total := ClipItemCount()
+    if ClipSel < ClipScroll
+        ClipSel := ClipScroll
+    if ClipSel > ClipScroll + CLIP_VISIBLE_ROWS - 1
+        ClipSel := ClipScroll + CLIP_VISIBLE_ROWS - 1
+    if ClipSel > total
+        ClipSel := total
+    if ClipSel < 1
+        ClipSel := 1
+}
 
 ; ------------------------------------------------------------------
 ; 键盘：OnMessage(0x100) —— 只处理本浮窗（含其子控件）的按键
 ; 未处理的键一律 return ""（return 1 / 非空值会吞掉系统默认处理）
 ; ------------------------------------------------------------------
 ClipListOnKey(w, l, m, h) {
-    global ClipGui, ClipEditing, ClipScroll
+    global ClipGui, ClipEditing, ClipSel
     if !ClipGui || !ClipIsOwnHwnd(h)
         return ""
     if ClipEditing {
@@ -452,50 +608,31 @@ ClipListOnKey(w, l, m, h) {
         return ""
     }
     total := ClipItemCount()
-    maxScroll := Max(1, total - CLIP_VISIBLE_ROWS + 1)
     switch w {
         case 0x1B:   ; Esc：关闭
             ClipListClose()
             return 1
-        case 0x0D:   ; Enter：粘贴当前首行（浮窗刚打开时最常见的意图）
+        case 0x0D:   ; Enter：粘贴「高亮选中的那一条」
             if total > 0
-                ClipPasteRow(ClipScroll, false)
+                ClipPasteRow(ClipSel, false)
             return 1
-        case 0x26:   ; ↑：上移一行（越靠前越新）
-            if ClipScroll > 1 {
-                ClipScroll -= 1
-                ClipListRender()
-            }
+        case 0x26:   ; ↑：选中上一条
+            ClipMoveSel(-1)
             return 1
-        case 0x28:   ; ↓：下移一行
-            if ClipScroll < maxScroll {
-                ClipScroll += 1
-                ClipListRender()
-            }
+        case 0x28:   ; ↓：选中下一条
+            ClipMoveSel(1)
             return 1
-        case 0x21:   ; PgUp：上翻一屏
-            if ClipScroll > 1 {
-                ClipScroll := Max(1, ClipScroll - CLIP_VISIBLE_ROWS)
-                ClipListRender()
-            }
+        case 0x21:   ; PgUp：选中项上移一屏
+            ClipMoveSel(-CLIP_VISIBLE_ROWS)
             return 1
-        case 0x22:   ; PgDn：下翻一屏
-            if ClipScroll < maxScroll {
-                ClipScroll := Min(maxScroll, ClipScroll + CLIP_VISIBLE_ROWS)
-                ClipListRender()
-            }
+        case 0x22:   ; PgDn：选中项下移一屏
+            ClipMoveSel(CLIP_VISIBLE_ROWS)
             return 1
-        case 0x24:   ; Home：回到最新
-            if ClipScroll != 1 {
-                ClipScroll := 1
-                ClipListRender()
-            }
+        case 0x24:   ; Home：选中最新一条
+            ClipMoveSelTo(1)
             return 1
-        case 0x23:   ; End：跳到最旧
-            if ClipScroll != maxScroll {
-                ClipScroll := maxScroll
-                ClipListRender()
-            }
+        case 0x23:   ; End：选中最早一条
+            ClipMoveSelTo(total)
             return 1
     }
     return ""
@@ -524,37 +661,40 @@ ClipListOnWheel(w, l, m, h) {
         next := Max(1, Min(maxScroll, next))
         if next != ClipScroll {
             ClipScroll := next
+            ; 滚轮只动视图；选中项被滚出可见区时带到最近边界（保持「选中一定可见」）
+            ClipDragSelIntoView()
             ClipListRender()
         }
     }
     return ""
 }
 
-; 悬停：WM_MOUSEMOVE(0x200) —— 用光标下的控件 hwnd 命中，只改变化的那一个
-; 行背景铺满整行且随行移动，不宜做逐行背景色切换（会与选中/置顶态打架），
-; 故只对行内三个按钮做悬停底色
+; 悬停：WM_MOUSEMOVE(0x200)
+;   列表态：光标落在行内任意控件上都把「整行」点亮；
+;   编辑态：列表行都隐藏着，改成给底部三个按钮做悬停反馈（此前按下去才有反应，毫无预告）
+; 为什么列表要整行亮：只亮右侧 3 个图标按钮时，鼠标扫过一整行毫无反馈，
+;   行看着不像能点（「单击即粘贴」的可发现性全靠这个底色）
 ClipListOnMouseMove(w, l, m, h) {
-    global ClipGui, ClipEditing, ClipHit, ClipHoverHwnd
-    if !ClipGui || ClipEditing
+    global ClipGui, ClipEditing, ClipHit, ClipHoverRow, ClipRows, ClipHoverTip
+    if !ClipGui || !ClipIsOwnHwnd(h)
         return ""
-    if !ClipIsOwnHwnd(h)
+    ; h 就是收到 WM_MOUSEMOVE 的窗口：行内控件都注册了 Click（AHK 会自动补 SS_NOTIFY），
+    ; 于是它们对命中测试可见，鼠标划过时消息直达「光标下那个控件」本身；
+    ; 再把控件 hwnd 经 ClipHit 反查成「行槽位 → 当前显示行号」。
+    ; ⚠️ 不要改用 MouseGetPos 的第 4 个输出参数：v2 里它是 ClassNN 字符串（不是控件对象），
+    ;   写成 mCtrl.Hwnd 会在鼠标一划过浮窗就抛「String has no property named Hwnd」，
+    ;   悬停高亮整条失效（异常还会被全局处理器吞掉，只表现为「扫过行没反应」）。
+    slotIdx := ClipHit.Has(h) ? ClipHit[h] : 0
+    row := slotIdx ? ClipRows[slotIdx].bg.Tag : 0
+    if row = ClipHoverRow
         return ""
-    ; MouseGetPos 的第 4 个输出参数直接给出光标下的控件对象（v2 无 ControlGetHwndUnderCursor）
-    mx := 0, my := 0, mWin := 0, mCtrl := 0
-    MouseGetPos &mx, &my, &mWin, &mCtrl
-    cur := mCtrl ? mCtrl.Hwnd : 0
-    if cur = ClipHoverHwnd
-        return ""
-    if ClipHoverHwnd && ClipHit.Has(ClipHoverHwnd) {
-        oldCtrl := ClipHit[ClipHoverHwnd]
-        try oldCtrl.Opt("Background" UI_SURFACE)
-        try oldCtrl.Redraw()
-    }
-    ClipHoverHwnd := cur
-    if ClipHit.Has(cur) {
-        try ClipHit[cur].Opt("Background" UI_BORDER)
-        try ClipHit[cur].Redraw()
-    }
+    old := ClipHoverRow
+    ClipHoverRow := row
+    ; 只重画变化的两行（旧悬停行与新悬停行），不整屏重渲染，避免闪烁
+    if old
+        ClipPaintRow(old)
+    if row
+        ClipPaintRow(row)
     return ""
 }
 
