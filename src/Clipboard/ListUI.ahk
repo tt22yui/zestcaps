@@ -344,6 +344,8 @@ ClipEditChanged(ctrl, info) {
 ; 编辑态整条「外壳」显隐（标题条 + 底部提示与三个按钮）
 ; 输入卡片由 ClipListRender / ClipEditHide 单独开关（它不属于这条外壳）
 ClipEditBarVisible(on) {
+    global ClipEditHead, ClipEditCount, ClipEditTip
+    global ClipEditBtnSave, ClipEditBtnSavePaste, ClipEditBtnCancel
     ClipEditHead.Visible := on
     ClipEditCount.Visible := on
     ClipEditTip.Visible := on
@@ -354,6 +356,7 @@ ClipEditBarVisible(on) {
 
 ; 退出编辑态的显隐复位（提交 / 取消共用；列表侧的重绘由调用方负责）
 ClipEditHide() {
+    global ClipEditBox
     ClipEditBox.Visible := false
     ClipEditBarVisible(false)
 }
@@ -617,6 +620,7 @@ ClipEditSaveClick(ctrl, info) {
 ; 「保存并粘贴」：先按「保存」落库（清空文本即删除该条），再把编辑后的内容粘回原窗口。
 ; 顺序不能反：先提交才会把浮窗画回列表态，紧接着的粘贴再关掉浮窗、把焦点还给原窗口。
 ClipEditSavePasteClick(ctrl, info) {
+    global ClipEditBox
     text := ClipEditBox.Value
     ClipEditCommit()
     ClipPasteText(text)
@@ -655,8 +659,9 @@ ClipPasteText(text) {
 }
 
 ; ------------------------------------------------------------------
-; 编辑态：整窗切换为一个多行 Edit + 底部提示条
-; 为什么不用行内编辑：26px 行高放不下多行输入与光标，且一次只改一条时
+; 编辑态：整窗切换为「顶部标题条（`编辑 · 第 N 条` + 实时字数）+ 输入卡片 + 底部操作条」
+;   （控件在 ClipListBuildControls 里一次建好，这里只负责显隐与取值）
+; 为什么不用行内编辑：30px 行高放不下多行输入与光标，且一次只改一条时
 ; 整窗切换比在行内塞控件更省心，误触概率也更小
 ; ------------------------------------------------------------------
 ClipListEnterEdit(row) {
