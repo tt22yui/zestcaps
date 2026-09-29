@@ -29,8 +29,8 @@ The CapsLock-based input method switching on macOS has always been a great exper
 
 ### 3. Clipboard History (Ctrl+Shift+V)
 
-- Press the hotkey to pop up the clipboard history window next to the cursor (10 rows by default, scrollable when longer); **clicking a row pastes it as-is** (original format) back into the previous window
 - Each row also offers two buttons: "paste as plain text" (strips formatting and leading/trailing whitespace) and "edit" (rewrite in place; clearing the content deletes the entry)
+- Press the hotkey to pop up the clipboard history window at the cursor's **lower right — exactly where the input-state indicator appears** (10 rows by default, scrollable when longer); the indicator hides while the window is open and comes back once it closes, so the two never overlap; **clicking a row pastes it as-is** (original format) back into the previous window
 - Supports **pinning favorites**: pinned entries always stay on top, are excluded from the item limit, and are kept forever
 - History is **stored as plain text** (at `src\Data\clipboard.txt` for source runs, UTF-8 without BOM) and restored across restarts
 - The item limit defaults to 10 and is adjustable in the settings window (5–100); duplicates are automatically "moved to the top" instead of added again

@@ -4,6 +4,7 @@
 ;   Text.ahk    PlainTextClean / ClipEscape / ClipUnescape / ClipBuildRecord
 ;               / ClipParseRecord / ClipTruncate / ClipPreviewText
 ;               / ClipNewItem / ClipDisplayOrder / ClipDisplayIndex / ClipApplyLimit
+;   ListUI.ahk  ClipPlacement（浮窗落位纯几何：指示器位置 + 翻上 / 夹取）
 ; 单跑：AutoHotkey64 test\Clipboard\test_unit_clipboard.ahk
 ; 聚合：AutoHotkey64 test\run_all_tests.ahk
 ; 判定：失败数 > 0 时退出码非 0；详细结果见 junit_unit_clipboard.xml 与 stdout
@@ -23,6 +24,9 @@
 
 ; 供本文件多处复用的固定时间戳（14 位）
 CLIP_TS_TEST := "20260928143000"
+
+; 供浮窗落位测试复用的固定工作区（1920×1080，左上角为原点）
+CLIP_WA_TEST := {l: 0, t: 0, r: 1920, b: 1080}
 
 class ClipboardUnitTest {
     ; ================= PlainTextClean =================
@@ -172,6 +176,7 @@ class ClipboardUnitTest {
         Yunit.Assert(ClipPreviewText("ab`ncd", 10) = "ab" CLIP_NEWLINE_MARK "cd", "未超长时 ↵ 应保留")
     }
 
+
     ; ================= 历史项构造 =================
     test_构造历史项() {
         it := ClipNewItem(CLIP_TS_TEST, 1, "hello")
@@ -309,6 +314,61 @@ class ClipboardUnitTest {
         items := [ClipNewItem(CLIP_TS_TEST, false, "a")]
         out := ClipApplyLimit(items, 100)
         Yunit.Assert(out.Length = 1, "上限远大于条数时应原样保留")
+    }
+
+    ; ================= 浮窗落位（ClipPlacement，纯几何）=================
+    ; 统一用 1920×1080 工作区（CLIP_WA_TEST），偏移取 Config.ahk 的规格字面值 ——
+    ; 单测只 include Clipboard 链（不含 Config.ahk），故不便引用 IND_* 常量：
+    ; 浮窗落在「指示器位置」= 光标右下方的 (+16, +20) 处（指示器在浮窗期间被抑制隐藏，
+    ; 由 test_clip_list_gui.ahk 用回调桩断言「开/关成对」）。
+
+    test_落位首选指示器位置() {
+        p := ClipPlacement(900, 400, 480, 260, CLIP_WA_TEST, 16, 20)
+        Yunit.Assert(p.x = 916 && p.y = 420, "应落在光标右下方（指示器位置），实际 " p.x "," p.y)
+    }
+
+    test_落位下方放不下翻到上方() {
+        p := ClipPlacement(1400, 900, 480, 260, CLIP_WA_TEST, 16, 20)
+        Yunit.Assert(p.y = 620, "下方放不下应整块翻到光标上方（my-h-20），实际 y=" p.y)
+        Yunit.Assert(p.y + 260 <= 900, "翻上后应整体在光标上方，实际 y=" p.y)
+        Yunit.Assert(p.x = 1416, "水平方向不受翻上影响，实际 " p.x)
+    }
+
+    test_落位右下角夹进工作区() {
+        ; 光标贴右下角：右、下都放不下，必须夹进工作区而不是跑出去
+        p := ClipPlacement(1900, 1070, 480, 260, CLIP_WA_TEST, 16, 20)
+        Yunit.Assert(p.x = 1424 && p.y = 790, "应夹到工作区内的极限位置，实际 " p.x "," p.y)
+        Yunit.Assert(p.x + 480 <= 1904 && p.y + 260 <= 1060, "不得越出工作区右/下缘，实际 " p.x "," p.y)
+    }
+
+    test_落位左上角贴边() {
+        p := ClipPlacement(5, 10, 480, 260, CLIP_WA_TEST, 16, 20)
+        Yunit.Assert(p.x >= 16 && p.y >= 20, "不得越出工作区左/上缘，实际 " p.x "," p.y)
+    }
+
+    test_落位上下都放不下时夹进工作区() {
+        ; 工作区很矮（300）且光标靠下：翻到上方仍越出上缘，只能夹回工作区贴住上缘
+        wa := {l: 0, t: 0, r: 1920, b: 300}
+        p := ClipPlacement(900, 250, 480, 260, wa, 16, 20)
+        Yunit.Assert(p.y = 20, "应贴工作区上缘留缝，实际 y=" p.y)
+        Yunit.Assert(p.y + 260 <= wa.b, "夹取后不得越出下缘，实际 " p.y + 260)
+    }
+
+    test_落位负坐标工作区() {
+        ; 显示器在主屏左侧时工作区是负坐标，落位规则不应依赖「坐标为正」
+        p := ClipPlacement(-100, 300, 480, 260, {l: -1680, t: 0, r: 0, b: 1000}, 16, 20)
+        Yunit.Assert(p.y = 320, "垂直方向按指示器位置落位，实际 y=" p.y)
+        Yunit.Assert(p.x = -496, "右侧放不下应夹到工作区右缘留缝，实际 " p.x)
+    }
+
+    test_落位恒在工作区内() {
+        ; 硬约束：无论光标在哪，浮窗都必须整块落在工作区内（宁可压住光标 / 指示器）
+        for cur in [[900, 400], [1000, 60], [1700, 1000], [5, 5], [1915, 1075], [300, 540]] {
+            p := ClipPlacement(cur[1], cur[2], 480, 260, CLIP_WA_TEST, 16, 20)
+            Yunit.Assert(p.x >= CLIP_WA_TEST.l && p.y >= CLIP_WA_TEST.t
+                && p.x + 480 <= CLIP_WA_TEST.r && p.y + 260 <= CLIP_WA_TEST.b,
+                "光标 " cur[1] "," cur[2] " 处浮窗不得越出工作区，实际 " p.x "," p.y)
+        }
     }
 
     ; ================= 组合场景 =================

@@ -6,6 +6,8 @@
 ;   - 行内 Tag 定位：行号 -> 行背景文字（验证「显示行号 == 存储下标」的不变式）
 ;   - 置顶 / 取消置顶、编辑提交、空文本保存即删除、行号失效保护
 ;   - 滚动：↑ ↓ PgUp PgDn Home End 与滚轮，且只在可见 10 行内渲染
+;   - 浮窗落位：落在输入法指示器的位置、开启期间抑制指示器（关掉恢复）、不越出工作区
+;     （回归：物理/逻辑像素混用）
 ;   - 落盘往返：含制表符/换行/反斜杠的文本经 写盘 -> 读回 完全一致
 ; 带看门狗（20 秒强制退出），结果写入 %TEMP%\_tmp_clip_list_gui.txt
 ; 注意：浮窗「失焦即关闭」是设计行为，测试环境焦点会漂移，
@@ -23,6 +25,13 @@ if FileExist(resultFile)
 #Include "..\..\src\Config\Config.ahk"
 DEBUG_LOG_ENABLED := false             ; 屏蔽日志写入，避免污染正式日志
 #Include "..\..\src\DebugLog\DebugLog.ahk"
+; 指示器模块也一并加载：浮窗落点用的正是指示器的偏移量（IND_OFFSET_*），且浮窗期间要抑制
+; 指示器 —— 直接断言真实的抑制计数，比在测试里自搭回调桩更接近实际链路。
+; IndicatorEnabled := false：不启动跟随定时器，也就不需要真的跑 IME 检测（IME.ahk 仍按
+; Main.ahk 的顺序一并加载，否则 Indicator.ahk 里对它的调用会被 #Warn 报成 UseUnsetLocal）
+IndicatorEnabled := false
+#Include "..\..\src\Indicator\IME.ahk"
+#Include "..\..\src\Indicator\Indicator.ahk"
 #Include "..\..\src\Clipboard\Clipboard.ahk"
 
 ; 落盘重定向到临时目录：绝不读写开发机上真实的 src\Data\clipboard.txt
@@ -42,7 +51,7 @@ ClipTestOnError(thrown, mode) {
         what := "?"
     }
     try {
-        FileAppend "ERROR " thrown.Message " @ " what " (mode=" mode ")`n", resultFile
+        FileAppend "ERROR " thrown.Message " @ " what " (line=" thrown.Line ", file=" thrown.File ", mode=" mode ")`n", resultFile
     }
     ExitApp 1
 }
@@ -123,6 +132,7 @@ RowLabel(g, rowNo) {
     return ""
 }
 
+
 ; 统计某行可见且带该 Tag 的控件数（每行应为 4 个：行背景 + 三个按钮）
 RowCtrlCount(g, rowNo) {
     n := 0
@@ -140,6 +150,22 @@ RowCtrlCount(g, rowNo) {
 WheelParam(delta) {
     return ((delta & 0xFFFF) << 16) & 0xFFFFFFFF
 }
+
+
+
+; 控件在屏幕上的矩形（像素）
+CtrlRect(hwnd) {
+    r := Buffer(16)
+    DllCall("GetWindowRect", "ptr", hwnd, "ptr", r)
+    return {x: NumGet(r, 0, "int"), y: NumGet(r, 4, "int")
+        , w: NumGet(r, 8, "int") - NumGet(r, 0, "int"), h: NumGet(r, 12, "int") - NumGet(r, 4, "int")}
+}
+
+; 两矩形是否相交（相切不算相交）
+RectsIntersect(a, b) {
+    return !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y)
+}
+
 
 ; 统计落盘文件里能解析成合法记录的行数（坏行会被 ClipParseRecord 拒绝）
 CountParsableLines(path) {
@@ -176,6 +202,8 @@ CommitEdit(text) {
 
 RunChecks() {
     global ClipItems, ClipGui, ClipScroll, ClipEditing, ClipEditBox, ClipListLimit
+    global IndicatorCaptureSuppress, IndicatorCaptureSuppressCount
+    global ClipAnchorX, ClipAnchorY
 
     ; ---------------- 启动链路 ----------------
     InitClipboardHistory()
@@ -327,6 +355,67 @@ RunChecks() {
     }
     Check(ClipIsOwnHwnd(childHwnd), "子控件 hwnd 应识别为本浮窗")
     Check(!ClipIsOwnHwnd(0), "0 应识别为非本浮窗")
+
+
+    ; ---------------- 浮窗落位：指示器位置，且开启期间指示器让位 ----------------
+    ; 需求：浮窗出现在输入法指示器的位置（光标右下方，偏移 IND_OFFSET_X/Y）；指示器在浮窗
+    ;   打开期间隐藏、关掉浮窗再恢复 —— 占位 + 让位，取代早先「躲到光标左下方」的绕行方案。
+    ; 回归：ClipListPosition 曾把「物理像素的光标 / 工作区」直接喂给 Gui.Move，而 AHK 会按
+    ;   A_ScreenDPI/96 再缩放一次 → 125% 屏上浮窗落到光标坐标的 1.25 倍处（实测偏出约
+    ;   290px），夹取也按错的边界算、右边会顶出屏幕。故这里同时钉住「落点相对光标」与「在
+    ;   工作区内」，落位规则本身由单测（ClipPlacement）覆盖。
+    ; 指示器就是本测试一并加载的 Indicator 模块，故这里断言真实的抑制计数：
+    ; 打开置 1、关闭归 0（引用计数由该模块维护，成对调用是本模块的责任）。
+    ClipListClose()
+    ClipListOpen()
+    OnMessage(0x0008, ClipListOnLostFocus, 0)     ; 测试进程无前台窗口，避免浮窗被回收
+    Check(IndicatorCaptureSuppress && IndicatorCaptureSuppressCount = 1,
+        "打开浮窗应抑制输入法指示器（浮窗占的正是它的位置），实际计数=" IndicatorCaptureSuppressCount)
+    while ClipItemCount() > 0
+        ClipSetTextByDisplay(1, "")
+    ClipAdd("落位测试甲", false)
+    ClipAdd("落位测试乙", false)
+    ClipAdd("落位测试丙", false)
+    ClipScroll := 1
+    ClipListRender()                              ; 3 行 → 浮窗高度固定，落点可精确断言
+    MonitorGetWorkArea(MonitorGetPrimary(), &pwl, &pwt, &pwr, &pwb)
+    ; ① 光标在工作区右侧中部（右、下都放得下）→ 必须落在指示器位置：
+    ;    浮窗左上角 = 光标 + (IND_OFFSET_X, IND_OFFSET_Y)，即指示器本来出现的那个点
+    ;    （x 要给浮窗宽高留足余量：贴太右会被夹取，断言就测不到「指示器位置」本身了）
+    cx := pwr - 800, cy := (pwt + pwb) // 2
+    ClipListPosition(cx, cy)
+    Sleep 80
+    rr := CtrlRect(ClipGui.Hwnd)
+    Check(Abs(rr.x - (cx + IND_OFFSET_X)) <= 2,
+        "浮窗左缘应在光标右侧偏移处（左缘=" rr.x " 期望=" cx + IND_OFFSET_X "）")
+    Check(Abs(rr.y - (cy + IND_OFFSET_Y)) <= 2,
+        "浮窗上缘应在光标下方偏移处（上缘=" rr.y " 期望=" cy + IND_OFFSET_Y "）")
+    ; ② 四角附近各来一发：无论怎么翻上 / 夹取，都必须整块落在工作区内
+    for pos in [[pwl + 10, pwt + 10], [pwr - 10, pwt + 10], [pwl + 10, pwb - 10], [pwr - 10, pwb - 10]] {
+        ClipListPosition(pos[1], pos[2])
+        Sleep 60
+        rr := CtrlRect(ClipGui.Hwnd)
+        Check(rr.x >= pwl && rr.y >= pwt && rr.x + rr.w <= pwr && rr.y + rr.h <= pwb,
+            "落位不得越出工作区（光标 " pos[1] "," pos[2] " 浮窗 " rr.x "," rr.y " " rr.w "x" rr.h "）")
+    }
+    ; ③ 落点只在打开时确定：之后每次渲染都按「打开时的光标锚点」算，不跟实时光标走 ——
+    ;    否则点一下横在光标下的置顶 / 编辑按钮，浮窗就会整块跳到光标右下方（旧实现每次
+    ;    渲染都重新取实时光标）。这里直接改锚点后调一次 auto 定位来验证：
+    ;    落点必须跟着锚点走，而不是真实光标当时所在处。
+    ax := pwl + 100, ay := pwt + 100
+    ClipAnchorX := ax, ClipAnchorY := ay
+    ClipListPosition()
+    Sleep 80
+    rr := CtrlRect(ClipGui.Hwnd)
+    Check(Abs(rr.x - (ax + IND_OFFSET_X)) <= 2 && Abs(rr.y - (ay + IND_OFFSET_Y)) <= 2,
+        "落点应按打开时的锚点算（左缘=" rr.x " 期望=" ax + IND_OFFSET_X "；上缘=" rr.y " 期望=" ay + IND_OFFSET_Y "）")
+    ; ④ 关闭浮窗：指示器抑制计数必须归零（否则指示器一直不显示）
+    ClipListClose()
+    Check(!IndicatorCaptureSuppress && IndicatorCaptureSuppressCount = 0,
+        "关闭浮窗应恢复输入法指示器（引用计数归零），实际计数=" IndicatorCaptureSuppressCount)
+    ; 还原成打开态，供后续小节继续断言控件池
+    ClipListOpen()
+    OnMessage(0x0008, ClipListOnLostFocus, 0)
 
     ; ---------------- 关闭清理 ----------------
     Check(GuiControls(ClipGui).Length = poolSize,

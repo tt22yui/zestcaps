@@ -3,6 +3,11 @@
 ; 形态：+AlwaysOnTop -Caption +ToolWindow 的无边框深色浮窗
 ;   - 不加 WS_EX_NOACTIVATE：编辑态需要真实焦点接收键盘
 ;   - 不用 -DPIScale：行高按像素算，缩放会让行高在不同 DPI 下错位
+;     （代价：Gui.Move 收的是逻辑像素，而光标/工作区是物理像素，落位必须先换算，
+;       否则高分屏上浮窗会偏移到光标坐标的 1.25 倍处 —— 见 ClipListPosition）
+;   - 落位在输入法指示器的位置（光标右下方，偏移 IND_OFFSET_X/Y；落点在打开时定，之后
+;     不再跟随鼠标）：浮窗打开期间把指示器抑制掉、关闭后再恢复（见 ClipSuppressIndicator），
+;     两者不会同时出现 —— 见 ClipPlacement / ClipListPosition
 ; 行结构：一个 Text 当行背景（同时是「点行即原样粘贴」的命中区）+ 三个 Text 当按钮；
 ;   行内按钮在行背景之后创建 → z 序在上，点击优先命中按钮（与工具栏 Text 按钮同原理）
 ; 事件分发：控件用 .Tag 携带行号 + 共享回调，滚动重定位时只需改 Tag，无需重建闭包
@@ -26,7 +31,6 @@ CLIP_ROW_H        := 26      ; 行高（像素）
 CLIP_WIN_W        := 480     ; 浮窗宽度（像素）
 CLIP_VISIBLE_ROWS := 10      ; 最多显示几行，超出滚动
 CLIP_BTN_W        := 26      ; 行内按钮宽度（像素）
-CLIP_CURSOR_GAP   := 8       ; 浮窗距鼠标光标的偏移（像素）
 CLIP_TIP_H        := 18      ; 编辑态底部提示条高度（像素）
 CLIP_ICON_FONT    := "Segoe MDL2 Assets"   ; 图标字体（Win10/11 自带；其字形字宽/字面高度一致，混排天然对齐）
 
@@ -48,6 +52,8 @@ ClipEditing   := false        ; 是否处于整窗编辑态
 ClipEditRow   := 0            ; 编辑中的行号
 ClipHit       := Map()        ; hwnd -> 悬停底色（行内按钮用）
 ClipHoverHwnd := 0            ; 当前悬停的 hwnd（0 = 无）
+ClipAnchorX   := 0            ; 打开浮窗时的光标位置（物理像素）：落点只按它算（见 ClipListPosition）
+ClipAnchorY   := 0
 
 ; ------------------------------------------------------------------
 ; 打开 / 关闭
@@ -61,10 +67,17 @@ ClipboardListToggle() {
 
 ClipListOpen() {
     global ClipGui, ClipScroll, ClipPrevHwnd, ClipEditing, ClipEditRow
+    global ClipAnchorX, ClipAnchorY
     if ClipGui
         return
     ; 记录打开前的活动窗口：浮窗会抢焦点，粘贴后要把焦点还回去
     ClipPrevHwnd := WinExist("A")
+    ; 落点基准 = 打开瞬间的光标位置（物理像素）：之后每次渲染（点置顶 / 进编辑态 / 滚轮）
+    ; 都按这个锚点定位，浮窗不会跟着鼠标跑。旧实现每次渲染都取实时光标，于是「点一下
+    ; 置顶按钮」就会让浮窗整块跳到光标右下方（光标正落在按钮上）。
+    cp := Buffer(8)
+    DllCall("GetCursorPos", "ptr", cp)
+    ClipAnchorX := NumGet(cp, 0, "int"), ClipAnchorY := NumGet(cp, 4, "int")
     ClipScroll := 1
     ClipEditing := false
     ClipEditRow := 0
@@ -88,13 +101,25 @@ ClipListOpen() {
     OnMessage(0x20A, ClipListOnWheel)
     OnMessage(0x200, ClipListOnMouseMove)
     OnMessage(0x0008, ClipListOnLostFocus)
-    DebugLog("剪贴板: 列表浮窗已打开，共 " ClipItemCount() " 条")
+    ; 落点一并写进日志：排查「按了热键没反应」时先分辨是浮窗没开、还是开到了屏幕外
+    ;（高分屏上曾因物理/逻辑像素混用把浮窗整块甩到屏幕外，日志里却只有一句「已打开」）
+    wr := Buffer(16)
+    DllCall("GetWindowRect", "ptr", g.Hwnd, "ptr", wr)
+    DebugLog("剪贴板: 列表浮窗已打开，共 " ClipItemCount() " 条，落点 "
+        NumGet(wr, 0, "int") "," NumGet(wr, 4, "int") " "
+        (NumGet(wr, 8, "int") - NumGet(wr, 0, "int")) "x" (NumGet(wr, 12, "int") - NumGet(wr, 4, "int")))
+    ; 让输入法指示器退场：浮窗就落在它的位置上（见 ClipPlacement）。
+    ; 放在最后一步，是为了前面任何一步抛异常时都不会把指示器按在隐藏态
+    ClipSuppressIndicator(true)
 }
 
 ClipListClose() {
     global ClipGui, ClipEditing, ClipEditBox, ClipEditTip, ClipEditRow, ClipHit, ClipHoverHwnd, ClipRows
     if !ClipGui
         return
+    ; 与 ClipListOpen 末尾的抑制成对：这里尽早恢复，后面几步（注销钩子 / 销毁窗口）万一抛异常，
+    ; 也不会把指示器一直按在隐藏态
+    ClipSuppressIndicator(false)
     ; 先注销再销毁（与注册对称）：销毁过程中的按键会回调到已失效的会话状态
     OnMessage(0x100, ClipListOnKey, 0)
     OnMessage(0x20A, ClipListOnWheel, 0)
@@ -247,28 +272,80 @@ ClipListBindRow(slot, row) {
 }
 
 ; ------------------------------------------------------------------
-; 定位：浮窗出现在鼠标光标右下，再按光标所在显示器的工作区夹取（不越屏、不压任务栏）
 ; ------------------------------------------------------------------
-ClipListPosition() {
-    global ClipGui, ClipEditing
+
+
+; ------------------------------------------------------------------
+; 浮窗落位（纯几何，便于单测；所有参数必须同一坐标系下的像素）
+;   落点就是**输入法指示器的位置**：光标右下方的 (offX, offY) 处（即 IND_OFFSET_X/Y），
+;   指示器本来就在那儿出现。敢直接占它的位置，是因为浮窗打开期间指示器被抑制隐藏、
+;   关掉浮窗再恢复（见 ClipSuppressIndicator）——两者不会同时出现，无需互相避让。
+;   早期方案是「躲开、放到光标左下方」，绕行的代价是落点离光标很远，靠屏幕右侧时还得
+;   整块翻到光标上方；改成「占位 + 让位」后规则只剩夹取：
+;     ① 首选 (mx + offX, my + offY)；
+;     ② 下方放不下 → 翻到光标上方（镜像留同样的缝：my - h - offY）；
+;     ③ 最后夹进工作区（硬约束：宁可压住光标，也不能跑出屏幕）。
+;   参数：mx,my 光标（调用方传的是「打开浮窗时的光标锚点」，见 ClipListPosition）；
+;        w,h 浮窗；wa={l,t,r,b} 工作区；
+;        offX,offY 相对光标的偏移，同时用作与工作区边缘的留缝
+; ------------------------------------------------------------------
+ClipPlacement(mx, my, w, h, wa, offX, offY) {
+    yMin := wa.t + offY, yMax := wa.b - offY - h
+    x := mx + offX
+    y := my + offY                          ; ① 指示器位置（光标右下方）
+    if (y > yMax)
+        y := my - h - offY                  ; ② 下方放不下 → 翻到光标上方
+    ; ③ 夹进工作区
+    return {x: Round(Min(Max(x, wa.l + offX), wa.r - offX - w))
+        , y: Round(Min(Max(y, yMin), yMax))}
+}
+
+; ------------------------------------------------------------------
+; 定位：把浮窗搬到输入法指示器的位置（光标右下方），并让指示器在浮窗期间隐藏
+; ⚠️ 坐标有两套，必须换算，否则高分屏上浮窗会甩到「光标坐标 × 缩放比」处：
+;   · GetCursorPos / MonitorGetWorkArea 给的是**物理像素**；
+;   · 本窗口没加 -DPIScale（见文件头），Gui.Move 的位置与尺寸都会被 AHK 按
+;     A_ScreenDPI/96 缩放，所以传进去的必须是**逻辑像素**。
+;   实测 125% 屏上旧写法把浮窗放到光标坐标的 1.25 倍处（偏出约 290px），且夹取时混用
+;   两套单位，右边会顶出屏幕。这里先统一换算成逻辑像素，再全部在逻辑像素下计算。
+; ⚠️ 锚点用 GetCursorPos 取而不是 MouseGetPos：后者受全局 CoordMode 影响，而
+;   CoordMode "Mouse","Screen" 是 Indicator 模块设的（本模块不该依赖别处的副作用）。
+; 参数 mx/my 可选：传物理像素坐标（测试用）；默认 "auto" = 用**打开浮窗时记录的光标锚点**
+;   （ClipAnchorX/Y，不是实时光标 —— 否则每次渲染都会重定位，点按钮时浮窗会跳）
+;   不用内置 IsNumber() 判定（项目约定：见 lessons-learned，库曾同名覆盖过它）
+; ------------------------------------------------------------------
+ClipListPosition(mx := "auto", my := "auto") {
+    global ClipGui, ClipEditing, ClipAnchorX, ClipAnchorY
     if !ClipGui
         return
     rowsShown := ClipEditing ? CLIP_VISIBLE_ROWS : Max(1, Min(CLIP_VISIBLE_ROWS, ClipItemCount()))
     h := rowsShown * CLIP_ROW_H
-    mx := 0, my := 0
-    MouseGetPos &mx, &my
+    if (mx = "auto" || my = "auto")
+        mx := ClipAnchorX, my := ClipAnchorY
     MonitorGetWorkArea(MonitorIndexAt(mx, my), &wl, &wt, &wr, &wb)
-    x := mx + CLIP_CURSOR_GAP
-    y := my + CLIP_CURSOR_GAP
-    if (x + CLIP_WIN_W > wr - CLIP_CURSOR_GAP)
-        x := wr - CLIP_CURSOR_GAP - CLIP_WIN_W
-    if (x < wl + CLIP_CURSOR_GAP)
-        x := wl + CLIP_CURSOR_GAP
-    if (y + h > wb - CLIP_CURSOR_GAP)
-        y := my - h - CLIP_CURSOR_GAP      ; 下方放不下就翻到光标上方
-    if (y < wt + CLIP_CURSOR_GAP)
-        y := wt + CLIP_CURSOR_GAP
-    ClipGui.Move(x, y, CLIP_WIN_W, h)
+    ; 物理像素 → 逻辑像素（Gui.Move 与控件尺寸用的那套）
+    scale := A_ScreenDPI / 96
+    lx := mx / scale, ly := my / scale
+    wl /= scale, wt /= scale, wr /= scale, wb /= scale
+    ; 指示器偏移是物理像素（它用 SetWindowPos 物理坐标定位），故换算到逻辑像素再套用
+    p := ClipPlacement(lx, ly, CLIP_WIN_W, h, {l: wl, t: wt, r: wr, b: wb}
+        , IND_OFFSET_X / scale, IND_OFFSET_Y / scale)
+    ClipGui.Move(p.x, p.y, CLIP_WIN_W, h)
+}
+
+; ------------------------------------------------------------------
+; 抑制 / 恢复输入法指示器（软调用，必须成对）
+;   浮窗占的正是指示器那块位置（见 ClipPlacement），打开期间得让它让位，否则两个窗口叠在
+;   一起；关掉浮窗再恢复，指示器会按当前光标状态自己淡入（鼠标回到文本上 = IBeam 时重现）。
+;   经 Indicator.ahk 注册的 super-global 回调调用：只 include Clipboard 链的测试里该变量
+;   不存在，IsSet 判定后跳过 —— 本模块不对 Indicator 模块产生硬依赖（同 Screenshot.ahk
+;   的 SuppressIndicator，两个模块互不 include，故各自留一份这段软调用）。
+;   引用计数在 Indicator 模块里维护，这里只管成对 on/off。
+; ------------------------------------------------------------------
+ClipSuppressIndicator(on) {
+    global IndicatorCaptureSuppressFn
+    if IsSet(IndicatorCaptureSuppressFn) && IsObject(IndicatorCaptureSuppressFn)
+        try IndicatorCaptureSuppressFn.Call(on)
 }
 
 ; ------------------------------------------------------------------
@@ -352,6 +429,7 @@ ClipEditExit() {
     ClipEditBox.Visible := false
     ClipListRender()
 }
+
 
 ; ------------------------------------------------------------------
 ; 键盘：OnMessage(0x100) —— 只处理本浮窗（含其子控件）的按键
