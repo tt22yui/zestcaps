@@ -612,6 +612,12 @@ RunChecks() {
         rowIdx := A_Index
         rr := ClipRows[rowIdx]
         bgR := CtrlRect(rr.bg.Hwnd)
+        ; 行背景里装的是用户内容（条目预览），必须带 SS_NOPREFIX(0x80)：静态控件默认把 `&` 当助记符，
+        ;   实测 `q?a=1&b=2` 会显示成 `q?a=1b=2`（`&` 被吃掉、后一字符加下划线）。这条只能断言样式位
+        ;   —— 控件文本读回来仍是原文，看不出渲染差异。
+        bgStyle := DllCall("GetWindowLongPtr", "ptr", rr.bg.Hwnd, "int", -16, "ptr")
+        Check((bgStyle & 0x80) != 0,
+            "行 " rowIdx "：行背景应带 SS_NOPREFIX(0x80)，否则预览里的 & 会被当助记符吃掉")
         for c in [rr.pin, rr.plain, rr.edit] {
             cr := CtrlRect(c.Hwnd)
             Check(!RectsIntersect(bgR, cr),
@@ -646,6 +652,10 @@ RunChecks() {
     ClipListClose()
     ClipListOpen()                    ; 用 ClipListOpen（非 EnsureOpen）以确保 0x0008 钩子在注册态
     Check(ClipGui ? true : false, "按钮测试：浮窗应已打开")
+    ; ⚠️ 下面这几个「点控件」只验 Click 链路，与失焦无关；而「失焦即关」是设计行为 ——
+    ;   测试机上若恰好有别的窗口抢走焦点（不可控），浮窗会顺势关掉，断言就随机失败。
+    ;   故点这些控件前先摘掉 0x0008 钩子，只在校验「点编辑按钮」那两行前接回来。
+    OnMessage(0x0008, ClipListOnLostFocus, 0)
     while ClipItemCount() > 0
         ClipSetTextByDisplay(1, "")
     Check(ClipItemCount() = 0, "按钮测试：应已清空历史")
@@ -667,10 +677,15 @@ RunChecks() {
     Check(ClipIsPinnedByDisplay(1), "点置顶按钮应真的置顶（Click 事件必须触发到回调）")
     ClickCtrl(ClipRows[1].pin.Hwnd)
     Check(!ClipIsPinnedByDisplay(1), "再点置顶按钮应取消置顶")
+    ; 接回失焦钩子：这一段要验的正是「进入编辑态时焦点从浮窗交给子 Edit，不得把浮窗关掉」
+    ;   （产品按 WM_KILLFOCUS 的 wParam 区分「内部迁移」，见 ClipListOnLostFocus）
+    OnMessage(0x0008, ClipListOnLostFocus)
     ClickCtrl(ClipRows[1].edit.Hwnd)
     Check(ClipEditing, "点编辑按钮应进入编辑态")
     Check(ClipEditBox.Visible, "点编辑按钮后应显示多行 Edit 控件")
     ClipEditExit()
+    ; 验完立刻摘掉：下面的悬停断言与失焦无关，别让它被环境抢焦点牵连
+    OnMessage(0x0008, ClipListOnLostFocus, 0)
     ; 悬停：真实 WM_MOUSEMOVE 必须点亮整行
     ; 回归：曾用 MouseGetPos 第 4 个输出参数当控件对象（v2 里它是 ClassNN 字符串），
     ;   鼠标一划过浮窗就抛异常，悬停高亮整条失效
@@ -685,9 +700,8 @@ RunChecks() {
     DllCall("PostMessage", "ptr", ClipGui.Hwnd, "uint", 0x200, "uptr", 0, "ptr", 0)
     Sleep 150
     Check(ClipHoverRow = 0, "鼠标移出到浮窗空白处应清除悬停，实际 ClipHoverRow=" ClipHoverRow)
-    ; 本节刻意让 0x0008 钩子处于注册态：「点编辑按钮」会真的把焦点交给子 Edit，
-    ; 若失焦处理不区分「内部迁移」，这里就会把浮窗关掉，上面的断言随之失败。
-    ; 断言跑完再注销，避免后续小节被测试机上的焦点漂移干扰（与 EnsureOpen 同策略）。
+    ; 本节至此把 0x0008 钩子摘掉（它在「点编辑按钮」那两行前后才临时接回），
+    ; 避免后续小节被测试机上的焦点漂移干扰（与 EnsureOpen 同策略）。
     OnMessage(0x0008, ClipListOnLostFocus, 0)
 
     ; ---------------- 浮窗落位：指示器位置，且开启期间指示器让位 ----------------

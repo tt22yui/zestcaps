@@ -218,8 +218,11 @@ ClipListBuildControls() {
         ; ⚠️ 宽度必须止于按钮列左侧，不能铺满整行：AHK v2 **先建的子控件在上层**，
         ;   铺满整行的背景会把后面创建的三个按钮整个盖住 —— 点击全部落到背景上，
         ;   表现为「按钮没反应、点哪都直接粘贴」。靠几何不重叠根除，别依赖 z 序。
+        ; ⚠️ 必须加 SS_NOPREFIX(0x80)：这张 Text 里装的是**用户内容**（条目预览），而静态控件
+        ;   默认把 `&` 当助记符 —— 实测（截图对照）不写时 `q?a=1&b=2` 显示成 `q?a=1b=2`
+        ;   （`&` 消失、后一个字符加下划线，URL 的查询参数看着少了一个），`a & b` 显示成 `a_b`。
         bg := ClipGui.Add("Text", "x0 y" y " w" CLIP_BG_W " h" CLIP_ROW_H
-            " Left 0x200 Background" UI_SURFACE " c" UI_TEXT, "")
+            " Left 0x200 +0x80 Background" UI_SURFACE " c" UI_TEXT, "")
         bg.OnEvent("Click", ClipRowClick)
         ; 三个行内按钮：铺满行高（与行背景同高，右侧列无缝隙），彼此与行背景都不重叠
         ; 置顶按钮：已置顶用实心星 + 强调色，一眼区分收藏项

@@ -159,6 +159,20 @@ ClipPreviewByPx(text, maxPx) {
     n := StrLen(s)
     while i <= n {
         ch := SubStr(s, i, 1)
+        if (Ord(ch) >= 0xD800 && Ord(ch) <= 0xDBFF) {
+            ; BMP 外字符（emoji 等）：`SubStr(s, i, 1)` 只取到高位代理，单独塞进预览会显示成「�」；
+            ;   合法的代理对必须两半一起取，单位数按「两半各 2」记（共 4），与逐码元计数保持一致。
+            pair := SubStr(s, i, 2)
+            lo := StrLen(pair) = 2 ? Ord(SubStr(pair, 2, 1)) : 0
+            if (lo < 0xDC00 || lo > 0xDFFF)
+                return out "…"          ; 尾部 / 中间残缺的代理：整体截断，绝不留半字符
+            if used + 4 > budget
+                return out "…"
+            out .= pair
+            used += 4
+            i += 2
+            continue
+        }
         w := ClipCharUnits(ch)
         if used + w > budget
             return out "…"

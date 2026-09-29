@@ -194,6 +194,14 @@ class ClipboardUnitTest {
         Yunit.Assert(ClipPreviewByPx("abcdefgh", 48) = "abcdefgh", "正好占满 8 个单位不应补省略号")
         Yunit.Assert(ClipPreviewByPx("abcdefghi", 48) = "abcdefgh…", "超一个半角字符应截断并补省略号")
         Yunit.Assert(ClipPreviewByPx("中文测试啊", 48) = "中文测试…", "全角字符应按 2 个单位计算")
+        ; BMP 外字符（emoji）占两个 UTF-16 码元、按 4 个单位记：半个代理绝不能单独进预览
+        ;   （控件里会显示成「�」）。54px = 9 个单位，正好用来卡「放得下 / 放不下」的边界。
+        Yunit.Assert(ClipPreviewByPx("abcde" Chr(0x1F600), 54) = "abcde" Chr(0x1F600),
+            "放得下的 emoji 应保留完整代理对")
+        Yunit.Assert(ClipPreviewByPx("abcdefg" Chr(0x1F600), 54) = "abcdefg…",
+            "放不下的 emoji 应整体丢弃，不留孤立代理")
+        Yunit.Assert(ClipPreviewByPx("abcde" Chr(0xD83D), 54) = "abcde…",
+            "尾部残缺的代理应整体截断")
     }
 
     test_按像素宽度预览先折叠控制字符() {
