@@ -181,21 +181,24 @@ HitProcName(hwnd) {
 }
 
 ; 模拟光标移到某控件上：WM_MOUSEMOVE 必须 PostMessage（走消息队列）才会被 OnMessage 拦到。
-; ⚠️ 期间先摘掉 0x2A3（WM_MOUSELEAVE）：产品在 WM_MOUSEMOVE 里会顺手预约「移出通知」，而合成
-;   消息时真实光标并不在控件上 —— 系统对这种窗口会**立刻**补发一条真实 MOUSELEAVE（本机实测：
-;   同一 tick 内就到达），把刚点亮的悬停瞬间清掉，「点亮」类断言必挂。摘掉期间让这条排队消息
-;   被忽略并排空，之后再接回，后面的「移出清除」断言才有意义。
+; ⚠️ 每次调用都摘掉 0x2A3（WM_MOUSELEAVE），并且**不再接回**：产品在 WM_MOUSEMOVE 里会顺手
+;   预约「移出通知」，而合成消息时真实光标并不在控件上 —— 系统对这种窗口会**立刻**补发一条
+;   真实 MOUSELEAVE（本机实测：同一 tick 内到达，且没有「睡 N 毫秒就一定能排空」的保证）。
+;   注册着它时，「点亮」类断言会被这条消息随机清掉（第一版就是这么随机挂的）。摘掉后无人处理
+;   这条消息，「点亮」稳定；「移出清除」改用 LeaveCtrl 直接调回调。
 HoverTipAt(hwnd) {
     OnMessage(0x2A3, ClipListOnMouseLeave, 0)
     DllCall("PostMessage", "ptr", hwnd, "uint", 0x200, "uptr", 0, "ptr", (4 | (4 << 16)))
-    Sleep 80
-    OnMessage(0x2A3, ClipListOnMouseLeave)
+    Sleep 120
 }
 
-; 模拟光标移出某控件 / 整个浮窗：WM_MOUSELEAVE(0x2A3) 同样必须 PostMessage 才会被拦到
+; 模拟光标移出某控件 / 整个浮窗（清行悬停 + 清编辑态按钮高亮）。
+; 直接调回调、不投递 0x2A3：注册态下真实 MOUSELEAVE 会插进来，「旧行的 LEAVE 不该清新行」
+;   这类顺序断言就变成掷骰子（理由详见 HoverTipAt）。0x2A3 → 回调这条消息链由本节末尾
+;   单独投递一条 WM_MOUSELEAVE 覆盖，不靠这里的合成调用。
 LeaveCtrl(hwnd) {
-    DllCall("PostMessage", "ptr", hwnd, "uint", 0x2A3, "uptr", 0, "ptr", 0)
-    Sleep 80
+    ClipListOnMouseLeave(0, 0, 0, hwnd)
+    Sleep 40
 }
 
 ; 控件在屏幕上的矩形（像素）
@@ -390,6 +393,10 @@ RunChecks() {
     Check(Abs((savePasteR.x + savePasteR.w) - (boxR.x + boxR.w)) <= 2,
         "操作条右缘应与输入卡片右缘对齐（" (savePasteR.x + savePasteR.w) " vs " (boxR.x + boxR.w) "）")
     ; 悬停反馈：光标移到操作条按钮上要把它点亮（列表态整行高亮那套的编辑态版本）
+    ; ⚠️ 先把浮窗摆到真实光标的反方向：浮窗若正压在真实光标身下，系统会给它补发真实
+    ;   WM_MOUSEMOVE（鼠标没动、窗口挪过来了），悬停值被真实光标下那个控件覆盖 ——
+    ;   与合成消息的断言打架，表现为偶发失败（列表态那节开头同样要先摆开）
+    ParkPopupAwayFromCursor()
     HoverTipAt(ClipEditBtnSave.Hwnd)
     Check(ClipHoverTip = "save", "悬停「保存」应点亮它，实际 [" ClipHoverTip "]")
     HoverTipAt(ClipEditBtnSavePaste.Hwnd)
@@ -403,7 +410,7 @@ RunChecks() {
     HoverTipAt(ClipEditBtnSave.Hwnd)
     Check(ClipHoverTip = "save", "前置：悬停「保存」应先点亮，实际 [" ClipHoverTip "]")
     LeaveCtrl(ClipEditBtnSave.Hwnd)
-    Check(ClipHoverTip = "", "编辑态移出浮窗应清掉按钮高亮（WM_MOUSELEAVE），实际 [" ClipHoverTip "]")
+    Check(ClipHoverTip = "", "编辑态移出浮窗应清掉按钮高亮，实际 [" ClipHoverTip "]")
     ; 滚轮：输入框没有系统滚动条（深色里那条亮白滚动条已去掉），滚轮改由浮窗自己转成
     ;   EM_LINESCROLL —— 多行 Edit 在没有 WS_VSCROLL 时自己不理 WM_MOUSEWHEEL
     longLines := ""
@@ -716,7 +723,7 @@ RunChecks() {
     Check(ClipRows[1].bg.Visible, "悬停测试：第 1 行应可见")
     ParkPopupAwayFromCursor()     ; 先躲开真实光标（见函数注释），否则下面的断言会被真实鼠标覆盖
     ; ⚠️ 消息要 PostMessage 走消息队列（OnMessage 在脚本消息循环里拦的是队列消息；SendMessage
-    ;   直接调 wndproc，回调不会被触发，测出来是假失败）。0x2A3 的摘挂由 HoverTipAt 负责。
+    ;   直接调 wndproc，回调不会被触发，测出来是假失败）。0x2A3 的摘除由 HoverTipAt 负责。
     HoverTipAt(ClipRows[1].bg.Hwnd)
     Check(ClipHoverRow = ClipRows[1].bg.Tag, "鼠标移到行内控件上应点亮整行，实际 ClipHoverRow=" ClipHoverRow)
     HoverTipAt(ClipGui.Hwnd)
@@ -726,7 +733,7 @@ RunChecks() {
     HoverTipAt(ClipRows[1].bg.Hwnd)
     Check(ClipHoverRow = ClipRows[1].bg.Tag, "前置：第 1 行应已被悬停点亮，实际 " ClipHoverRow)
     LeaveCtrl(ClipRows[1].bg.Hwnd)
-    Check(ClipHoverRow = 0, "鼠标移出浮窗应清掉悬停（WM_MOUSELEAVE），实际 " ClipHoverRow)
+    Check(ClipHoverRow = 0, "鼠标移出浮窗应清掉悬停，实际 " ClipHoverRow)
     ; 两行之间移动：旧行的 LEAVE 可能晚于新行的 MOUSEMOVE 到达，不得把刚点亮的新行也灭掉
     HoverTipAt(ClipRows[2].bg.Hwnd)
     Check(ClipHoverRow = ClipRows[2].bg.Tag, "前置：第 2 行应已被悬停点亮，实际 " ClipHoverRow)
@@ -735,6 +742,14 @@ RunChecks() {
         "旧行的 MOUSELEAVE 不应清掉新行的悬停，实际 ClipHoverRow=" ClipHoverRow)
     LeaveCtrl(ClipRows[2].bg.Hwnd)
     Check(ClipHoverRow = 0, "新行自己移出后也应清掉，实际 " ClipHoverRow)
+    ; 消息链：0x2A3 → 回调（上面都用直接调用绕开了真实 MOUSELEAVE 的干扰，这里补一次真消息）
+    ;   当前悬停行先点亮（HoverTipAt 会摘掉 0x2A3），再接回并投递一条 WM_MOUSELEAVE
+    HoverTipAt(ClipRows[2].bg.Hwnd)
+    Check(ClipHoverRow = ClipRows[2].bg.Tag, "前置：第 2 行应已被悬停点亮，实际 " ClipHoverRow)
+    OnMessage(0x2A3, ClipListOnMouseLeave)
+    DllCall("PostMessage", "ptr", ClipRows[2].bg.Hwnd, "uint", 0x2A3, "uptr", 0, "ptr", 0)
+    Sleep 120
+    Check(ClipHoverRow = 0, "投递 WM_MOUSELEAVE 后应清掉当前悬停行，实际 " ClipHoverRow)
     ; 本节至此把 0x0008 钩子摘掉（它在「点编辑按钮」那两行前后才临时接回），
     ; 避免后续小节被测试机上的焦点漂移干扰（与 EnsureOpen 同策略）。
     OnMessage(0x0008, ClipListOnLostFocus, 0)
