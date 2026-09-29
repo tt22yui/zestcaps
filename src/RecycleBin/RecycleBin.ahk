@@ -5,7 +5,8 @@
 ; 状态/参数存 config.ini：
 ;   [Features]   RecycleBinEnabled  1=开 0=关
 ;   [RecycleBin] KeepDays 保留天数；Time 每日执行时刻(HH:mm)
-; 实现依赖 Config.ahk（RecycleBinEnabled/RBKeepDays/RBTime）
+;                LastRun 上次执行时刻（内部状态，yyyyMMddHHmmss；供启动补跑判断）
+; 实现依赖 Config.ahk（RecycleBinEnabled/RBKeepDays/RBTime/CONFIG_FILE）
 ;  与 DebugLog.ahk（DebugLog）
 ; ==================================================================
 
@@ -13,13 +14,59 @@
 ; Main 按顺序加载时由 Config 生效值覆盖，此处不赋值所以不会破坏配置）
 global RecycleBinEnabled, RBKeepDays, RBTime
 
-; ----- 每日定时：一次性动态定时器，精确挂到下次执行时刻，触发后自动重新排程下一天 -----
+; ----- 启动初始化：先按「是否漏跑」补清一次，再挂下一次每日定时 -----
 ; 平时脚本不轮询，仅在接近执行时刻前被唤醒一次，负载趋近于零
 InitRecycleBinTimer() {
     global RecycleBinEnabled
     if !RecycleBinEnabled
         return
+    TryRecycleCatchUp()                            ; 启动补跑：错过执行时刻则立即补清（见下方说明）
     ScheduleNextRecycle()
+}
+
+; ----- 启动补跑 -----
+; 背景：每日定时只在脚本运行期间生效；关机 / 休眠 / 未启动会整段漏过执行时刻，
+;   而一次性定时器不会自动补跑（漏过就等第二天），导致清理长期不执行。
+; 判定：读 config.ini 的 LastRun（上次执行时刻）与本机当前时刻比较——
+;   - 无记录 / 格式非法（首次运行，或升级前版本没有该字段）= 视为漏跑，立即补清；
+;   - 有记录：若「最近一次应执行时刻」晚于 LastRun，说明至少漏过一次，立即补清；
+;   - 补跑只需一次：清理按「保留近 N 天」年龄判定，一次即可覆盖任意多天漏跑。
+; 收尾：无论删了几项（含 0）都写回 LastRun，避免每次启动重复补跑。
+TryRecycleCatchUp() {
+    global CONFIG_FILE, RBTime
+    lastRun := IniReadText(CONFIG_FILE, "RecycleBin", "LastRun", "")
+    if !RecycleBinShouldCatchUp(lastRun, RBTime, A_Now)
+        return
+    nDeleted := RecycleBinCleanup()
+    MarkRecycleRan()
+    DebugLog("回收站: 启动补跑（错过 " RBTime " 的执行时刻），本次清理删除 " nDeleted " 项")
+}
+
+; 计算「最近一次应执行时刻」：不晚于 now 的最近一个每日 HH:mm 触发点（纯函数，便于单测）
+; now：yyyyMMddHHmmss；time：HH:mm（已由 Config 规范化）；返回 yyyyMMddHHmmss
+RecycleBinLastDue(time, now) {
+    due := SubStr(now, 1, 8) StrReplace(time, ":") "00"   ; 今天的执行时刻
+    if (due > now)
+        due := DateAdd(due, -1, "Days")                    ; 今天还没到点 → 取昨天的
+    return due
+}
+
+; 启动时是否需要补跑（纯函数，便于单测）
+; lastRun：上次执行时刻（14 位数字；无记录为空串）
+; 返回 true = 已漏过至少一次执行时刻，应补跑
+; 说明：无记录 / 格式非法一律视为漏跑（首次运行也补清一次，用户确认的取舍）
+RecycleBinShouldCatchUp(lastRun, time, now) {
+    if !RegExMatch(lastRun, "^\d{14}$")
+        return true
+    return lastRun < RecycleBinLastDue(time, now)
+}
+
+; 记录本次执行时刻（写 config.ini [RecycleBin] LastRun）；写失败（如程序目录只读）只记日志
+MarkRecycleRan() {
+    global CONFIG_FILE
+    try IniWrite A_Now, CONFIG_FILE, "RecycleBin", "LastRun"
+    catch as err
+        DebugLog("回收站: 记录执行时刻失败 - " err.Message)
 }
 
 ; 计算距下次「每日执行时刻」的毫秒数并注册一次性定时器
@@ -33,12 +80,15 @@ ScheduleNextRecycle() {
     SetTimer(RecycleBinFire, Max(secs * 1000, 1000))
 }
 
-; 定时器回调：先取消本次一次性定时，再清理，最后排下一轮
+; 每日定时回调：先取消本次一次性定时，再清理并记录执行时刻，最后排下一轮
 RecycleBinFire() {
-    global RecycleBinEnabled
+    global RecycleBinEnabled, RBKeepDays
     SetTimer(RecycleBinFire, 0)                    ; 取消一次性定时（防止周期重复触发）
-    if RecycleBinEnabled
-        RecycleBinCleanup()
+    if RecycleBinEnabled {
+        nDeleted := RecycleBinCleanup()
+        MarkRecycleRan()
+        DebugLog("回收站: 保留近 " RBKeepDays " 天，本次清理删除 " nDeleted " 项")
+    }
     if RecycleBinEnabled
         ScheduleNextRecycle()                      ; 重新排程下一天
 }
@@ -88,8 +138,7 @@ RecycleBinCleanup() {
             if SafeRecycleDelete(rPath, iPath)
                 nDeleted++
         }
-        DebugLog("回收站: 保留近 " RBKeepDays " 天，本次清理删除 " nDeleted " 项")
-        return nDeleted
+        return nDeleted                                 ; 统一由调用方（每日定时 / 启动补跑）记日志
     } catch as err {
         DebugLog("回收站: 清理出错 - " err.Message)
         return 0

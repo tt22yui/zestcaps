@@ -1,6 +1,7 @@
 ; ==================================================================
-; 单元测试：RecycleBin 模块 —— 清理判定纯函数
+; 单元测试：RecycleBin 模块 —— 清理判定与启动补跑纯函数
 ; 覆盖：RecycleBinShouldDelete（保留期比较 + 异常输入的安全兜底）
+;       RecycleBinLastDue / RecycleBinShouldCatchUp（启动补跑判定）
 ; 单跑：AutoHotkey64 test\RecycleBin\test_unit_recyclebin.ahk
 ; 聚合：AutoHotkey64 test\run_all_tests.ahk
 ; 判定：失败数 > 0 时退出码非 0；详细结果见 junit_unit_recyclebin.xml 与 stdout
@@ -17,17 +18,13 @@
 #Include "..\lib\Yunit\Stdout.ahk"
 #Include "..\lib\Yunit\JUnit.ahk"
 
-; RecycleBin.ahk 顶层会读这三个全局（InitRecycleBinTimer）并声明它们；
-; 先给最小占位值，保证 RecycleBinEnabled=false（不注册定时器）且无 UseUnsetGlobal 告警
-RecycleBinEnabled := false
-RBKeepDays := 30
-RBTime := "12:00"
-; RecycleBinCleanup 会调用 DebugLog：不加载 DebugLog.ahk 会被静态分析当成
-; 「从未赋值的全局变量」并告警（跨模块误报）；此处关日志并给出最小占位全局
-DEBUG_LOG_ENABLED := false
-DEBUG_LOG_FILE := ""
-DEBUG_LOG_MAX_SIZE_KB := 800
+; 按 Main.ahk 的真实顺序加载依赖模块（Config → DebugLog → RecycleBin），
+; 避免跨 #Include 的函数/全局被判为「未赋值」而误报 Warn。
+; ⚠️ 加载 RecycleBin 前强制关闭开关：保证加载期绝不注册定时器、更不会触发真实回收站清理
+;   （本单测只调用纯函数，不接触真实回收站，不会删任何文件）
+#Include "..\..\src\Config\Config.ahk"
 #Include "..\..\src\DebugLog\DebugLog.ahk"
+RecycleBinEnabled := false
 #Include "..\..\src\RecycleBin\RecycleBin.ahk"
 
 class RecycleBinUnitTest {
@@ -79,6 +76,37 @@ class RecycleBinUnitTest {
         ; 保留 7 天档位（设置页可选 7/15/30）
         Yunit.Assert(RecycleBinShouldDelete(DateAdd(now, -8, "Days"), 7, now), "保留 7 天时 8 天前应清理")
         Yunit.Assert(!RecycleBinShouldDelete(DateAdd(now, -7, "Days"), 7, now), "保留 7 天时 7 天前应保留")
+    }
+
+    ; -------- 启动补跑判定（纯函数）--------
+    test_最近应执行时刻() {
+        ; 已过 / 正好到 / 未到今日执行时刻 三种边界
+        Yunit.Assert(RecycleBinLastDue("06:00", "20260929100000") = "20260929060000", "已过点应取今天")
+        Yunit.Assert(RecycleBinLastDue("06:00", "20260929060000") = "20260929060000", "正好到点应取今天")
+        Yunit.Assert(RecycleBinLastDue("06:00", "20260929055959") = "20260928060000", "未到点应取昨天")
+        Yunit.Assert(RecycleBinLastDue("23:59", "20260929000000") = "20260928235900", "跨零点边界应取昨天")
+    }
+
+    test_无记录视为漏跑() {
+        ; 首次运行 / 升级前版本无 LastRun 字段 → 一律视为漏跑
+        for bad in ["", "   ", "abc", "2026-09-29 10:00:00", "2026092910000", "202609291000001"] {
+            Yunit.Assert(RecycleBinShouldCatchUp(bad, "06:00", "20260929100000"), "无记录/非法 [" bad "] 应补跑")
+        }
+    }
+
+    test_漏过执行时刻应补跑() {
+        ; now=09-29 10:00，执行时刻 06:00 → 最近应执行 09-29 06:00
+        Yunit.Assert(RecycleBinShouldCatchUp("20260928060000", "06:00", "20260929100000"), "昨天执行过、今天没跑应补跑")
+        Yunit.Assert(RecycleBinShouldCatchUp("20260901000000", "06:00", "20260929100000"), "多天前执行过应补跑")
+        ; now=09-29 05:00（未到今日 06:00），最近应执行是昨天 06:00 → 若上次更早则说明漏了昨天
+        Yunit.Assert(RecycleBinShouldCatchUp("20260927060000", "06:00", "20260929050000"), "漏过昨天的执行时刻应补跑")
+    }
+
+    test_未漏跑不补跑() {
+        Yunit.Assert(!RecycleBinShouldCatchUp("20260929060000", "06:00", "20260929100000"), "今天已执行不应补跑")
+        Yunit.Assert(!RecycleBinShouldCatchUp("20260929120000", "06:00", "20260929130000"), "本次窗口内已执行不应补跑")
+        ; now=09-29 05:00 未到今日 06:00，昨天 06:00 已执行 → 无漏跑
+        Yunit.Assert(!RecycleBinShouldCatchUp("20260928060000", "06:00", "20260929050000"), "未到点且昨天已执行不应补跑")
     }
 }
 
