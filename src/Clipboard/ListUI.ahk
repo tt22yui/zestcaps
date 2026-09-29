@@ -648,14 +648,30 @@ ClipPasteText(text) {
     ClipWriteClipboard(text)
     target := ClipPrevHwnd
     ClipListClose()
+    ; 目标窗口在打开浮窗后可能已经没了（被关掉 / 进程退出）：这时**不能照样发 ^v** ——
+    ;   浮窗已销毁，焦点会落在别的窗口上，内容粘进用户没预期的程序，而且从界面上看不出来。
+    ;   文本已经写进剪贴板，直接不发，让用户自己决定粘到哪。
+    if !ClipPasteTargetAlive(target)
+        return
     ; 回跳原窗口再发 ^v：浮窗抢过焦点，直接发送会粘到浮窗自己身上
-    if target && WinExist("ahk_id " target) {
+    if target {
         SetWinDelay(-1)
         WinActivate("ahk_id " target)
         SetWinDelay(20)
         Sleep 60
     }
     Send "^v"
+}
+
+; 目标窗口还能不能收这次 ^v。
+;   · 没记录过目标（0：例如由别的路径直接调 ClipPasteText）：无从判断，交给当前焦点，尽力而为；
+;   · 记录过就必须仍然存在 —— 不在就不发（理由见 ClipPasteText）。
+;   ⚠️ 不能拿 WinActivate 的返回值代替判断：窗口不存在时它只是「没激活成功」，而焦点这时
+;     可能已经自动落到别的窗口上，照样发 ^v 就粘错地方。
+ClipPasteTargetAlive(target) {
+    if !target
+        return true
+    return WinExist("ahk_id " target) ? true : false
 }
 
 ; ------------------------------------------------------------------

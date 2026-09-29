@@ -430,6 +430,11 @@ RunChecks() {
     ClickCtrl(ClipEditBtnSavePaste.Hwnd)
     Check(!ClipEditing, "点「保存并粘贴」（空文本）应退出编辑态")
     Check(ClipItemCount() = 2, "点「保存并粘贴」时清空文本应删除该条，实际 " ClipItemCount())
+    ; 粘贴目标守卫：浮窗打开后原窗口可能已经没了（被关掉 / 进程退出），这时**不该**照样发 ^v
+    ;   —— 焦点会落在别的窗口上，内容粘进用户没预期的程序。断言纯函数，不真发按键。
+    ;   0xDEADBEEF 只是「不存在的窗口句柄」的取值，WinExist 对它返回 0。
+    Check(ClipPasteTargetAlive(0) = true, "没记录目标窗口时应视为可发（交给当前焦点）")
+    Check(ClipPasteTargetAlive(0xDEADBEEF) = false, "目标窗口已消失时应判定为不可发（否则会粘进别的窗口）")
     ClipAdd("补回来", false)
     Check(ClipGetTextByDisplay(1) = "补回来", "补回一条供后续小节使用")
     ; 键盘路径仍可用：Ctrl+Enter 与「保存」按钮走同一个提交函数
