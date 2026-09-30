@@ -10,7 +10,8 @@
 ;   - 键盘选中模型：↑ ↓ PgUp PgDn Home End 移动「选中项」本身（不是在滚动视图），
 ;     且选中项恒落在可见窗口内；滚轮只滚动视图并把选中项带到边界
 ;   - 行内三个按钮与整行的「真实 Click 事件链路」（回归：Click 回调误写成 ByRef 形参）
-;   - 失焦自动关闭必须区分「焦点在浮窗内部迁移」（回归：一进编辑态就自杀）
+;   - 失焦自动关闭：列表态与编辑态一样关（内容改过也关），但必须区分「焦点在浮窗内部迁移」
+;     （回归：一进编辑态就自杀）
 ;   - 空闲自动关闭（防假死兜底）：到点会关、有交互不关、编辑态内容改过就不关
 ;   - 浮窗落位：落在输入法指示器的位置、开启期间抑制指示器（关掉恢复）、不越出工作区
 ;     （回归：物理/逻辑像素混用）
@@ -832,16 +833,17 @@ RunChecks() {
     Check(!ClipGui, "浮窗应已关闭")
     Check(WinExist("ahk_id " h) = 0, "关闭后窗口不应残留")
 
-    ; ---------------- 失焦自动关闭 ----------------
-    ; 设计行为：AlwaysOnTop 浮窗不自动消失会一直压住别的窗口，故失焦即关。
+    ; ---------------- 失焦自动关闭（列表态与编辑态都必须关）----------------
+    ; 设计行为：AlwaysOnTop 浮窗不自动消失会一直压住别的窗口，故失焦即关 —— **列表态与编辑态
+    ;   一样关**，且不看编辑框里有没有改动（「改过就不关」只是空闲超时的豁免，与失焦路径无关）。
     ; 真实焦点漂移不可控，这里直接投递 WM_KILLFOCUS 确定性复现
     ; （一律从 ClipboardListToggle / ClipListOpen 打开，确保 0x0008 钩子处于注册态）
     ClipListOpen()
     Check(ClipGui ? true : false, "重新打开浮窗以便验证失焦关闭")
     focusHwnd := ClipGui.Hwnd
-    ; 焦点在浮窗**内部**迁移不算失焦：进入编辑态时焦点从窗口本身交给子 Edit，
-    ; 同样会收到 WM_KILLFOCUS，早期实现无条件关窗 —— 一进编辑态就自杀，
-    ; 用户看到的就是「点编辑按钮没反应」。
+    ; ① 焦点在浮窗**内部**迁移不算失焦：进入编辑态时焦点从窗口本身交给子 Edit，
+    ;   同样会收到 WM_KILLFOCUS，早期实现无条件关窗 —— 一进编辑态就自杀，
+    ;   用户看到的就是「点编辑按钮没反应」。
     ; ⚠️ WM_KILLFOCUS 的 **wParam** 才是「将要获得焦点的窗口」（lParam 未使用）
     ClipListEnterEdit(1)
     Check(ClipEditing, "焦点迁移用例：应已进入编辑态")
@@ -849,13 +851,27 @@ RunChecks() {
     Sleep 120
     Check(ClipGui ? true : false, "焦点移到浮窗内的子控件不应关闭浮窗")
     Check(ClipEditing, "焦点内部迁移后应仍处于编辑态")
+    ; ② 编辑态失焦也必须关：编辑态里持有焦点的是子 Edit，真实外部失焦时这条消息正是投给它的。
+    ;   wParam 用「脚本自己的隐藏主窗口」代指「接手焦点的别的窗口」（同进程、同线程，最苛刻的
+    ;   一种：只能靠 ClipIsOwnHwnd 的 GuiCtrlFromHwnd 判定它不是浮窗子控件）。
+    ;   顺手把内容标成「改动过」：失焦路径不看这个标记，改过也得关。
     ClipEditExit()
     Check(!ClipEditing, "退出编辑态应复位 ClipEditing")
-    ; 外部失焦仍必须关闭（设计行为）：wParam=0 表示没有窗口接手焦点
-    PostMessage(0x0008, 0, 0, focusHwnd)
+    ClipListEnterEdit(1)
+    Check(ClipEditing, "失焦用例前置：应已重新进入编辑态")
+    ClipEditChanged(ClipEditBox, "")
+    Check(ClipEditDirty, "失焦用例前置：编辑内容应已标记为改动过")
+    DllCall("PostMessage", "ptr", ClipEditBox.Hwnd, "uint", 0x0008, "uptr", A_ScriptHwnd, "ptr", 0)
     Sleep 120
-    Check(!ClipGui, "失焦后浮窗应自动关闭")
-    Check(WinExist("ahk_id " focusHwnd) = 0, "失焦关闭后窗口不应残留")
+    Check(!ClipGui, "编辑态失焦也必须关闭（内容改过也一样关）")
+    ; ③ 列表态外部失焦：wParam=0 表示没有窗口接手焦点，同样必须关
+    ClipListOpen()
+    listHwnd := ClipGui.Hwnd
+    PostMessage(0x0008, 0, 0, listHwnd)
+    Sleep 120
+    Check(!ClipGui, "列表态失焦后浮窗应自动关闭")
+    Check(WinExist("ahk_id " listHwnd) = 0 && WinExist("ahk_id " focusHwnd) = 0,
+        "失焦关闭后窗口不应残留")
 
     ; ---------------- 空闲自动关闭（防假死的兜底）----------------
     ; 设计行为：浮窗全程持有焦点，正常靠「失焦即关」收场；但浮窗若**根本没拿到焦点**
