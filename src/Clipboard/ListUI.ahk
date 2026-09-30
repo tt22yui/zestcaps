@@ -28,6 +28,9 @@
 ;         的中途空档不能把条目删掉）；快捷键 Ctrl+Enter 粘贴、Esc 返回。
 ;         输入卡片带纵向滚动条，**只在文本超出可视区时**出现（系统滚动条，见 ClipEditScrollbarSync）；
 ;         滚轮在编辑态翻输入框的视图，不动列表的滚动位置
+;         进出编辑态有一段过渡：钉住「靠锚点的那条边」原地长大 / 缩小 + 形变补间 + 新态淡入
+;         （列表态高度随条数、编辑态固定 10 行，直接切会硬切 + 突然长高「啪」一下；
+;          形变与钉边规则见 ClipTransitionStart / ClipPinnedY）
 ;   键盘——↑↓ 移动「高亮选中项」，Enter 粘贴选中项，Home / End 到首尾，PgUp / PgDn 翻屏；
 ;         滚轮只滚动视图（选中项被滚出可见区时带到最近边界，保证「选中一定可见」）
 ; 兜底——空闲自动关闭：浮窗全程持有焦点，正常靠「失焦即关」收场；但浮窗也可能**根本没拿到焦点**
@@ -72,6 +75,11 @@ CLIP_COUNT_W      := 96      ; 标题条右侧「字数」区宽度（像素）
 CLIP_ACCENT_BTN_HOVER := "2A3A5E"   ; 主按钮（粘贴）的悬停底色：比 UI_ACCENT_WASH 亮一档
 CLIP_ICON_FONT    := "Segoe MDL2 Assets"   ; 图标字体（Win10/11 自带；其字形字宽/字面高度一致，混排天然对齐）
 
+; ----- 进出编辑态的过渡（窗口形变补间 + 新态淡入，见 ClipTransitionStart）-----
+CLIP_TRANS_FRAMES := 8       ; 补间帧数
+CLIP_TRANS_MS     := 16      ; 每帧间隔（毫秒）：8 × 16 ≈ 130ms
+CLIP_TRANS_ALPHA  := 128     ; 过渡起始透明度（0~255）：先把新态压暗再涨回不透明，掩掉内容硬切
+
 ; ----- 空闲自动关闭（防假死兜底，见文件头部说明）-----
 ; 连续这么多毫秒没有任何交互就自动关掉浮窗。编辑态**同样**按空闲关闭：内容实时落库，
 ; 关掉不丢东西（早期编辑态靠「改过就不关」护着用户敲到一半的字，那是不丢内容之前的事）。
@@ -114,6 +122,9 @@ ClipHoverRow  := 0            ; 鼠标悬停的显示行号（0 = 无；整行�
 ClipAnchorX   := 0            ; 打开浮窗时的光标位置（物理像素）：落点只按它算（见 ClipListPosition）
 ClipAnchorY   := 0
 ClipIdleSince := 0            ; 最后一次交互的时刻（A_TickCount；空闲超时按它判，见 ClipIdleCheck）
+ClipLastRect  := 0            ; 最近一次定位的窗口矩形（逻辑像素，与 Gui.Move 同一套）：过渡补间的起点
+ClipTweenFrom := 0            ; 非 0 = 下一次定位要从这个矩形补间过去（进 / 退编辑态时置上）
+ClipTrans     := 0            ; 正在跑的过渡状态（0 = 没有；见 ClipTransitionStart）
 
 ; ------------------------------------------------------------------
 ; 打开 / 关闭
@@ -130,6 +141,8 @@ ClipListOpen() {
     global ClipAnchorX, ClipAnchorY, ClipEditItem
     if ClipGui
         return
+    ; 过渡状态不跨会话残留（关窗时已撤，这里再兜一次）：定时器若对着已失效的窗口跑会反复报错
+    ClipTransitionAbort()
     ; 记录打开前的活动窗口：浮窗会抢焦点，粘贴后要把焦点还回去
     ClipPrevHwnd := WinExist("A")
     ; 落点基准 = 打开瞬间的光标位置（物理像素）：之后每次渲染（点置顶 / 进编辑态 / 滚轮）
@@ -201,6 +214,9 @@ ClipListClose() {
     OnMessage(0x2A3, ClipListOnMouseLeave, 0)
     OnMessage(0x0008, ClipListOnLostFocus, 0)
     OnMessage(0x0006, ClipListOnActivate, 0)
+    ; 撤掉过渡补间（含上面 ClipEditLeave 可能刚置上的待启动补间）：窗口马上销毁，
+    ;   别再对着失效的控件跑帧；这里不动窗口本身，免得销毁前还闪一下
+    ClipTransitionAbort()
     try ClipGui.Destroy()
     ; 控件对象随窗口一起失效，必须整池丢弃，否则下次打开会往已销毁的控件上写
     ClipGui := 0
@@ -662,9 +678,13 @@ ClipPlacement(mx, my, w, h, wa, offX, offY) {
 ; 参数 mx/my 可选：传物理像素坐标（测试用）；默认 "auto" = 用**打开浮窗时记录的光标锚点**
 ;   （ClipAnchorX/Y，不是实时光标 —— 否则每次渲染都会重定位，点按钮时浮窗会跳）
 ;   不用内置 IsNumber() 判定（项目约定：见 lessons-learned，库曾同名覆盖过它）
+; ⚠️ 进 / 退编辑态时**不重算落点**：ClipPlacement 会按新高度重新判断「放下 / 翻上」，
+;   而两种状态高度不同（列表随条数、编辑态固定 10 行），高度一变就可能整窗翻面。此时改走
+;   ClipPinnedY 钉住「靠锚点的那条边」从当前矩形派生，并把形变交给补间（见 ClipTransitionStart）
 ; ------------------------------------------------------------------
 ClipListPosition(mx := "auto", my := "auto") {
     global ClipGui, ClipEditing, ClipAnchorX, ClipAnchorY
+    global ClipLastRect, ClipTweenFrom, ClipTrans
     if !ClipGui
         return
     rowsShown := ClipEditing ? CLIP_VISIBLE_ROWS : Max(1, Min(CLIP_VISIBLE_ROWS, ClipItemCount()))
@@ -677,9 +697,119 @@ ClipListPosition(mx := "auto", my := "auto") {
     lx := mx / scale, ly := my / scale
     wl /= scale, wt /= scale, wr /= scale, wb /= scale
     ; 指示器偏移是物理像素（它用 SetWindowPos 物理坐标定位），故换算到逻辑像素再套用
-    p := ClipPlacement(lx, ly, CLIP_WIN_W, h, {l: wl, t: wt, r: wr, b: wb}
-        , IND_OFFSET_X / scale, IND_OFFSET_Y / scale)
-    ClipGui.Move(p.x, p.y, CLIP_WIN_W, h)
+    offX := IND_OFFSET_X / scale, offY := IND_OFFSET_Y / scale
+    p := ClipPlacement(lx, ly, CLIP_WIN_W, h, {l: wl, t: wt, r: wr, b: wb}, offX, offY)
+    if ClipTweenFrom {
+        ; 进 / 退编辑态：钉边派生上缘（不重算落点），形变交给补间
+        from := ClipTweenFrom
+        ClipTweenFrom := 0
+        p.y := ClipPinnedY(from.y, from.h, h, ly, wt + offY, wb - offY - h)
+        ClipTransitionStart(from, {x: p.x, y: p.y, w: CLIP_WIN_W, h: h})
+        return
+    }
+    target := {x: p.x, y: p.y, w: CLIP_WIN_W, h: h}
+    if ClipTrans {
+        ; 过渡进行中又有渲染（数据层回调等）：只改目标，绝不中途硬跳 —— 否则动画白做还闪一下
+        ClipTrans.tx := target.x, ClipTrans.ty := target.y
+        ClipTrans.tw := target.w, ClipTrans.th := target.h
+    } else {
+        ClipGui.Move(target.x, target.y, target.w, target.h)
+        ClipLastRect := target
+    }
+}
+
+; ------------------------------------------------------------------
+; 进 / 退编辑态时浮窗的目标上缘（纯几何，便于单测）。
+; 为什么不直接重算落点：ClipPlacement 的「下方放不下就翻到光标上方」按**新高度**重新判一次，
+;   两种状态高度不等（列表 = 条数行，编辑态 = 10 行）时跨度一大就翻面 —— 整窗从光标下方
+;   瞬移到上方（实测 300px 量级），看着像窗口被甩出去了。
+; 这里改为钉住「靠锚点的那条边」：窗口在锚点下方就钉上缘（高度朝下长），在锚点上方就钉下缘
+;   （朝上长），最后夹进工作区。空间不够时被夹取吸收（窗口会跨过光标，但绝不翻面）。
+; ------------------------------------------------------------------
+ClipPinnedY(fromY, fromH, h, ly, yMin, yMax) {
+    y := (fromY >= ly) ? fromY : fromY + fromH - h
+    return Round(Min(Max(y, yMin), yMax))
+}
+
+; ------------------------------------------------------------------
+; 进出编辑态的过渡：窗口形变补间 + 新态淡入
+; 为什么需要：两个状态高度不等（列表 = 条数行、编辑态 = 10 行），切换又是「同一帧内换掉整窗
+;   内容」——硬切 + 突然长高看着就是「啪」一下。这里做两件事，把这次切换变成一段过渡：
+;     ① 形变补间：从当前矩形插值到目标矩形（缓出、收尾软），顺带把「因工作区夹取而必须挪位」
+;        的情况也变成滑动而非瞬移；
+;     ② 淡入：换内容前先把窗口压暗到 CLIP_TRANS_ALPHA，再线性涨回不透明 —— 硬切发生在最暗的
+;        那一帧，眼睛读到的是「淡入」而不是「换脸」。
+; ⚠️ 只挂在「进 / 退编辑态」两个入口（ClipTweenFrom 只在那里置位）。滚动 / 改字数等高频渲染
+;   必须保持瞬时定位，否则会拖成一串动画。
+; ⚠️ 过渡中再次定位只在 ClipListPosition 里改目标；再切一次状态或关窗都会先收尾，
+;   保证任何时刻只有一个定时器在跑。
+; ------------------------------------------------------------------
+ClipTransitionStart(from, to) {
+    global ClipTrans, ClipLastRect, ClipGui
+    global CLIP_TRANS_FRAMES, CLIP_TRANS_MS, CLIP_TRANS_ALPHA
+    if !ClipGui
+        return
+    ClipTransitionAbort()           ; 上一段没跑完：直接接管
+    ; 不能先「落到旧终态」再起新补间 —— 那一帧会把窗口弹到旧目标再拉回来，看着就是闪一下。
+    ;   调用方给的 from 就是**当前在屏上**的矩形（ClipLastRect 逐帧更新），接着走即可。
+    ClipTrans := {sx: from.x, sy: from.y, sw: from.w, sh: from.h
+        , tx: to.x, ty: to.y, tw: to.w, th: to.h, step: 0, total: CLIP_TRANS_FRAMES}
+    ClipLastRect := {x: from.x, y: from.y, w: from.w, h: from.h}
+    ; 压暗到起始透明度：内容硬切就发生在这一帧上（先压暗、后换内容，用户看不到「切」本身）
+    try WinSetTransparent CLIP_TRANS_ALPHA, "ahk_id " ClipGui.Hwnd
+    SetTimer ClipTransitionTick, CLIP_TRANS_MS
+}
+
+ClipTransitionTick() {
+    global ClipTrans, ClipGui, ClipLastRect, CLIP_TRANS_ALPHA
+    t := ClipTrans
+    if !t || !ClipGui {
+        ClipTransitionFinish()
+        return
+    }
+    t.step += 1
+    f := t.step / t.total
+    e := 1 - (1 - f) ** 2                     ; 缓出：起步快、收尾软（尺寸类补间的常规选择）
+    x := Round(t.sx + (t.tx - t.sx) * e), y := Round(t.sy + (t.ty - t.sy) * e)
+    w := Round(t.sw + (t.tw - t.sw) * e), h := Round(t.sh + (t.th - t.sh) * e)
+    ; 透明度线性涨回：与尺寸分开取曲线，观感是「先亮起来、再落定」
+    a := Round(CLIP_TRANS_ALPHA + (255 - CLIP_TRANS_ALPHA) * f)
+    try {
+        ClipGui.Move(x, y, w, h)
+        WinSetTransparent a, "ahk_id " ClipGui.Hwnd
+    } catch {
+        ClipTransitionFinish()                ; 窗口被别的路径销毁：静默收尾，别让定时器反复报错
+        return
+    }
+    ClipLastRect := {x: x, y: y, w: w, h: h}
+    if t.step >= t.total
+        ClipTransitionFinish()
+}
+
+; 收尾：撤定时器、落到终态、恢复不透明。幂等（没有过渡时是空操作），故关窗 / 再切换都能直接调
+ClipTransitionFinish() {
+    global ClipTrans, ClipGui, ClipLastRect
+    t := ClipTrans
+    ClipTrans := 0
+    SetTimer ClipTransitionTick, 0
+    if !t
+        return
+    ClipLastRect := {x: t.tx, y: t.ty, w: t.tw, h: t.th}
+    if !ClipGui
+        return
+    ; 两步都吞异常：收尾路径可能在窗口刚被销毁 / 正在销毁时走到
+    try ClipGui.Move(t.tx, t.ty, t.tw, t.th)
+    try WinSetTransparent "Off", "ahk_id " ClipGui.Hwnd
+}
+
+; 关窗专用：只撤定时器与状态，**不动窗口**（窗口马上销毁，此时移动 / 改透明度只会闪一下）
+; 也清 ClipTweenFrom：那是「已置位但还没轮到渲染」的待启动补间，跨会话残留会让下一次打开
+;   的首次定位走补间（从 (0,0) 飞进来），必须在会话边界上一起清掉
+ClipTransitionAbort() {
+    global ClipTrans, ClipTweenFrom
+    ClipTrans := 0
+    ClipTweenFrom := 0
+    SetTimer ClipTransitionTick, 0
 }
 
 ; 物理像素 → AHK 逻辑像素的缩放比（本进程 DPI 感知，Gui.Move / 控件尺寸都会被 AHK 再缩放一次）
@@ -812,11 +942,15 @@ ClipPasteTargetAlive(target) {
 ; ------------------------------------------------------------------
 ClipListEnterEdit(row) {
     global ClipGui, ClipEditing, ClipEditRow, ClipEditBox, ClipHoverRow, ClipHoverTip, ClipEditItem
+    global ClipTweenFrom, ClipLastRect
     if !ClipGui || ClipEditing
         return
     it := ClipItemByDisplay(row)
     if !it
         return
+    ; 记下当前矩形：下面的渲染会从它补间到编辑态矩形（钉边 + 淡入，见 ClipListPosition / ClipTransitionStart），
+    ;   而不是按新高度重算落点（那会在屏幕下半部整窗翻面）
+    ClipTweenFrom := ClipLastRect
     ClipEditing := true
     ClipEditRow := row
     ; 按**对象引用**记住在编辑哪一条：实时保存要写回它，而显示行号在编辑期间可能漂移
@@ -847,8 +981,11 @@ ClipListEnterEdit(row) {
 ;   · 幂等：已经不在编辑态就是空操作，故「粘贴」之后再跟一次关窗不会重复写库。
 ClipEditLeave() {
     global ClipGui, ClipEditing, ClipEditRow, ClipEditItem, ClipEditBox, ClipHoverTip
+    global ClipTweenFrom, ClipLastRect
     if !ClipEditing
         return
+    ; 退编辑态同样走补间（钉边 + 淡入）：先记下当前矩形，下面的渲染从它出发
+    ClipTweenFrom := ClipLastRect
     it := ClipEditItem
     text := ClipEditBox.Value
     ; 先退出编辑态再写库：写库末尾会回调 ClipListRefreshIfOpen 重绘，此时编辑界面已收，

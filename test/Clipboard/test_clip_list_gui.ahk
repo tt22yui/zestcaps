@@ -235,6 +235,20 @@ NonClientW(hwnd) {
     return CtrlRect(hwnd).w - NumGet(cli, 8, "int")
 }
 
+; 分层窗口当前的 alpha（0~255）；未分层（即完全不透明）返回 255。
+; 断言「过渡收尾不残留半透明」用：WinSetTransparent 会把窗口变成分层窗口，收尾必须
+;   WinSetTransparent "Off" 恢复；只看 WS_EX_LAYERED 样式位不够（分层但 alpha=255 也正常）。
+WinAlpha(hwnd) {
+    static WS_EX_LAYERED := 0x00080000
+    ex := DllCall("GetWindowLongPtr", "ptr", hwnd, "int", -20, "ptr")
+    if !(ex & WS_EX_LAYERED)
+        return 255
+    key := 0, alpha := 0, flags := 0
+    if !DllCall("GetLayeredWindowAttributes", "ptr", hwnd, "uint*", &key, "uint*", &alpha, "uint*", &flags)
+        return 255
+    return alpha
+}
+
 ; 两矩形是否相交（相切不算相交）
 RectsIntersect(a, b) {
     return !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y)
@@ -319,6 +333,13 @@ RunChecks() {
 
     ; ---------------- 启动链路 ----------------
     InitClipboardHistory()
+    ; 注册链路验完就注销剪贴板监听：监听是「80ms 防抖后异步入库」，而本机**别的进程也会往
+    ;   剪贴板写**（实测抓到「VIU_WakeUp_Flag」这类对方内部标记字串，几分钟一次）—— 一旦落在
+    ;   断言中途就会凭空多出一条历史，把后面的条数 / 行号 / 滚动上界断言整片打挂（随机假失败）。
+    ;   与 MuteFocusClose、CLIP_IDLE_MS := 0 同策略：把**环境驱动**的行为在测试期摘掉，
+    ;   只留「直接调函数」这条确定路径（外部采集本身不在本套覆盖范围内）。
+    ;   不摘的话，连「干净树 + 不碰剪贴板」都会随机挂：同一断言（滚动到底应停在 20）曾在本地复现。
+    OnClipboardChange(ClipOnClipboardChange, 0)
     Check(ClipItemCount() = 0, "初始历史为空")
 
     ; ---------------- 空历史渲染 ----------------
@@ -504,9 +525,9 @@ RunChecks() {
     ; 鼠标路径：点「粘贴」= 收尾落库后把内容粘回原窗口。这里把「原窗口」设成一个不存在的句柄：
     ;   测试进程没有前台窗口，真发 ^v 会把手感打进别的程序 —— 只验到「写剪贴板 + 关窗」为止，
     ;   真正粘进目标窗口由真机探针（自建窗口当粘贴目标）覆盖。
-    ; 剪贴板本身验完就恢复：恢复时把 ClipSelfWriteText 摆成恢复的内容，让「自写抑制」认下这一次
-    ;   （否则测试机剪贴板里的旧内容会被剪贴板监听当成本人复制，凭空多出一条历史 —— 本用例后面
-    ;   按行号断言的内容就会整体错位）。
+    ; 剪贴板本身验完就恢复：把测试机原来的内容还回去。
+    ;   （监听已在本套测试开头注销，故恢复不会再被「外部复制」采集；这里仍摆一次
+    ;     ClipSelfWriteText，纯属双保险——万一将来监听被重新打开，恢复这一步也不会污染历史）
     clipBak := ""
     clipOk := false
     try {
@@ -933,6 +954,61 @@ RunChecks() {
     ; 还原成打开态，供后续小节继续断言控件池
     ClipListOpen()
     MuteFocusClose()
+
+    ; ---------------- 进 / 退编辑态：过渡（钉边 + 补间 + 淡入）----------------
+    ; 需求：进出编辑态不做「按新高度重算落点」的瞬移 —— 老实现在光标位于屏幕下半部时会整窗翻到
+    ;   光标上方（实测上跳 300px 量级）。新实现钉住「靠锚点的那条边」原地长大 / 缩小，形变交给
+    ;   补间、内容硬切交给淡入。这里钉住可判定的两端：
+    ;     ① 下方有空间 → 上缘原地不动；② 空间不够 → 被工作区夹取，绝不翻面；③ 收尾不残留半透明。
+    ;   ⚠️ 过渡是异步补间（SetTimer 逐帧）：断言前必须显式收尾，几何才是确定量。
+    ;   （钉边规则本身由单测 ClipPinnedY 覆盖，这里验的是「接线 + 收尾 + 不越界」）
+    MonitorGetWorkArea(MonitorGetPrimary(), &pwl2, &pwt2, &pwr2, &pwb2)
+    hList := 3 * CLIP_ROW_H * A_ScreenDPI // 96      ; 3 条历史的列表高度（物理像素）
+    hEdit := CLIP_VISIBLE_ROWS * CLIP_ROW_H * A_ScreenDPI // 96
+    ; ① 上方有空间：锚点放工作区顶部附近，下方放得下编辑态 → 上缘必须原地不动
+    ClipAnchorX := pwl2 + 60, ClipAnchorY := pwt2 + 10
+    ClipListPosition()
+    Sleep 40
+    b1 := CtrlRect(ClipGui.Hwnd)
+    ClipListEnterEdit(1)
+    Check(IsObject(ClipTrans), "进编辑态应起一段过渡（补间状态已建立）")
+    ClipTransitionFinish()                 ; 显式收尾：不等异步补间自己跑完
+    Sleep 30
+    a1 := CtrlRect(ClipGui.Hwnd)
+    Check(a1.x = b1.x && a1.y = b1.y,
+        "下方放得下时应钉住左上角原地长高（前 " b1.x "," b1.y " 后 " a1.x "," a1.y "）")
+    Check(Abs(a1.h - hEdit) <= 2, "进编辑态后窗口高度应为 " CLIP_VISIBLE_ROWS " 行（实际 " a1.h "，期望 " hEdit "）")
+    Check(a1.x >= pwl2 && a1.y >= pwt2 && a1.x + a1.w <= pwr2 && a1.y + a1.h <= pwb2,
+        "编辑态浮窗不得越出工作区（" a1.x "," a1.y " " a1.w "x" a1.h "）")
+    Check(WinAlpha(ClipGui.Hwnd) = 255, "过渡收尾后应恢复不透明（实际 alpha=" WinAlpha(ClipGui.Hwnd) "）")
+    ; 退出编辑态：同样补间收缩回列表，上缘仍不动
+    ClipEditLeave()
+    Check(IsObject(ClipTrans), "退编辑态也应起过渡（补间状态已建立）")
+    ClipTransitionFinish()
+    Sleep 30
+    b2 := CtrlRect(ClipGui.Hwnd)
+    Check(b2.x = b1.x && b2.y = b1.y, "退出编辑态应钉住左上角收缩回列表（实际 " b2.x "," b2.y "）")
+    Check(Abs(b2.h - hList) <= 2, "退出编辑态后窗口高度应回到列表那几行（实际 " b2.h "，期望 " hList "）")
+    Check(WinAlpha(ClipGui.Hwnd) = 255, "退编辑态的过渡收尾后也应恢复不透明")
+    ; ② 空间不够：锚点压到「列表放得下、编辑态放不下」的位置 —— 老实现按新高度重算会翻到锚点
+    ;    上方（界面看起来像窗口被甩走）；新实现钉住上缘后被工作区夹取，窗口仍压在锚点下方
+    ClipAnchorX := pwl2 + 60, ClipAnchorY := pwb2 - 40 - hList - 10
+    ClipListPosition()
+    Sleep 40
+    b3 := CtrlRect(ClipGui.Hwnd)
+    Check(b3.y >= ClipAnchorY, "前置：列表态应整体落在锚点下方（上缘 " b3.y " 锚点 " ClipAnchorY "）")
+    ClipListEnterEdit(1)
+    ClipTransitionFinish()
+    Sleep 30
+    a3 := CtrlRect(ClipGui.Hwnd)
+    Check(a3.y + a3.h > ClipAnchorY,
+        "屏幕下半部进编辑态不应整块翻到锚点上方（下缘 " (a3.y + a3.h) " 锚点 " ClipAnchorY "）")
+    Check(a3.x >= pwl2 && a3.y >= pwt2 && a3.x + a3.w <= pwr2 && a3.y + a3.h <= pwb2,
+        "下半屏编辑态浮窗不得越出工作区（" a3.x "," a3.y " " a3.w "x" a3.h "）")
+    ClipEditLeave()
+    ClipTransitionFinish()
+    Sleep 30
+    ParkPopupAwayFromCursor()              ; 还原到「远离真实光标」的落点，免得干扰后续小节
 
     ; ---------------- 关闭清理 ----------------
     Check(GuiControls(ClipGui).Length = poolSize,
