@@ -297,7 +297,7 @@ TextWidthPx(text, ctrlHwnd) {
 
 RunChecks() {
     global ClipItems, ClipGui, ClipScroll, ClipSel, ClipEditing, ClipEditBox, ClipListLimit, ClipRows, ClipHoverRow
-    global ClipEditBtnBack, ClipEditBtnPaste, ClipPrevHwnd, ClipSelfWriteText
+    global ClipEditBtnBack, ClipEditBtnPaste, ClipPrevHwnd, ClipSelfWriteText, ClipBuilt
     global ClipEditHead, ClipEditCount, ClipHoverTip
     global IndicatorCaptureSuppress, IndicatorCaptureSuppressCount
     global ClipAnchorX, ClipAnchorY
@@ -1016,6 +1016,28 @@ RunChecks() {
     Check(ClipGui ? true : false, "别的窗口的 WA_INACTIVE 不应关闭浮窗")
     actWin.Destroy()
     ClipListClose()
+
+    ; ---------------- 窗口期里的数据层回调（回归：控件还没建好就渲染）----------------
+    ; 复现路径：ClipGui 已指向新建的浮窗、控件还没建好（ClipListOpen 是「先建 Gui、Show、再建控件」），
+    ;   此时数据层改完历史会回调 ClipListRefreshIfOpen → ClipListRender —— 渲染摸到一堆 0 控件直接抛
+    ;   「This value of type "Integer" has no property named "Visible"」，整条浮窗链路被打断
+    ;   （真机上表现为「按了热键没反应」，日志里什么都看不出来）。
+    ;   这里手工摆出这个状态：比等真实时序（别的程序改剪贴板 + 恰好撞上打开动作）确定得多。
+    ClipListClose()
+    winProbe := Gui("+AlwaysOnTop -Caption +ToolWindow")
+    ClipGui := winProbe                  ; 手工进入窗口期：Gui 有了、控件没有
+    ClipBuilt := false
+    winProbe.Show("w120 h60")
+    renderErr := ""
+    try ClipListRefreshIfOpen()
+    catch as e
+        renderErr := e.Message
+    Check(renderErr = "", "窗口期（已建 Gui、未建控件）里的数据层回调不得抛异常（实际 [" renderErr "]）")
+    ClipGui := 0
+    winProbe.Destroy()
+    EnsureOpen()                         ; 收尾：浮窗能从窗口期恢复
+    Check(ClipGui ? true : false, "窗口期用例收尾：浮窗应能重新打开")
+    ClipListClose()                      ; 后面的空闲用例要求「浮窗是关着的」这个起点
 
     ; ---------------- 空闲自动关闭（防假死的兜底）----------------
     ; 设计行为：浮窗全程持有焦点，正常靠「失焦即关」收场；但浮窗若**根本没拿到焦点**

@@ -91,6 +91,7 @@ CLIP_PREVIEW_PX  := CLIP_BG_W - CLIP_INDEX_W
 
 ; ----- 浮窗会话状态 -----
 ClipGui       := 0            ; 列表浮窗 Gui 对象（0 = 未打开）
+ClipBuilt     := false        ; 控件池是否已建好（ClipGui 非 0 **不等于** 控件已就绪，见 ClipListRender）
 ClipRows      := []           ; 控件池：每项 {bg, pin, plain, edit, hwnd, hover}
 ClipEmpty     := 0            ; 「剪贴板历史为空」占位 Text
 ClipEditBox   := 0            ; 编辑态的多行 Edit 控件
@@ -181,7 +182,7 @@ ClipListOpen() {
 ClipListClose() {
     global ClipGui, ClipEditing, ClipEditBox, ClipEditTip, ClipEditRow, ClipHit, ClipHoverRow, ClipRows, ClipSel
     global ClipEditBtnBack, ClipEditBtnPaste, ClipEditHead, ClipEditCount, ClipHoverTip
-    global ClipIdleSince, ClipEditItem
+    global ClipIdleSince, ClipEditItem, ClipBuilt
     if !ClipGui
         return
     ; 先撤掉空闲计时器：下面几步（注销钩子 / 销毁窗口）万一抛异常，它不能再对着已失效的会话状态触发
@@ -203,6 +204,7 @@ ClipListClose() {
     try ClipGui.Destroy()
     ; 控件对象随窗口一起失效，必须整池丢弃，否则下次打开会往已销毁的控件上写
     ClipGui := 0
+    ClipBuilt := false
     ClipRows := []
     ClipEditBox := 0
     ClipEditHead := 0
@@ -265,7 +267,7 @@ ClipListRefreshIfOpen() {
 ClipListBuildControls() {
     global ClipGui, ClipRows, ClipEmpty, ClipEditBox, ClipEditTip, ClipHit
     global ClipEditBtnBack, ClipEditBtnPaste
-    global ClipEditHead, ClipEditCount
+    global ClipEditHead, ClipEditCount, ClipBuilt
     ClipRows := []
     ClipHit := Map()
     y := 0
@@ -385,6 +387,8 @@ ClipListBuildControls() {
     ClipEditBtnPaste.OnEvent("Click", ClipEditPasteClick)
     ClipEditBtnPaste.ToolTip := "把内容粘回原来的窗口（Ctrl+Enter）"
     ClipEditBox := box
+    ; 控件全部就位：此后数据层的刷新回调才允许渲染（见 ClipListRender 的说明）
+    ClipBuilt := true
 }
 
 ; 标题条文字：正在编辑第几条 + 实时字数（空文本时也不改口 —— 「清空即删除」由操作条提示负责，避免重复）
@@ -433,8 +437,12 @@ ClipEditHide() {
 ; 每行 4 个控件 = 行背景 + 置顶 + 纯文本 + 编辑
 ; ------------------------------------------------------------------
 ClipListRender() {
-    global ClipGui, ClipScroll, ClipEditing, ClipRows, ClipEmpty, ClipSel
-    if !ClipGui
+    global ClipGui, ClipScroll, ClipEditing, ClipRows, ClipEmpty, ClipSel, ClipBuilt
+    ; ⚠️ 必须连控件池一起判：ClipListOpen 是「先建 Gui、Show、再建控件」，而数据层改完历史会回调
+    ;   ClipListRefreshIfOpen → 这里 —— 数据层的回调（浮窗自己写剪贴板 / 别的路径加条目）若正好落在
+    ;   这个窗口期（ClipGui 已赋值、控件还没建），渲染会摸到一堆 0 控件，抛
+    ;   「This value of type "Integer" has no property named "Visible"」把整个浮窗链路打断（实测复现）。
+    if !ClipGui || !ClipBuilt
         return
     total := ClipItemCount()
     ; 置顶/删除后总行数会变，旧滚动偏移可能越界，先夹取
