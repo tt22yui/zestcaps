@@ -226,6 +226,15 @@ CtrlRect(hwnd) {
         , w: NumGet(r, 8, "int") - NumGet(r, 0, "int"), h: NumGet(r, 12, "int") - NumGet(r, 4, "int")}
 }
 
+; 窗口宽 - 客户区宽（非客户区宽度）。系统滚动条占的就是这块：显示时 = SM_CXVSCROLL（实测 21），
+;   隐藏时 = 0（输入框是 -E0x200 的平板，没有边框）。用它判「滚动条此刻是否真的显示着」，
+;   比看样式位准确 —— WS_VSCROLL 一直挂在样式上（见 ClipEditScrollbarSync 的说明）
+NonClientW(hwnd) {
+    cli := Buffer(16)
+    DllCall("GetClientRect", "ptr", hwnd, "ptr", cli)
+    return CtrlRect(hwnd).w - NumGet(cli, 8, "int")
+}
+
 ; 两矩形是否相交（相切不算相交）
 RectsIntersect(a, b) {
     return !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y)
@@ -378,12 +387,16 @@ RunChecks() {
     Check(!RectsIntersect(headR, countR), "标题条左右两块不得重叠")
     Check(Abs(tipR.y - (boxR.y + boxR.h) - CLIP_EDIT_GAP * A_ScreenDPI / 96) <= 2,
         "输入卡片与操作条之间应留 CLIP_EDIT_GAP，实际 " (tipR.y - (boxR.y + boxR.h)))
-    ; 输入卡片是「平板」：既不要系统滚动条、也不要客户区边框 —— 这两样本机都按经典（未主题化）
-    ;   样式绘制，深色界面里就是一条亮白滚动条 + 一圈浅色边框
-    boxStyle := DllCall("GetWindowLongPtr", "ptr", ClipEditBox.Hwnd, "int", -16, "ptr")
+    ; 输入卡片不要客户区边框（-E0x200）：本机实测它按经典（未主题化）样式绘制 —— 深色界面里
+    ;   就是卡片外圈的一圈浅色边框
     boxExStyle := DllCall("GetWindowLongPtr", "ptr", ClipEditBox.Hwnd, "int", -20, "ptr")
-    Check(!(boxStyle & 0x00200000), "输入框不应带系统滚动条（WS_VSCROLL）")
     Check(!(boxExStyle & 0x00000200), "输入框不应带客户区边框（WS_EX_CLIENTEDGE）")
+    ; 纵向滚动条：复用了系统滚动条，但**只在文本超出可视区时**显示，所以这里断言的是「短文本时不
+    ;   显示」，而不是「没有滚动条」—— WS_VSCROLL 样式位是**有意保留**的：滚动条只显隐、不动
+    ;   样式位，GetScrollInfo 才有真实行数、隐藏时客户区又会变宽回来（见 ClipEditScrollbarSync）
+    ncShort := NonClientW(ClipEditBox.Hwnd)
+    Check(ncShort = 0, "短文本（" StrLen(ClipEditBox.Value) " 字）不该显示滚动条："
+        "非客户区宽应为 0，实际 " ncShort)
     ; 文本四周留白：EM_SETMARGINS（0xD3）只管左右，上下留不出来（首行顶在卡片上缘），得靠
     ;   EM_SETRECT（0xB3）设「排版矩形」。⚠️ 该矩形的坐标**不随 A_ScreenDPI 缩放**：本进程 DPI 感知，
     ;   Add(...) 的 w/h 由 AHK 按 A_ScreenDPI/96 放大，而消息里的坐标就是物理像素 —— 断言同口径换算
@@ -435,22 +448,48 @@ RunChecks() {
     Check(ClipHoverTip = "back", "前置：悬停「返回」应先点亮，实际 [" ClipHoverTip "]")
     LeaveCtrl(ClipEditBtnBack.Hwnd)
     Check(ClipHoverTip = "", "编辑态移出浮窗应清掉按钮高亮，实际 [" ClipHoverTip "]")
-    ; 滚轮：输入框没有系统滚动条（深色里那条亮白滚动条已去掉），滚轮改由浮窗自己转成
-    ;   EM_LINESCROLL —— 多行 Edit 在没有 WS_VSCROLL 时自己不理 WM_MOUSEWHEEL
+    ; 滚动条：文本超出可视区才出现（同步挂在 Change 上，而程序化赋值不触发 Change，故手动补一次）
     longLines := ""
     Loop 40
         longLines .= "第 " A_Index " 行：撑出滚动空间的文本。`r`n"
     ClipEditBox.Value := RTrim(longLines, "`r`n")
+    ClipEditChanged(ClipEditBox, "")
     Sleep 100
+    ncLong := NonClientW(ClipEditBox.Hwnd)
+    Check(ncLong = DllCall("GetSystemMetrics", "int", 2),
+        "长文本应显示纵向滚动条：非客户区宽应为 SM_CXVSCROLL，实际 " ncLong)
+    ; 排版矩形要跟着客户区走：滚动条显示时文本右边界不得算到滚动条底下（否则末几字被压在条下）
+    SendMessage(0x00B2, 0, fmtR.Ptr, ClipEditBox)
+    DllCall("GetClientRect", "ptr", ClipEditBox.Hwnd, "ptr", cliR)
+    Check(NumGet(fmtR, 8, "int") = NumGet(cliR, 8, "int") - padXPx,
+        "滚动条显示时排版矩形右边界应为「客户区宽 - 留白」（实际 " NumGet(fmtR, 8, "int")
+        "，客户区 " NumGet(cliR, 8, "int") "）")
+    ; 滚轮：编辑态由浮窗自己转成 EM_LINESCROLL，并**吃掉**这条消息 —— 输入框带着 WS_VSCROLL，
+    ;   若放行让控件自己处理，一格会滚 6 行（自己 3 行 + 控件 3 行）
     first0 := SendMessage(0x00CE, 0, 0, ClipEditBox)      ; EM_GETFIRSTVISIBLELINE
-    ClipListOnWheel(WheelParam(-120), 0, 0, ClipEditBox.Hwnd)
+    Check(ClipListOnWheel(WheelParam(-120), 0, 0, ClipEditBox.Hwnd) = 1,
+        "编辑态滚轮消息应被浮窗吃掉，不能放行给控件再滚一遍")
     Sleep 80
-    first1 := SendMessage(0x00CE, 0, 0, ClipEditBox)
-    Check(first1 > first0, "编辑态滚轮应滚动输入框文本（" first0 " -> " first1 "）")
+    Check(SendMessage(0x00CE, 0, 0, ClipEditBox) - first0 = 3,
+        "编辑态滚轮一格应只滚 3 行（实际 " (SendMessage(0x00CE, 0, 0, ClipEditBox) - first0) "）")
     Check(ClipScroll = 1, "编辑态滚轮不应动列表的滚动位置，实际 " ClipScroll)
+    first1 := SendMessage(0x00CE, 0, 0, ClipEditBox)
     ClipListOnWheel(WheelParam(120), 0, 0, ClipEditBox.Hwnd)
     Sleep 80
     Check(SendMessage(0x00CE, 0, 0, ClipEditBox) < first1, "编辑态滚轮上滚应回到前面")
+    ; 走真实路径（消息队列）：滚轮消息被 OnMessage 拦下并吃掉，控件不会再滚第二遍
+    top := SendMessage(0x00CE, 0, 0, ClipEditBox)
+    DllCall("PostMessage", "ptr", ClipEditBox.Hwnd, "uint", 0x020A, "uptr", WheelParam(-120)
+        , "ptr", (4 | (4 << 16)))                         ; WM_MOUSEWHEEL，光标打在控件内部
+    Sleep 150
+    Check(SendMessage(0x00CE, 0, 0, ClipEditBox) - top = 3,
+        "编辑态滚轮一格只应滚 3 行（消息队列路径，实际 " (SendMessage(0x00CE, 0, 0, ClipEditBox) - top) "）")
+    ; 文本变短 → 滚动条应收起（客户区宽度变宽回来）
+    ClipEditBox.Value := "短了"
+    ClipEditChanged(ClipEditBox, "")
+    Sleep 80
+    Check(NonClientW(ClipEditBox.Hwnd) = ncShort,
+        "文本变短后滚动条应收起：非客户区宽应回到 " ncShort "，实际 " NonClientW(ClipEditBox.Hwnd))
     ; 鼠标路径：点「返回」离开编辑态 —— 内容保留。实时保存是唯一的保存途径，没有「取消」
     ;   （回归：早期这里靠「保存 / 取消 / 保存并粘贴」三个按钮）
     ClipEditBox.Value := "改过的内容"

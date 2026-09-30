@@ -25,7 +25,9 @@
 ;         编辑态 = 顶部标题条（第几条 + 实时字数）+ 输入卡片 + 底部「返回 / 粘贴」按钮。
 ;         输入**实时保存**（没有保存按钮，关掉浮窗也不丢）；「粘贴」= 把编辑后的内容粘回原窗口；
 ;         「返回」= 回列表继续挑。清空内容后**离开编辑态**才删除该条（实时保存期间「全选重打」
-;         的中途空档不能把条目删掉）；快捷键 Ctrl+Enter 粘贴、Esc 返回
+;         的中途空档不能把条目删掉）；快捷键 Ctrl+Enter 粘贴、Esc 返回。
+;         输入卡片带纵向滚动条，**只在文本超出可视区时**出现（系统滚动条，见 ClipEditScrollbarSync）；
+;         滚轮在编辑态翻输入框的视图，不动列表的滚动位置
 ;   键盘——↑↓ 移动「高亮选中项」，Enter 粘贴选中项，Home / End 到首尾，PgUp / PgDn 翻屏；
 ;         滚轮只滚动视图（选中项被滚出可见区时带到最近边界，保证「选中一定可见」）
 ; 兜底——空闲自动关闭：浮窗全程持有焦点，正常靠「失焦即关」收场；但浮窗也可能**根本没拿到焦点**
@@ -337,32 +339,18 @@ ClipListBuildControls() {
     ; ⚠️ 多行靠 Multi 声明，高度只给 H —— 不要用 R（行数）：AHK 的 Edit 里 **R 会覆盖 H**，
     ;   控件高度只按「N 行文字」算（实测 r8 ≈ 150 物理像素），而窗口高度是按整块算的，
     ;   于是输入框下方留出一大片空白，看着像窗口没画完。
+    ; 纵向滚动条用**系统**滚动条：只在文本超出可视区时出现（开关见 ClipEditScrollbarSync）。
+    ;   ⚠️ 代价（当初改成 -VScroll 的原因）：本机实测系统滚动条按**经典**（未主题化）样式绘制 ——
+    ;   深色界面右边缘挂一条亮白滚动条，换主题名（DarkMode_Explorer / DarkMode_CFD）都不生效；
+    ;   客户区边框同理（-E0x200），卡片外圈那圈浅色边框也交给留白与底色区分。
+    ;   滚动条由 ShowScrollBar 开关（它连带增删 WS_VSCROLL 样式位），显示与否都不影响判定。
     box := ClipGui.Add("Edit", "x" CLIP_EDIT_PAD " y" CLIP_EDIT_HEAD_H
         " w" (CLIP_WIN_W - CLIP_EDIT_PAD * 2) " h" CLIP_EDIT_BOX_H
-        " Multi -VScroll -E0x200 Background" UI_SURFACE " c" UI_TEXT, "")
+        " Multi +VScroll -E0x200 Background" UI_SURFACE " c" UI_TEXT, "")
     box.SetFont("s9", "Microsoft YaHei")
-    ; 文本四周留白：EM_SETMARGINS（0xD3）只管左右，上下留不出距离（首行会顶在卡片上缘）——
-    ;   改用 EM_SETRECT（0xB3）设「排版矩形」，一次把上下左右都收进去。多行 Edit 的**换行宽度**
-    ;   也由这个矩形决定，所以右 / 下边界要给到「客户区 - 留白」。
-    ;   ⚠️ 该矩形的坐标**不随 A_ScreenDPI 缩放**（本进程 DPI 感知：Add(...) 的 w/h 由 AHK 按
-    ;   A_ScreenDPI/96 放大，而消息里的坐标就是物理像素），所以留白要自己换算，否则 125% 屏上
-    ;   12px 的留白只画成 9.6px 逻辑像素（实测过：不换算时看着还是贴边）。
-    ;   控件尺寸固定（编辑态窗口尺寸固定），设一次即可
-    fmt := Buffer(16)
-    DllCall("GetClientRect", "ptr", box.Hwnd, "ptr", fmt)
-    padXPx := Round(CLIP_TEXT_PAD_X * A_ScreenDPI / 96)
-    padYPx := Round(CLIP_TEXT_PAD_Y * A_ScreenDPI / 96)
-    NumPut("int", padXPx, fmt, 0)
-    NumPut("int", padYPx, fmt, 4)
-    NumPut("int", NumGet(fmt, 8, "int") - padXPx, fmt, 8)
-    NumPut("int", NumGet(fmt, 12, "int") - padYPx, fmt, 12)
-    try DllCall("SendMessage", "ptr", box.Hwnd, "uint", 0x00B3, "uptr", 0, "ptr", fmt)
-    ; ⚠️ 去掉系统滚动条（-VScroll）与客户区边框（-E0x200）：本机实测这两样都按**经典**
-    ;   （未主题化）样式绘制 —— 深色界面右边缘挂一条亮白滚动条、卡片外圈一圈浅色边框，
-    ;   整片深色里格外刺眼；换主题名（DarkMode_Explorer / DarkMode_CFD）都不生效。
-    ;   边框交给留白与底色区分；滚动改由 ClipListOnWheel 把滚轮转成 EM_LINESCROLL
-    ;   （多行 Edit 在没有 WS_VSCROLL 时自己**不理** WM_MOUSEWHEEL，实测视图纹丝不动），
-    ;   文本长度另由标题条的字数显示给出提示。
+    ClipEditBox := box
+    ; 建好就同步一次：此刻文本为空、不超出，滚动条会被收起；排版矩形也在这里设上
+    ClipEditScrollbarSync()
     ; 实时字数：Change 只在**用户输入**时触发（程序设值不触发，故 ClipListEnterEdit 自己补一次刷新）
     box.OnEvent("Change", ClipEditChanged)
     ; 编辑态失焦即关：走控件事件，不走 OnMessage（理由见 ClipEditOnLoseFocus 的说明）
@@ -386,9 +374,53 @@ ClipListBuildControls() {
         " Center 0x200 Background" UI_ACCENT_WASH " c" UI_ACCENT_TEXT, "粘贴")
     ClipEditBtnPaste.OnEvent("Click", ClipEditPasteClick)
     ClipEditBtnPaste.ToolTip := "把内容粘回原来的窗口（Ctrl+Enter）"
-    ClipEditBox := box
     ; 控件全部就位：此后数据层的刷新回调才允许渲染（见 ClipListRender 的说明）
     ClipBuilt := true
+}
+
+; 输入框的「排版矩形」：EM_SETMARGINS（0xD3）只管左右，上下留不出距离（首行会顶在卡片上缘）——
+;   改用 EM_SETRECT（0xB3），一次把上下左右都收进去。多行 Edit 的**换行宽度**也由这个矩形决定，
+;   所以右 / 下边界要给到「客户区 - 留白」。
+;   ⚠️ 该矩形的坐标**不随 A_ScreenDPI 缩放**（本进程 DPI 感知：Add(...) 的 w/h 由 AHK 按
+;   A_ScreenDPI/96 放大，而消息里的坐标就是物理像素），所以留白要自己换算，否则 125% 屏上
+;   12px 的留白只画成 9.6px 逻辑像素（实测过：不换算时看着还是贴边）。
+;   滚动条显隐会改客户区宽度，故每次同步都重算一遍（实测重设矩形**不动**首可见行，视图不跳）
+ClipEditApplyTextRect() {
+    global ClipEditBox, CLIP_TEXT_PAD_X, CLIP_TEXT_PAD_Y
+    if !ClipEditBox
+        return
+    fmt := Buffer(16)
+    DllCall("GetClientRect", "ptr", ClipEditBox.Hwnd, "ptr", fmt)
+    padXPx := Round(CLIP_TEXT_PAD_X * A_ScreenDPI / 96)
+    padYPx := Round(CLIP_TEXT_PAD_Y * A_ScreenDPI / 96)
+    NumPut("int", padXPx, fmt, 0)
+    NumPut("int", padYPx, fmt, 4)
+    NumPut("int", NumGet(fmt, 8, "int") - padXPx, fmt, 8)
+    NumPut("int", NumGet(fmt, 12, "int") - padYPx, fmt, 12)
+    try DllCall("SendMessage", "ptr", ClipEditBox.Hwnd, "uint", 0x00B3, "uptr", 0, "ptr", fmt)
+}
+
+; 输入框纵向滚动条：内容超出可视区才显示，否则收起。
+; 判据是最老实的一条：把视图滚到**最底**再看首可见行号 —— 最后一屏从第 0 行开始，说明内容没超出；
+;   滚完立刻还原视图（同一次消息处理内完成，中间不绘制，所以看不到跳动）。
+;   ⚠️ 别改用 GetScrollInfo(SB_VERT) 的 nMax/nPage（看着更直接）：本机实测 ShowScrollBar 隐藏滚动条时
+;   会**顺手抹掉 WS_VSCROLL 样式位**，而多行 Edit 只在带这个样式位时才维护滚动信息 ——
+;   隐藏状态下拿到的是假数据（恒为 max=0 page=1），「超出」判断永远为假、滚动条再也出不来。
+;   EM_LINESCROLL + EM_GETFIRSTVISIBLELINE 与样式位无关，用的又是控件自己的排版结果（含自动换行的行）。
+; 客户区宽度随显隐变化（ShowScrollBar 隐藏时变宽回来，实测 354 → 375 物理像素），故每次都要同步
+;   排版矩形，否则文本会钻到滚动条底下 / 收起后留着一条多余的白边。
+; 进编辑态（设值后）与每次输入都要调：文本变长变短都会改变「是否超出」。
+ClipEditScrollbarSync() {
+    global ClipEditBox
+    if !ClipEditBox
+        return
+    hwnd := ClipEditBox.Hwnd
+    first := SendMessage(0x00CE, 0, 0, ClipEditBox)          ; EM_GETFIRSTVISIBLELINE
+    SendMessage(0x00B6, 0, 30000, ClipEditBox)               ; EM_LINESCROLL：滚到底（越界自己夹取）
+    atBottom := SendMessage(0x00CE, 0, 0, ClipEditBox)
+    SendMessage(0x00B6, 0, first - atBottom, ClipEditBox)    ; 还原视图
+    try DllCall("ShowScrollBar", "ptr", hwnd, "int", 1, "int", atBottom > 0 ? 1 : 0)
+    ClipEditApplyTextRect()
 }
 
 ; 标题条文字：正在编辑第几条 + 实时字数（空文本时也不改口 —— 「清空即删除」由操作条提示负责，避免重复）
@@ -408,6 +440,8 @@ ClipEditHeadRefresh() {
 ClipEditChanged(ctrl, info) {
     global ClipEditBox, ClipEditItem
     ClipEditHeadRefresh()
+    ; 滚动条显隐放在空值判断之前：清空后文本不再超出，滚动条要收回去
+    ClipEditScrollbarSync()
     if ClipEditBox.Value = ""
         return
     ClipSetItemTextLive(ClipEditItem, ClipEditBox.Value)
@@ -799,6 +833,8 @@ ClipListEnterEdit(row) {
     ClipEditBox.Visible := true
     ClipListRender()
     ClipEditHeadRefresh()
+    ; 文本（可能很长）已经进控件了，这时才谈得上「是否超出可视区」→ 决定滚动条是否出现
+    ClipEditScrollbarSync()
     ClipEditBox.Focus()
     ; 光标放到开头，并清掉 WM_SETTEXT 带来的「全选」（否则接着输入会把整条内容替换掉）：
     ; 直接发 EM_SETSEL(0xB1)，不走注入按键 —— 注入按键在某些输入状态下根本到不了控件
@@ -958,12 +994,12 @@ ClipListOnWheel(w, l, m, h) {
         return ""
     ; 编辑态：滚轮翻输入框的文本视图，且**不要**动列表的滚动位置 ——
     ;   否则退出编辑态后列表会莫名其妙停在别处。
-    ;   输入框没有系统滚动条（见建控件处的说明），而多行 Edit 在没有 WS_VSCROLL 时
-    ;   自己不理 WM_MOUSEWHEEL（实测：消息收到了、视图一动不动），
-    ;   所以这里补一条 EM_LINESCROLL(0xB6) 路径：lParam 为正向下，一格滚 3 行。
+    ;   这里自己发 EM_LINESCROLL(0xB6)（lParam 为正向下，一格滚 3 行）并**吃掉**这条消息：
+    ;   输入框现在带系统滚动条（只在文本超出可视区时显示，见建控件处的说明），
+    ;   若返回 "" 让消息继续走默认处理，控件自己还会再滚 3 行 —— 一格变 6 行。
     if ClipEditing {
         SendMessage(0x00B6, 0, -3 * Round(delta / 120), ClipEditBox)
-        return ""
+        return 1
     }
     total := ClipItemCount()
     if total > CLIP_VISIBLE_ROWS {
