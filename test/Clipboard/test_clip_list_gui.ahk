@@ -944,12 +944,12 @@ RunChecks() {
     Check(WinExist("ahk_id " listHwnd) = 0 && WinExist("ahk_id " focusHwnd) = 0,
         "失焦关闭后窗口不应残留")
     ; ④ 编辑态的**真实**失焦路径：真实的 WM_KILLFOCUS 是直投给子 Edit 的，OnMessage 收不到，
-    ;   只有控件的 LoseFocus 事件收得到 —— 用 SetFocus 造一次真正的焦点转移（同线程、不需要激活，
-    ;   测试环境里可稳定重现；合成投递消息做不到，那条路早期就是假绿）。
-    ;   ⚠️ 这里只做「Edit 失焦 → 浮窗之外」这一次转移：进入编辑态时焦点从浮窗窗口交给子 Edit 的
-    ;     内部迁移已由「点编辑按钮」那一节（钩子全在）覆盖。曾经在这里先 SetFocus(浮窗窗口) 再
-    ;     SetFocus(别的窗口) 想一并断言「内部迁移不关」，结果顶层窗口有时真的接住了焦点（时序相关），
-    ;     第二次转移就变成「顶层窗口失焦」—— 而顶层窗口没挂 LoseFocus，于是偶发假失败。
+    ;   只有控件的 LoseFocus 事件收得到 —— 用「另一个窗口真的被激活」造一次真实失焦（同 ⑥ 的手法：
+    ;   系统投递，不靠合成消息；合成 PostMessage 投给子控件能收到、真实直投消息收不到，早期那条
+    ;   断言就是这样假绿的）。两条消息钩子都摘掉，故这一步只有控件事件那条路能让浮窗关闭。
+    ;   ⚠️ 别用 SetFocus 造这次转移：WM_KILLFOCUS 是「即将失去焦点前」发出的，回调里读 GetFocus
+    ;     可能仍看到**旧的**焦点窗口（= 浮窗的 Edit，被当成「自己人」而不关）—— 实测偶发假失败；
+    ;     真实激活转移时系统会先把焦点置空，回调里 GetFocus 为空，这条路才是确定的。
     ClipListOpen()
     MuteFocusClose()    ; 本用例只验控件事件那条路，先摘掉消息钩子
     ClipListEnterEdit(1)
@@ -957,9 +957,19 @@ RunChecks() {
     Check(ClipGui ? true : false, "进入编辑态（焦点交给子 Edit）不应关闭浮窗")
     Check(DllCall("GetFocus", "ptr") = ClipEditBox.Hwnd,
         "前置：进入编辑态后焦点应在子 Edit 上（实际 " DllCall("GetFocus", "ptr") "）")
-    DllCall("SetFocus", "ptr", A_ScriptHwnd)     ; 焦点交给浮窗之外的本线程窗口
-    Sleep 120
-    Check(!ClipGui, "编辑态焦点被别的窗口接走必须关闭（回归：编辑页点了别处不关）")
+    editWin := Gui("+AlwaysOnTop -Caption +ToolWindow", "")   ; 抢走激活的陪练窗口
+    editWin.BackColor := "101010"
+    editWin.Show("w120 h60")
+    ; 关闭走的是 `SetTimer ClipListClose, -10`，正常下一拍就到；轮询到条件成立（最多 1 秒），
+    ;   免得偶发的调度抖动变成假失败
+    Loop 50 {
+        if !ClipGui
+            break
+        Sleep 20
+    }
+    Check(!ClipGui, "编辑态焦点被别的窗口接走必须关闭（回归：编辑页点了别处不关）"
+        . "（诊断 editing=" (ClipEditing ? 1 : 0) "）")
+    try editWin.Destroy()
     ; ⑤ 退出编辑态后焦点仍应留在浮窗**内部**（具体哪个控件不重要：键盘消息按 hwnd 过滤，照样收得到）。
     ;   顺带钉一个实测事实：SetFocus 对顶层窗口不生效（焦点会落到浮窗里的某个 Static 上），
     ;   所以「失焦即关」不能只押在「窗口本身持有焦点」那条路上 —— 见 ⑥ 的 WM_ACTIVATE 路。
