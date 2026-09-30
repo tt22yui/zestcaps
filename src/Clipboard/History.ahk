@@ -139,12 +139,41 @@ ClipSetTextByDisplay(row, newText) {
     k := ClipDisplayIndex(ClipItems, row)
     if !k
         return false
+    return ClipSetTextAt(k, newText)
+}
+
+; 同上，但按**条目对象**定位（编辑态实时保存后的收尾用）。
+; 为什么不直接用显示行号：编辑期间历史可能又被改动（浮窗自己写剪贴板、其它路径加条目），
+;   行号会整体漂移，按行号写会把别的条目改掉；对象引用不会。
+ClipSetTextByItem(it, newText) {
+    global ClipItems
+    k := ClipItemIndex(ClipItems, it)
+    if !k
+        return false
+    return ClipSetTextAt(k, newText)
+}
+
+; 实时保存（编辑态每敲一个字就落一次库）：只改文本本身，**不做**去重 / 上限裁剪这类结构性收拾 ——
+;   它们由离开编辑态时的 ClipSetTextByItem 统一做一次。理由：边打字边收拾太吓人，内容瞬间与
+;   别的条目相同时就会把对方删掉，而用户接着往下打字也不会把它变回来。
+; 不重绘：编辑态下浮窗画的是编辑界面，列表重绘没有意义（也不该在打字路径上做整表重画）。
+ClipSetItemTextLive(it, newText) {
+    global ClipItems
+    if !ClipItemIndex(ClipItems, it)
+        return false
+    ClipSetItemText(it, newText)
+    ClipStoreScheduleSave()
+    return true
+}
+
+; 改写 ClipItems 第 k 条（内部收口：空文本即删除、去重、上限裁剪、落盘调度、重绘）
+ClipSetTextAt(k, newText) {
+    global ClipItems
     it := ClipItems[k]
     if newText = "" {
         ClipItems.RemoveAt(k)
     } else {
-        it.truncated := StrLen(newText) > CLIP_MAX_ITEM_CHARS
-        it.text := it.truncated ? SubStr(newText, 1, CLIP_MAX_ITEM_CHARS) : newText
+        ClipSetItemText(it, newText)
         ; 改写后若与别的条目重复：保留被编辑的这条，摘掉其余同文项。
         ; 倒序遍历删除：正序边遍历边删会让下标错位（AHK 的 for-in 也扛不住中途删除）
         i := ClipItems.Length
@@ -161,6 +190,26 @@ ClipSetTextByDisplay(row, newText) {
     ClipStoreScheduleSave()
     ClipListRefreshIfOpen()
     return true
+}
+
+; 只把文本写进条目（含超长截断标记），不落盘、不重绘：实时保存与正式改写共用这一段
+ClipSetItemText(it, newText) {
+    it.truncated := StrLen(newText) > CLIP_MAX_ITEM_CHARS
+    it.text := it.truncated ? SubStr(newText, 1, CLIP_MAX_ITEM_CHARS) : newText
+}
+
+; 按对象引用找下标（0 = 不在列表里）
+; ⚠️ 必须比**对象引用**，不能比 `it.text` 之类的值：内容相同的另一条是另一条（同秒同文的两条
+;   内容完全一样）。实测本机 AHK v2 里对象用 `==` 与 `=` 都是比引用（`{x:1} == {x:1}` 为 0、
+;   同一个对象为 1），这里写 `==` 只是显式表达「比身份」的意图。
+ClipItemIndex(items, it) {
+    if !IsObject(it)
+        return 0
+    loop items.Length {
+        if items[A_Index] == it
+            return A_Index
+    }
+    return 0
 }
 
 ; ------------------------------------------------------------------

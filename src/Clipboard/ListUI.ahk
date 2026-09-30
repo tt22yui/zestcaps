@@ -22,8 +22,10 @@
 ;   常态 UI_SURFACE / 悬停 UI_SURFACE_HOVER / 键盘选中 UI_ACCENT_WASH + UI_ACCENT_TEXT
 ; 操作模型：
 ;   鼠标——单击行 = 原样粘贴；行内三个按钮 = 置顶 / 纯文本粘贴 / 编辑；
-;         编辑态 = 顶部标题条（第几条 + 实时字数）+ 输入卡片 + 底部「取消 / 保存 / 保存并粘贴」按钮
-;         （清空内容保存即删除）；快捷键 Ctrl+Enter 保存、Esc 取消
+;         编辑态 = 顶部标题条（第几条 + 实时字数）+ 输入卡片 + 底部「返回 / 粘贴」按钮。
+;         输入**实时保存**（没有保存按钮，关掉浮窗也不丢）；「粘贴」= 把编辑后的内容粘回原窗口；
+;         「返回」= 回列表继续挑。清空内容后**离开编辑态**才删除该条（实时保存期间「全选重打」
+;         的中途空档不能把条目删掉）；快捷键 Ctrl+Enter 粘贴、Esc 返回
 ;   键盘——↑↓ 移动「高亮选中项」，Enter 粘贴选中项，Home / End 到首尾，PgUp / PgDn 翻屏；
 ;         滚轮只滚动视图（选中项被滚出可见区时带到最近边界，保证「选中一定可见」）
 ; 兜底——空闲自动关闭：浮窗全程持有焦点，正常靠「失焦即关」收场；但浮窗也可能**根本没拿到焦点**
@@ -59,22 +61,20 @@ CLIP_EDIT_HEAD_H  := 24      ; 标题条高度（像素）
 CLIP_EDIT_PAD     := 8       ; 输入卡片与窗口左右边的留白（像素）
 CLIP_EDIT_GAP     := 6       ; 输入卡片与底部操作条之间的留白（像素）
 CLIP_TIP_H        := 30      ; 底部操作条高度（像素；与行高同高——按钮是舒服的点击目标）
-CLIP_TIP_BTN_W    := 56      ; 「取消 / 保存」按钮宽度（像素）
-CLIP_TIP_BTN_WIDE := 84      ; 「保存并粘贴」按钮宽度（像素，5 个汉字放不下 56）
+CLIP_TIP_BTN_W    := 56      ; 「返回 / 粘贴」按钮宽度（像素，2 个汉字）
 CLIP_TIP_GAP      := 2       ; 操作条控件之间的缝隙（像素，防止物理像素换算后差出 1px 重叠）
 CLIP_EDIT_BOX_H   := CLIP_VISIBLE_ROWS * CLIP_ROW_H - CLIP_EDIT_HEAD_H - CLIP_EDIT_GAP - CLIP_TIP_H
 CLIP_TEXT_PAD_X   := 12      ; 输入框内文本的左右留白（逻辑像素；贴边时首字紧挨边框，读起来憋）
 CLIP_TEXT_PAD_Y   := 12      ; 输入框内文本的上下留白（逻辑像素；EM_SETMARGINS 只管左右，上下要靠 EM_SETRECT）
 CLIP_COUNT_W      := 96      ; 标题条右侧「字数」区宽度（像素）
-CLIP_ACCENT_BTN_HOVER := "2A3A5E"   ; 主按钮（保存并粘贴）的悬停底色：比 UI_ACCENT_WASH 亮一档
+CLIP_ACCENT_BTN_HOVER := "2A3A5E"   ; 主按钮（粘贴）的悬停底色：比 UI_ACCENT_WASH 亮一档
 CLIP_ICON_FONT    := "Segoe MDL2 Assets"   ; 图标字体（Win10/11 自带；其字形字宽/字面高度一致，混排天然对齐）
 
 ; ----- 空闲自动关闭（防假死兜底，见文件头部说明）-----
-; 连续这么多毫秒没有任何交互就自动关掉浮窗。编辑态只在「一字未改」时算空闲：改过内容就绝不
-; 自动关 —— 用户敲了一半的字比「浮窗别一直压着屏幕」重要得多。
+; 连续这么多毫秒没有任何交互就自动关掉浮窗。编辑态**同样**按空闲关闭：内容实时落库，
+; 关掉不丢东西（早期编辑态靠「改过就不关」护着用户敲到一半的字，那是不丢内容之前的事）。
 ; ⚠️ ≤0 表示关闭该功能（回归测试长跑期间用它，避免中途被自动关闭而随机失败）
 CLIP_IDLE_MS      := 30000   ; 空闲多久自动关闭（毫秒）
-
 ; MDL2 图标码位（已用 GetGlyphIndicesW(GGI_MARK_NONEXISTING_GLYPHS) 逐一核实确有字形）
 CLIP_ICON_STAR      := Chr(0xE734)   ; 未置顶（空心星）
 CLIP_ICON_STAR_FILL := Chr(0xE735)   ; 已置顶（实心星）
@@ -97,21 +97,20 @@ ClipEditBox   := 0            ; 编辑态的多行 Edit 控件
 ClipEditHead  := 0            ; 编辑态标题条：「编辑 · 第 N 条」
 ClipEditCount := 0            ; 编辑态标题条右侧的实时字数
 ClipEditTip   := 0            ; 编辑态底部操作条的提示文字
-ClipEditBtnSave := 0          ; 编辑态「保存」按钮
-ClipEditBtnSavePaste := 0     ; 编辑态「保存并粘贴」按钮
-ClipEditBtnCancel := 0        ; 编辑态「取消」按钮
-ClipHoverTip  := ""           ; 编辑态操作条上被悬停的按钮（"" / "cancel" / "save" / "savepaste"）
+ClipEditBtnBack  := 0         ; 编辑态「返回」按钮
+ClipEditBtnPaste := 0         ; 编辑态「粘贴」按钮
+ClipHoverTip  := ""           ; 编辑态操作条上被悬停的按钮（"" / "back" / "paste"）
 ClipScroll    := 1            ; 首个可见行下标（1 起始）
 ClipPrevHwnd  := 0            ; 打开浮窗前的前台窗口（粘贴后回跳用）
 ClipEditing   := false        ; 是否处于整窗编辑态
-ClipEditRow   := 0            ; 编辑中的行号
+ClipEditRow   := 0            ; 编辑中的显示行号（进编辑态时定住：实时保存只改文本，不重排）
+ClipEditItem  := 0            ; 编辑中的条目对象（写库按引用定位——行号会漂移，见 ClipSetTextByItem）
 ClipHit       := Map()        ; 控件 hwnd -> 行槽位下标（把任意行内控件反查成整行）
 ClipSel       := 1            ; 键盘选中的显示行号（1 起；↑↓ 移动，Enter 粘贴它）
 ClipHoverRow  := 0            ; 鼠标悬停的显示行号（0 = 无；整行高亮用）
 ClipAnchorX   := 0            ; 打开浮窗时的光标位置（物理像素）：落点只按它算（见 ClipListPosition）
 ClipAnchorY   := 0
 ClipIdleSince := 0            ; 最后一次交互的时刻（A_TickCount；空闲超时按它判，见 ClipIdleCheck）
-ClipEditDirty := false        ; 编辑框内容是否被改过：改过就不允许空闲超时关窗（见 ClipIdleCheck）
 
 ; ------------------------------------------------------------------
 ; 打开 / 关闭
@@ -125,7 +124,7 @@ ClipboardListToggle() {
 
 ClipListOpen() {
     global ClipGui, ClipScroll, ClipPrevHwnd, ClipEditing, ClipEditRow, ClipSel, ClipHoverRow
-    global ClipAnchorX, ClipAnchorY, ClipEditDirty
+    global ClipAnchorX, ClipAnchorY, ClipEditItem
     if ClipGui
         return
     ; 记录打开前的活动窗口：浮窗会抢焦点，粘贴后要把焦点还回去
@@ -141,7 +140,7 @@ ClipListOpen() {
     ClipHoverRow := 0
     ClipEditing := false
     ClipEditRow := 0
-    ClipEditDirty := false
+    ClipEditItem := 0
     ClipIdleTouch()               ; 空闲计时从打开这一刻起算
 
     g := Gui("+AlwaysOnTop -Caption +ToolWindow")
@@ -181,12 +180,15 @@ ClipListOpen() {
 
 ClipListClose() {
     global ClipGui, ClipEditing, ClipEditBox, ClipEditTip, ClipEditRow, ClipHit, ClipHoverRow, ClipRows, ClipSel
-    global ClipEditBtnSave, ClipEditBtnSavePaste, ClipEditBtnCancel, ClipEditHead, ClipEditCount, ClipHoverTip
-    global ClipIdleSince, ClipEditDirty
+    global ClipEditBtnBack, ClipEditBtnPaste, ClipEditHead, ClipEditCount, ClipHoverTip
+    global ClipIdleSince, ClipEditItem
     if !ClipGui
         return
     ; 先撤掉空闲计时器：下面几步（注销钩子 / 销毁窗口）万一抛异常，它不能再对着已失效的会话状态触发
     SetTimer ClipIdleCheck, 0
+    ; 关窗前把编辑态的收尾做掉：实时保存已经落了库，这里补的是「离开编辑时才处理」的那部分
+    ;   （空文本 = 删除该条、去重、超长截断），见 ClipEditLeave
+    ClipEditLeave()
     ; 与 ClipListOpen 末尾的抑制成对：这里尽早恢复，后面几步（注销钩子 / 销毁窗口）万一抛异常，
     ; 也不会把指示器一直按在隐藏态
     ClipSuppressIndicator(false)
@@ -206,17 +208,16 @@ ClipListClose() {
     ClipEditHead := 0
     ClipEditCount := 0
     ClipEditTip := 0
-    ClipEditBtnSave := 0
-    ClipEditBtnSavePaste := 0
-    ClipEditBtnCancel := 0
+    ClipEditBtnBack := 0
+    ClipEditBtnPaste := 0
     ClipHoverTip := ""
     ClipEditing := false
     ClipEditRow := 0
+    ClipEditItem := 0
     ClipHit := Map()
     ClipSel := 1
     ClipHoverRow := 0
     ClipIdleSince := 0
-    ClipEditDirty := false
 }
 
 ; 空闲计时：每次真实交互都刷新一次时间戳（调用点见 ClipListOnKey / OnWheel / OnMouseMove /
@@ -239,19 +240,16 @@ ClipArmIdleTimer() {
 }
 
 ; 空闲到点（SetTimer）：距离最后一次交互超过 CLIP_IDLE_MS 就关窗（见文件头部说明）。
-; 编辑态例外：内容被改过就不关 —— 用户敲了一半的内容比「浮窗别压着屏幕」重要得多；
-;   一字未改时与列表态同等处理（进来看两眼就走的情况同样要能自己收场）。
+; 列表态与编辑态一视同仁：编辑态的内容是**实时落库**的，关掉不丢东西 —— 这正是「编辑态也敢超时」
+;   的前提（早期没有实时保存，只能靠「改过就不关」护着用户敲到一半的字）。
 ; ⚠️ 判定只看时间戳，不看鼠标在不在浮窗上：光标停在浮窗里不动不算交互，该关还是要关。
 ClipIdleCheck() {
-    global ClipGui, ClipIdleSince, ClipEditing, ClipEditDirty, CLIP_IDLE_MS
+    global ClipGui, ClipIdleSince, CLIP_IDLE_MS
     if !ClipGui
         return
     if A_TickCount - ClipIdleSince < CLIP_IDLE_MS
         return
-    if ClipEditing && ClipEditDirty
-        return
-    DebugLog("剪贴板: 浮窗空闲超过 " CLIP_IDLE_MS "ms 无交互，自动关闭"
-        (ClipEditing ? "（编辑态，内容未改动）" : ""))
+    DebugLog("剪贴板: 浮窗空闲超过 " CLIP_IDLE_MS "ms 无交互，自动关闭")
     ClipListClose()
 }
 
@@ -266,7 +264,7 @@ ClipListRefreshIfOpen() {
 ; ------------------------------------------------------------------
 ClipListBuildControls() {
     global ClipGui, ClipRows, ClipEmpty, ClipEditBox, ClipEditTip, ClipHit
-    global ClipEditBtnSave, ClipEditBtnSavePaste, ClipEditBtnCancel
+    global ClipEditBtnBack, ClipEditBtnPaste
     global ClipEditHead, ClipEditCount
     ClipRows := []
     ClipHit := Map()
@@ -304,7 +302,7 @@ ClipListBuildControls() {
             " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, CLIP_ICON_EDIT)
         btnEdit.SetFont("s9", CLIP_ICON_FONT)
         btnEdit.OnEvent("Click", ClipEditClick)
-        btnEdit.ToolTip := "编辑这条（清空内容保存即删除）"
+        btnEdit.ToolTip := "编辑这条（输入即保存；清空后离开即删除）"
         ; 悬停命中表：登记整行 4 个控件 → 行槽位下标。
         ; 光标落在行内任意控件（含 3 个按钮）都要把「整行」点亮，否则行看着不像能点
         slotIdx := A_Index
@@ -321,7 +319,8 @@ ClipListBuildControls() {
     ; 编辑态：标题条（这是什么 / 正在改第几条 / 实时字数）+ 输入卡片 + 底部操作条，
     ;   同样一次建好，切换只改 Visible。
     ; ⚠️ 早期这里只放了一行 dim 文字「Ctrl+Enter 保存」，没有任何可点的入口 —— 用户拿鼠标操作时
-    ;   找不到保存的地方（键盘快捷键不能是唯一的保存方式）。现在补上按钮，快捷键（Ctrl+Enter / Esc）继续可用。
+    ;   找不到保存的地方（键盘快捷键不能是唯一的保存方式）。现在编辑态是实时保存，按钮换成
+    ;   「返回 / 粘贴」，快捷键（Ctrl+Enter 粘贴 / Esc 返回）继续可用。
     ; 版面栅格：正文、操作条一律左右各留 CLIP_EDIT_PAD（卡片 8..312），标题条也照此对齐
     barRight := CLIP_WIN_W - CLIP_EDIT_PAD
     barY := CLIP_EDIT_HEAD_H + CLIP_EDIT_BOX_H + CLIP_EDIT_GAP
@@ -366,28 +365,25 @@ ClipListBuildControls() {
     box.OnEvent("Change", ClipEditChanged)
     ; 编辑态失焦即关：走控件事件，不走 OnMessage（理由见 ClipEditOnLoseFocus 的说明）
     box.OnEvent("LoseFocus", ClipEditOnLoseFocus)
-    ; 操作条从右往左排：最右是主操作「保存并粘贴」（强调色），其左依次「保存」「取消」；
-    ; 与卡片右缘同一条竖线（barRight），控件之间留 2px：按物理像素换算会四舍五入，相切也可能差出 1px 重叠
-    hintW := barRight - (CLIP_TIP_BTN_W * 2 + CLIP_TIP_BTN_WIDE + CLIP_TIP_GAP * 3)
-    ; 提示文字只留「清空即删除」这一条从界面上看不出来的语义（宽 320 下没有放快捷键提示的余量）
+    ; 操作条从右往左排：最右是主操作「粘贴」（强调色；落库已实时完成，点它就把内容粘回原窗口），
+    ; 其左是「返回」（次要动作，文字压暗一档）；与卡片右缘同一条竖线（barRight），控件之间留 2px：
+    ; 按物理像素换算会四舍五入，相切也可能差出 1px 重叠
+    hintW := barRight - (CLIP_TIP_BTN_W * 2 + CLIP_TIP_GAP * 2)
+    ; 提示文字只留界面上看不出来的两条语义：输入即保存（没有保存按钮）、清空后离开即删除。
+    ; 宽度有限（宽 320 下没有放快捷键提示的余量），文案要短
     ClipEditTip := ClipGui.Add("Text", "x" CLIP_EDIT_PAD " y" barY " w" (hintW - CLIP_EDIT_PAD) " h" CLIP_TIP_H
-        " Left 0x200 Background" UI_BG " c" UI_TEXT_DIM, "清空即删除")
+        " Left 0x200 Background" UI_BG " c" UI_TEXT_DIM, "输入即保存 · 清空后离开即删除")
     bx := hintW + CLIP_TIP_GAP
-    ; 「取消」是次要动作，文字压暗一档，把注意力让给右侧两个保存动作
-    ClipEditBtnCancel := ClipGui.Add("Text", "x" bx " y" barY " w" CLIP_TIP_BTN_W " h" CLIP_TIP_H
-        " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, "取消")
-    ClipEditBtnCancel.OnEvent("Click", ClipEditCancelClick)
-    ClipEditBtnCancel.ToolTip := "放弃本次修改（Esc）"
+    ; 「返回」是次要动作：文字压暗一档，把注意力让给右侧的粘贴
+    ClipEditBtnBack := ClipGui.Add("Text", "x" bx " y" barY " w" CLIP_TIP_BTN_W " h" CLIP_TIP_H
+        " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, "返回")
+    ClipEditBtnBack.OnEvent("Click", ClipEditBackClick)
+    ClipEditBtnBack.ToolTip := "回到列表（Esc）；内容已实时保存"
     bx += CLIP_TIP_BTN_W + CLIP_TIP_GAP
-    ClipEditBtnSave := ClipGui.Add("Text", "x" bx " y" barY " w" CLIP_TIP_BTN_W " h" CLIP_TIP_H
-        " Center 0x200 Background" UI_SURFACE " c" UI_TEXT, "保存")
-    ClipEditBtnSave.OnEvent("Click", ClipEditSaveClick)
-    ClipEditBtnSave.ToolTip := "保存修改（Ctrl+Enter）；清空内容即删除该条"
-    bx += CLIP_TIP_BTN_W + CLIP_TIP_GAP
-    ClipEditBtnSavePaste := ClipGui.Add("Text", "x" bx " y" barY " w" CLIP_TIP_BTN_WIDE " h" CLIP_TIP_H
-        " Center 0x200 Background" UI_ACCENT_WASH " c" UI_ACCENT_TEXT, "保存并粘贴")
-    ClipEditBtnSavePaste.OnEvent("Click", ClipEditSavePasteClick)
-    ClipEditBtnSavePaste.ToolTip := "保存修改并立刻粘贴到原来的窗口"
+    ClipEditBtnPaste := ClipGui.Add("Text", "x" bx " y" barY " w" CLIP_TIP_BTN_W " h" CLIP_TIP_H
+        " Center 0x200 Background" UI_ACCENT_WASH " c" UI_ACCENT_TEXT, "粘贴")
+    ClipEditBtnPaste.OnEvent("Click", ClipEditPasteClick)
+    ClipEditBtnPaste.ToolTip := "把内容粘回原来的窗口（Ctrl+Enter）"
     ClipEditBox := box
 }
 
@@ -400,27 +396,29 @@ ClipEditHeadRefresh() {
     ClipEditCount.Text := StrLen(ClipEditBox.Value) " 字"
 }
 
-; 输入框内容变化（每个按键都会来）→ 刷新标题条字数
-; 同时标记「已改动」：空闲超时对编辑态的豁免就靠它（见 ClipIdleCheck）。
-; ⚠️ 只在这个 Change 事件里置位 —— 程序化赋值（进编辑态时的 .Value := text）不会触发 Change，
-;   故进编辑态必须先手动清成 false（见 ClipListEnterEdit），否则一进去就被当成改过。
+; 输入框内容变化（每个按键都会来）→ 实时保存 + 刷新标题条字数。
+; 空内容**不落库**：留到离开编辑态时按「删除该条」处理 —— 否则「全选重打」的中途空档就会把
+;   条目删掉，接着敲的字也没地方落（见 ClipEditLeave 的说明）。
+; ⚠️ Change 只在**用户输入**时触发，程序化赋值（进编辑态时的 .Value := text）不会触发，
+;   故进编辑态不会产生一次多余的写库。
 ClipEditChanged(ctrl, info) {
-    global ClipEditDirty
-    ClipEditDirty := true
+    global ClipEditBox, ClipEditItem
     ClipEditHeadRefresh()
+    if ClipEditBox.Value = ""
+        return
+    ClipSetItemTextLive(ClipEditItem, ClipEditBox.Value)
 }
 
-; 编辑态整条「外壳」显隐（标题条 + 底部提示与三个按钮）
+; 编辑态整条「外壳」显隐（标题条 + 底部提示与两个按钮）
 ; 输入卡片由 ClipListRender / ClipEditHide 单独开关（它不属于这条外壳）
 ClipEditBarVisible(on) {
     global ClipEditHead, ClipEditCount, ClipEditTip
-    global ClipEditBtnSave, ClipEditBtnSavePaste, ClipEditBtnCancel
+    global ClipEditBtnBack, ClipEditBtnPaste
     ClipEditHead.Visible := on
     ClipEditCount.Visible := on
     ClipEditTip.Visible := on
-    ClipEditBtnSave.Visible := on
-    ClipEditBtnSavePaste.Visible := on
-    ClipEditBtnCancel.Visible := on
+    ClipEditBtnBack.Visible := on
+    ClipEditBtnPaste.Visible := on
 }
 
 ; 退出编辑态的显隐复位（提交 / 取消共用；列表侧的重绘由调用方负责）
@@ -571,22 +569,19 @@ ClipPaintRow(row) {
 
 ; 编辑态操作条：控件 hwnd → 按钮名（"" = 光标不在按钮上）
 ClipTipHitName(h) {
-    global ClipEditBtnCancel, ClipEditBtnSave, ClipEditBtnSavePaste
-    if ClipEditBtnCancel && h = ClipEditBtnCancel.Hwnd
-        return "cancel"
-    if ClipEditBtnSave && h = ClipEditBtnSave.Hwnd
-        return "save"
-    if ClipEditBtnSavePaste && h = ClipEditBtnSavePaste.Hwnd
-        return "savepaste"
+    global ClipEditBtnBack, ClipEditBtnPaste
+    if ClipEditBtnBack && h = ClipEditBtnBack.Hwnd
+        return "back"
+    if ClipEditBtnPaste && h = ClipEditBtnPaste.Hwnd
+        return "paste"
     return ""
 }
 
-; 按 ClipHoverTip 重画操作条三个按钮的底色（悬停亮一档）；主按钮保持强调色系
+; 按 ClipHoverTip 重画操作条两个按钮的底色（悬停亮一档）；主按钮保持强调色系
 ClipPaintTips() {
-    global ClipEditBtnCancel, ClipEditBtnSave, ClipEditBtnSavePaste, ClipHoverTip
-    try ClipEditBtnCancel.Opt("Background" (ClipHoverTip = "cancel" ? UI_SURFACE_HOVER : UI_SURFACE))
-    try ClipEditBtnSave.Opt("Background" (ClipHoverTip = "save" ? UI_SURFACE_HOVER : UI_SURFACE))
-    try ClipEditBtnSavePaste.Opt("Background" (ClipHoverTip = "savepaste" ? CLIP_ACCENT_BTN_HOVER : UI_ACCENT_WASH))
+    global ClipEditBtnBack, ClipEditBtnPaste, ClipHoverTip
+    try ClipEditBtnBack.Opt("Background" (ClipHoverTip = "back" ? UI_SURFACE_HOVER : UI_SURFACE))
+    try ClipEditBtnPaste.Opt("Background" (ClipHoverTip = "paste" ? CLIP_ACCENT_BTN_HOVER : UI_ACCENT_WASH))
 }
 
 ; ------------------------------------------------------------------
@@ -707,20 +702,21 @@ ClipPlainClick(ctrl, info) {
 ClipEditClick(ctrl, info) {
     ClipListEnterEdit(ctrl.Tag)
 }
-; 编辑态底部条的三个按钮：与键盘路径（Ctrl+Enter / Esc）走同一套提交 / 取消逻辑
-ClipEditSaveClick(ctrl, info) {
-    ClipEditCommit()
+; 编辑态底部条的两个按钮：与键盘路径（Ctrl+Enter / Esc）走同一套收尾逻辑
+; 「返回」：离开编辑态回列表（内容已实时保存；清空则在这一步删除该条）
+ClipEditBackClick(ctrl, info) {
+    ClipEditLeave()
 }
-; 「保存并粘贴」：先按「保存」落库（清空文本即删除该条），再把编辑后的内容粘回原窗口。
-; 顺序不能反：先提交才会把浮窗画回列表态，紧接着的粘贴再关掉浮窗、把焦点还给原窗口。
-ClipEditSavePasteClick(ctrl, info) {
+; 「粘贴」动作（按钮与 Ctrl+Enter 共用）：先收尾（实时保存之外的去重 / 清空即删除），
+; 再把编辑后的内容粘回原窗口
+ClipEditPasteAndClose() {
     global ClipEditBox
     text := ClipEditBox.Value
-    ClipEditCommit()
+    ClipEditLeave()
     ClipPasteText(text)
 }
-ClipEditCancelClick(ctrl, info) {
-    ClipEditExit()
+ClipEditPasteClick(ctrl, info) {
+    ClipEditPasteAndClose()
 }
 
 ; ------------------------------------------------------------------
@@ -734,7 +730,7 @@ ClipPasteRow(row, plain) {
     ClipPasteText(text)
 }
 
-; 粘贴指定文本（行点击粘贴与「保存并粘贴」共用）；空文本直接返回，无内容可粘
+; 粘贴指定文本（行点击粘贴与编辑态「粘贴」共用）；空文本直接返回，无内容可粘
 ClipPasteText(text) {
     global ClipPrevHwnd
     if text = ""
@@ -775,23 +771,23 @@ ClipPasteTargetAlive(target) {
 ; 整窗切换比在行内塞控件更省心，误触概率也更小
 ; ------------------------------------------------------------------
 ClipListEnterEdit(row) {
-    global ClipGui, ClipEditing, ClipEditRow, ClipEditBox, ClipHoverRow, ClipHoverTip, ClipEditDirty
+    global ClipGui, ClipEditing, ClipEditRow, ClipEditBox, ClipHoverRow, ClipHoverTip, ClipEditItem
     if !ClipGui || ClipEditing
         return
-    text := ClipGetTextByDisplay(row)
-    if text = ""
+    it := ClipItemByDisplay(row)
+    if !it
         return
     ClipEditing := true
     ClipEditRow := row
-    ; 一字未改：空闲超时照样生效（用户进来看两眼就走的场景）。程序化赋值不会触发 Change，
-    ;   所以必须在这里显式清掉上一次编辑留下的标记。
-    ClipEditDirty := false
+    ; 按**对象引用**记住在编辑哪一条：实时保存要写回它，而显示行号在编辑期间可能漂移
+    ;   （比如浮窗自己写剪贴板 / 其它路径加了条目），按行号写会改到别人身上
+    ClipEditItem := it
     ; 进编辑态前的悬停态一律清掉：列表行悬停不再有意义，操作条按钮也不该带着上次的高亮
     ClipHoverRow := 0
     ClipHoverTip := ""
     ClipPaintTips()
     ; Text 属性原样存取不翻译换行；多行输入要用 Value（内部走 CRLF 转换）
-    ClipEditBox.Value := text
+    ClipEditBox.Value := it.text
     ClipEditBox.Visible := true
     ClipListRender()
     ClipEditHeadRefresh()
@@ -802,28 +798,32 @@ ClipListEnterEdit(row) {
     SendMessage(0x00B1, 0, 0, ClipEditBox)
 }
 
-; 提交编辑：空文本视为删除该条
-; 先退出编辑态再改数据：ClipSetTextByDisplay 末尾会回调 ClipListRefreshIfOpen 重绘，
-; 那时编辑态已关掉，浮窗才会画回列表而不是又画一次编辑框
-ClipEditCommit() {
-    global ClipEditRow, ClipEditBox, ClipEditing
-    row := ClipEditRow
+; 离开编辑态（「返回」按钮 / Esc / 「粘贴」按钮 / 关窗前的收尾，全部走这里）：
+;   · 文本实时落过库了，这里补的是「只能离开时才算得准」的那几件事 —— 空文本 = 删除该条、
+;     去重、超长截断、上限裁剪（数据层 ClipSetTextByItem 一次做掉）；
+;   · 空文本特意推迟到这一刻才删：实时保存期间「全选重打」的中途空档不能把条目删掉；
+;   · 幂等：已经不在编辑态就是空操作，故「粘贴」之后再跟一次关窗不会重复写库。
+ClipEditLeave() {
+    global ClipGui, ClipEditing, ClipEditRow, ClipEditItem, ClipEditBox, ClipHoverTip
+    if !ClipEditing
+        return
+    it := ClipEditItem
     text := ClipEditBox.Value
+    ; 先退出编辑态再写库：写库末尾会回调 ClipListRefreshIfOpen 重绘，此时编辑界面已收，
+    ;   浮窗才会画回列表（与早期「保存」同一条理由）
     ClipEditing := false
-    ClipEditHide()
-    ; 行号可能已失效（编辑期间历史被裁剪 / 重排）：数据层会拒绝，这里自己重绘回列表
-    if !ClipSetTextByDisplay(row, text)
-        ClipListRender()
-}
-
-; 放弃编辑（不改内容）
-ClipEditExit() {
-    global ClipEditing, ClipHoverTip
-    ClipEditing := false
+    ClipEditItem := 0
     ClipHoverTip := ""
     ClipPaintTips()
     ClipEditHide()
-    ClipListRender()
+    ; 文本与库里一致就不写库：免得每次进出编辑都触发一次改写 + 去重 + 落盘调度
+    if it && text != it.text {
+        ; 写库被拒（条目已被别的路径删掉 / 被上限裁掉）也要把浮窗画回列表，不能停在编辑界面
+        if !ClipSetTextByItem(it, text)
+            ClipListRender()
+    } else if ClipGui {
+        ClipListRender()
+    }
 }
 
 ; ------------------------------------------------------------------
@@ -890,13 +890,13 @@ ClipListOnKey(w, l, m, h) {
         return ""
     ClipIdleTouch()                    ; 有按键就算交互（编辑框里打字同样走这条：控件属于本线程）
     if ClipEditing {
-        if w = 0x1B {                      ; Esc：取消
-            ClipEditExit()
+        if w = 0x1B {                      ; Esc：返回列表（内容已实时保存，不丢）
+            ClipEditLeave()
             return 1
         }
-        ; Enter：Ctrl+Enter 保存；裸 Enter 留给 Edit 自身换行（多行输入的关键）
+        ; Enter：Ctrl+Enter 粘贴（与「粘贴」按钮同一个动作）；裸 Enter 留给 Edit 自身换行（多行输入的关键）
         if w = 0x0D && GetKeyState("Ctrl", "P") {
-            ClipEditCommit()
+            ClipEditPasteAndClose()
             return 1
         }
         return ""

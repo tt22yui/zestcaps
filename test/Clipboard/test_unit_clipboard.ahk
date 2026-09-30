@@ -5,6 +5,7 @@
 ;               / ClipParseRecord / ClipTruncate / ClipPreviewText
 ;               / ClipCharUnits / ClipPreviewByPx
 ;               / ClipNewItem / ClipDisplayOrder / ClipDisplayIndex / ClipApplyLimit
+;               / ClipItemIndex（按对象引用定位，供编辑态实时保存的收尾用）
 ;   ListUI.ahk  ClipPlacement（浮窗落位纯几何：指示器位置 + 翻上 / 夹取）
 ; 单跑：AutoHotkey64 test\Clipboard\test_unit_clipboard.ahk
 ; 聚合：AutoHotkey64 test\run_all_tests.ahk
@@ -348,6 +349,23 @@ class ClipboardUnitTest {
         items := [ClipNewItem(CLIP_TS_TEST, false, "a")]
         out := ClipApplyLimit(items, 100)
         Yunit.Assert(out.Length = 1, "上限远大于条数时应原样保留")
+    }
+
+    ; ================= 按对象引用定位（实时保存的收尾路径）=================
+    ; 编辑态实时保存后，收尾要改的是「当时在编辑的那一条」—— 编辑期间行号会漂移
+    ; （浮窗自己写剪贴板 / 其它路径加条目），必须按对象引用定位，按行号会改到别人身上。
+    test_按对象引用定位() {
+        a := ClipNewItem(CLIP_TS_TEST, false, "甲")
+        b := ClipNewItem(CLIP_TS_TEST, false, "乙")
+        c := ClipNewItem(CLIP_TS_TEST, false, "丙")
+        items := [a, b, c]
+        Yunit.Assert(ClipItemIndex(items, a) = 1 && ClipItemIndex(items, c) = 3, "应按对象引用找到下标")
+        ; 关键：内容相同的**另一个**对象不是同一条（比引用，不是比值）——
+        ;   否则去重时会摘错条目、把用户的另一条删掉
+        Yunit.Assert(ClipItemIndex(items, ClipNewItem(CLIP_TS_TEST, false, "甲")) = 0,
+            "内容相同的另一个对象不应被当成同一条")
+        Yunit.Assert(ClipItemIndex(items, 0) = 0, "非对象应返回 0")
+        Yunit.Assert(ClipItemIndex([], a) = 0, "空数组应返回 0")
     }
 
     ; ================= 浮窗落位（ClipPlacement，纯几何）=================
