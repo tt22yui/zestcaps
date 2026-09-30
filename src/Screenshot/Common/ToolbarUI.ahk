@@ -2,10 +2,12 @@
 ; 工具栏通用 UI 组件（选区动作工具栏 / 编辑窗工具栏共用）
 ;   - 颜色色块：外框 + 内块，亮度自适应文字色，选中态 ✔ + 外框高亮
 ;   - 扁平文字按钮：Text 控件模拟，统一悬停高亮 / 选中态（窗口级鼠标消息统一处理）
-; 依赖：Config.ahk（EDIT_TB_* / EDIT_COLORS 配色常量）、Monitor.ahk（MonitorIndexAt）
+; 依赖：Config.ahk（EDIT_TB_* / EDIT_COLORS 配色常量）、Monitor.ahk（MonitorIndexAt / WorkAreaAt）、
+;       UiKit.ahk（CursorPos / TrackMouseLeave，与剪贴板浮窗共用）
 ; ==================================================================
 
 #Include "..\..\Common\Monitor.ahk"
+#Include "..\..\Common\UiKit.ahk"
 
 ; ------------------------------------------------------------------
 ; 工具栏 DPI 缩放
@@ -259,16 +261,9 @@ class ToolbarHoverState {
 
     ; 悬停命中刷新（WM_MOUSEMOVE 分发）：命中按钮→高亮；光标离开窗口→复位
     HitTestAndRefresh(hwnd) {
-        static TME_LEAVE := 0x2
-        ; TRACKMOUSEEVENT 大小随指针宽度变化：x64 = 24（cbSize 4 + flags 4 + hwnd 8 + hoverTime 4 + 对齐 4），x86 = 16
-        static tmeSize := A_PtrSize = 8 ? 24 : 16
-        tme := Buffer(tmeSize, 0)
-        NumPut("UInt", tmeSize, tme, 0)     ; cbSize（必须等于结构体实际大小，否则 TrackMouseEvent 可能失败、收不到 WM_MOUSELEAVE）
-        NumPut("UInt", TME_LEAVE, tme, 4)   ; dwFlags
-        NumPut("Ptr", hwnd, tme, 8)         ; hwndTrack
-        DllCall("TrackMouseEvent", "Ptr", tme)
-        DllCall("GetCursorPos", "Ptr", buf := Buffer(8))
-        mx := NumGet(buf, 0, "Int"), my := NumGet(buf, 4, "Int")
+        ; 预约 WM_MOUSELEAVE + 取光标位置：底层手法与剪贴板浮窗共用（见 Common\UiKit.ahk 的说明）
+        TrackMouseLeave(hwnd)
+        CursorPos(&mx, &my)
         ; 光标不在工具栏范围内：复位悬停（兜底；正常路径由 WM_MOUSELEAVE 处理）
         if (mx < this.wx || my < this.wy || mx >= this.wx + this.ww || my >= this.wy + this.wh) {
             if this.ctrl {
@@ -433,8 +428,8 @@ ToolbarPlaceUnder(rows, anchor) {
     rowGap := 2 ; 行与行之间的间距
     centerX := (anchor.l + anchor.r) // 2
     centerY := (anchor.t + anchor.b) // 2
-    ; 锚点中心所在显示器的工作区（命中逻辑走共享的 MonitorIndexAt）
-    MonitorGetWorkArea(MonitorIndexAt(centerX, centerY), &ml, &mt, &mr, &mb)
+    ; 锚点中心所在显示器的工作区（命中逻辑走共享的 MonitorIndexAt，见 Common\Monitor.ahk）
+    WorkAreaAt(centerX, centerY, &ml, &mt, &mr, &mb)
     ; 整体高度 = 各行之和高 + 行间距
     totalH := 0
     for r in rows

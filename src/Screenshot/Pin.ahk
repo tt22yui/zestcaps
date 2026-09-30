@@ -136,11 +136,11 @@ PinCreateAsync(pBitmap, centerX := "", centerY := "", align := "center", inherit
     ; 定位显示器：优先用锚点，缺省用鼠标所在显示器
     if (centerX = "" || centerY = "") {
         MouseGetPos &mx, &my
-        MonitorGetWorkArea(MonitorIndexAt(mx, my), &wl, &wt, &wr, &wb)
+        WorkAreaAt(mx, my, &wl, &wt, &wr, &wb)
         cx := wl + (wr - wl) // 2
         cy := wt + (wb - wt) // 2
     } else {
-        MonitorGetWorkArea(MonitorIndexAt(centerX, centerY), &wl, &wt, &wr, &wb)
+        WorkAreaAt(centerX, centerY, &wl, &wt, &wr, &wb)
         cx := centerX
         cy := centerY
     }
@@ -381,7 +381,7 @@ PinApplyResize(s, hwnd, scale) {
     nx := s.resize.anchorX
     ny := s.resize.anchorY
     ; 钳制在锚点所在显示器工作区内（放大超屏时尽量保持可见）
-    MonitorGetWorkArea(MonitorIndexAt(s.resize.anchorX, s.resize.anchorY), &wl, &wt, &wr, &wb)
+    WorkAreaAt(s.resize.anchorX, s.resize.anchorY, &wl, &wt, &wr, &wb)
     nx := Min(Max(nx, wl), Max(wl, wr - newW))
     ny := Min(Max(ny, wt), Max(wt, wb - newH))
     ; 重绘显示位图（缩放源 + 右下角手柄）
@@ -418,7 +418,7 @@ PinApplyResizePreview(s, hwnd, scale) {
     ; 左上角为锚点：新窗口位置由固定左上角推导（与全量路径同一公式）
     nx := s.resize.anchorX
     ny := s.resize.anchorY
-    MonitorGetWorkArea(MonitorIndexAt(s.resize.anchorX, s.resize.anchorY), &wl, &wt, &wr, &wb)
+    WorkAreaAt(s.resize.anchorX, s.resize.anchorY, &wl, &wt, &wr, &wb)
     nx := Min(Max(nx, wl), Max(wl, wr - newW))
     ny := Min(Max(ny, wt), Max(wt, wb - newH))
     ; 轻量重绘：从当前工作位图快速拉伸（低质量插值），叠加手柄

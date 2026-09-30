@@ -8,10 +8,11 @@
 ;   History.ahk 数据：采集 / 去重 / 置顶 / 编辑（不含 UI）
 ;   ListUI.ahk  浮窗：原生控件深色列表（行 = 点行原样粘贴 + 置顶 / 纯文本 / 编辑）
 ;
-; 跨模块依赖：Common\Monitor.ahk（显示器命中，与截图模块共用）
+; 跨模块依赖：Common\Monitor.ahk（显示器命中 / 工作区）、Common\UiKit.ahk（光标取点、WM_MOUSELEAVE 预约）
 ; ==================================================================
 
-#Include "..\Common\Monitor.ahk" ; 显示器命中（浮窗按光标所在显示器的工作区夹取位置）
+#Include "..\Common\Monitor.ahk" ; 显示器命中 / 工作区（浮窗按光标所在显示器的工作区夹取位置）
+#Include "..\Common\UiKit.ahk"   ; 光标取点、WM_MOUSELEAVE 预约（后者与截图工具栏共用）
 
 #Include "Text.ahk"       ; 纯函数层
 #Include "Store.ahk"      ; 落盘层

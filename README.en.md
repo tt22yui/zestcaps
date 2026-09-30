@@ -128,7 +128,8 @@ src\
 │       └── ToolbarUI.ahk   Shared toolbar component (color swatches / flat buttons / hover)
 ├── Common\
 │   ├── Gdip_All_v2.ahk Gdip library (screenshot/splash; the only third-party dependency)
-│   └── Monitor.ahk     Monitor/work-area queries (shared by screenshot and the clipboard window)
+│   ├── Monitor.ahk     Monitor/work-area queries (shared by screenshot and the clipboard window)
+│   └── UiKit.ahk       Window-message helpers (cursor pos / WM_MOUSELEAVE; shared by the screenshot toolbar and clipboard window)
 └── TrayMenu\
     └── TrayMenu.ahk    Tray menu initialization (settings / restart / exit)
 build.bat               Build script (outputs output\zestcaps_v<version>.exe)

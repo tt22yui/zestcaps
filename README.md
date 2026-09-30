@@ -164,7 +164,8 @@ src\
 │       └── ToolbarUI.ahk   工具栏通用组件（色块/扁平按钮/悬停）
 ├── Common\
 │   ├── Gdip_All_v2.ahk  Gdip 库（截图/闪屏，唯一第三方依赖）
-│   └── Monitor.ahk     显示器/工作区查询（截图与剪贴板浮窗共用）
+│   ├── Monitor.ahk     显示器/工作区查询（截图与剪贴板浮窗共用）
+│   └── UiKit.ahk       窗口消息小工具（光标取点、WM_MOUSELEAVE 预约，截图工具栏与剪贴板浮窗共用）
 └── TrayMenu\
     └── TrayMenu.ahk     托盘菜单初始化（设置/重启/退出）
 build.bat                编译脚本（输出 output\zestcaps_v<版本>.exe）

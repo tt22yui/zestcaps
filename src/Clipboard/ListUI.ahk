@@ -135,9 +135,7 @@ ClipListOpen() {
     ; 落点基准 = 打开瞬间的光标位置（物理像素）：之后每次渲染（点置顶 / 进编辑态 / 滚轮）
     ; 都按这个锚点定位，浮窗不会跟着鼠标跑。旧实现每次渲染都取实时光标，于是「点一下
     ; 置顶按钮」就会让浮窗整块跳到光标右下方（光标正落在按钮上）。
-    cp := Buffer(8)
-    DllCall("GetCursorPos", "ptr", cp)
-    ClipAnchorX := NumGet(cp, 0, "int"), ClipAnchorY := NumGet(cp, 4, "int")
+    CursorPos(&ClipAnchorX, &ClipAnchorY)   ; 取不到时保持上值（初始 0），与旧写法同为「(0,0) 兜底」
     ClipScroll := 1
     ClipSel := 1                  ; 打开时默认选中最新一条
     ClipHoverRow := 0
@@ -673,7 +671,7 @@ ClipListPosition(mx := "auto", my := "auto") {
     h := rowsShown * CLIP_ROW_H
     if (mx = "auto" || my = "auto")
         mx := ClipAnchorX, my := ClipAnchorY
-    MonitorGetWorkArea(MonitorIndexAt(mx, my), &wl, &wt, &wr, &wb)
+    WorkAreaAt(mx, my, &wl, &wt, &wr, &wb)
     ; 物理像素 → 逻辑像素（Gui.Move 与控件尺寸用的那套）；缩放比取**锚点所在显示器**那一档
     scale := ClipDpiScale(mx, my)
     lx := mx / scale, ly := my / scale
@@ -1030,9 +1028,9 @@ ClipListOnMouseMove(w, l, m, h) {
     ;   是不会来的 —— 故「算交互」不会让浮窗因为鼠标恰好停在自己身上而永远不关
     ClipIdleTouch()
     ; 预约 WM_MOUSELEAVE：光标一移出浮窗，消息就全归别的窗口，浮窗再也收不到鼠标消息，
-    ;   最后划过的那一行底色会一直留在屏幕上（系统只在「预约后移出该窗口」时补发这一条，
-    ;   且一次预约只管一次移出，故每次移动都要重约）
-    ClipTrackLeave(h)
+    ;   最后划过的那一行底色会一直留在屏幕上（一次预约只管一次移出，故每次移动都要重约）
+    ;   底层手法（TRACKMOUSEEVENT 结构体大小等）与截图工具栏共用，见 Common\UiKit.ahk
+    TrackMouseLeave(h)
     if ClipEditing {
         name := ClipTipHitName(h)
         if name != ClipHoverTip {
@@ -1061,26 +1059,7 @@ ClipListOnMouseMove(w, l, m, h) {
     return ""
 }
 
-; 让系统在鼠标移出 hwnd 时补发一条 WM_MOUSELEAVE(0x2A3)。
-; 为什么需要：见 ClipListOnMouseMove 里的说明 —— 不做这件事，移出浮窗后悬停底色会一直亮着
-;   （消息归属别的窗口，浮窗永远等不到「清除」那一拍）。
-; ⚠️ TRACKMOUSEEVENT 的 cbSize 必须按目标架构给（含 DWORD 后的对齐填充：x64 = 24、x86 = 16），
-;   给错结构大小会被直接拒绝，表现为「预约了却从不来消息」。
-ClipTrackLeave(hwnd) {
-    static TME_LEAVE := 0x00000002
-    static size := A_PtrSize = 8 ? 24 : 16
-    tme := Buffer(size, 0)
-    NumPut("uint", size, tme, 0)          ; cbSize
-    NumPut("uint", TME_LEAVE, tme, 4)     ; dwFlags
-    NumPut("ptr", hwnd, tme, 8)           ; hwndTrack
-    ; 预约失败（极罕见）只是收不到 WM_MOUSELEAVE，不该把悬停本身一起拖垮
-    try
-        return DllCall("TrackMouseEvent", "ptr", tme)
-    catch
-        return 0
-}
-
-; 鼠标移出（WM_MOUSELEAVE(0x2A3)）：清掉悬停高亮（预约见 ClipTrackLeave）
+; 鼠标移出（WM_MOUSELEAVE(0x2A3)）：清掉悬停高亮（预约见 ToolbarUI.ahk 里共用的 TrackMouseLeave）
 ; ⚠️ 必须先确认「移出的是不是当前亮着的那一行」：两行之间移动时，旧行的 LEAVE 可能晚于新行的
 ;   MOUSEMOVE 到达（都是投递消息），无条件清除会把刚点亮的新行也灭掉，鼠标停在行上却没有高亮。
 ClipListOnMouseLeave(w, l, m, h) {

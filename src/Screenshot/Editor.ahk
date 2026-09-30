@@ -113,7 +113,7 @@ ShowEditor(pBitmap, region := 0, leftoverCleanup := 0, initialTool := "", initia
 
     ; 等比缩放适配屏幕（只缩小不放大），边界以鼠标所在显示器工作区为准
     MouseGetPos &mx, &my
-    MonitorGetWorkArea(MonitorIndexAt(mx, my), &wl, &wt, &wr, &wb)
+    WorkAreaAt(mx, my, &wl, &wt, &wr, &wb)
     availW := wr - wl - 2 * EDIT_SCREEN_MARGIN
     availH := wb - wt - 2 * EDIT_SCREEN_MARGIN
     EditorScale := Min(1.0, availW / EditorImgW, availH / EditorImgH)
