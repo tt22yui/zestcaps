@@ -165,6 +165,7 @@ ClipListOpen() {
     OnMessage(0x201, ClipListOnLButtonDown)
     OnMessage(0x2A3, ClipListOnMouseLeave)
     OnMessage(0x0008, ClipListOnLostFocus)
+    OnMessage(0x0006, ClipListOnActivate)
     ClipArmIdleTimer()
     ; 落点一并写进日志：排查「按了热键没反应」时先分辨是浮窗没开、还是开到了屏幕外
     ;（高分屏上曾因物理/逻辑像素混用把浮窗整块甩到屏幕外，日志里却只有一句「已打开」）
@@ -196,6 +197,7 @@ ClipListClose() {
     OnMessage(0x201, ClipListOnLButtonDown, 0)
     OnMessage(0x2A3, ClipListOnMouseLeave, 0)
     OnMessage(0x0008, ClipListOnLostFocus, 0)
+    OnMessage(0x0006, ClipListOnActivate, 0)
     try ClipGui.Destroy()
     ; 控件对象随窗口一起失效，必须整池丢弃，否则下次打开会往已销毁的控件上写
     ClipGui := 0
@@ -362,6 +364,8 @@ ClipListBuildControls() {
     ;   文本长度另由标题条的字数显示给出提示。
     ; 实时字数：Change 只在**用户输入**时触发（程序设值不触发，故 ClipListEnterEdit 自己补一次刷新）
     box.OnEvent("Change", ClipEditChanged)
+    ; 编辑态失焦即关：走控件事件，不走 OnMessage（理由见 ClipEditOnLoseFocus 的说明）
+    box.OnEvent("LoseFocus", ClipEditOnLoseFocus)
     ; 操作条从右往左排：最右是主操作「保存并粘贴」（强调色），其左依次「保存」「取消」；
     ; 与卡片右缘同一条竖线（barRight），控件之间留 2px：按物理像素换算会四舍五入，相切也可能差出 1px 重叠
     hintW := barRight - (CLIP_TIP_BTN_W * 2 + CLIP_TIP_BTN_WIDE + CLIP_TIP_GAP * 3)
@@ -1087,6 +1091,44 @@ ClipListOnLostFocus(w, l, m, h) {
         return ""
     SetTimer ClipListClose, -10
     return ""
+}
+
+; 失去激活即关闭：点别的窗口时，**顶层窗口**一定会收到 WM_ACTIVATE(WA_INACTIVE)，
+;   与「这时焦点在窗口本身还是某个子控件上」无关 —— 这正是上面 WM_KILLFOCUS 那条路的漏洞：
+;   WM_KILLFOCUS 只投给**当前持有焦点的那个窗口**，焦点在子控件上时它收不到、OnMessage 也就看不到
+;   （编辑态失焦不关、编辑完回到列表后焦点落在某个 Static 上时同样不关）。
+;   WM_ACTIVATE 由系统投给顶层窗口，与实测有效的「焦点在窗口本身时的 WM_KILLFOCUS」同一投递类别。
+; 无需「曾经拿到过焦点」这类前置判定：只有**曾经激活**的窗口才会收到 WA_INACTIVE，
+;   浮窗从没拿到焦点时根本收不到这条消息（那种情况交给空闲超时兜底）。
+; ⚠️ 必须按 hwnd 过滤：OnMessage 是本线程全局的，别的窗口失去激活也会回调到这里。
+ClipListOnActivate(w, l, m, h) {
+    global ClipGui
+    if !ClipGui || h != ClipGui.Hwnd
+        return ""
+    if w != 0                      ; 0 = WA_INACTIVE（1 = WA_ACTIVE，2 = WA_CLICKACTIVE）
+        return ""
+    SetTimer ClipListClose, -10
+    return ""
+}
+
+; 编辑态的失焦（挂在子 Edit 的 LoseFocus 事件上）。
+; 为什么不能只靠上面的 WM_KILLFOCUS + OnMessage：
+;   编辑态焦点在**子控件**上，真实的 WM_KILLFOCUS 是投给子控件的（用户复现：列表态点了别处会关，
+;   编辑页不关）。AHK 的 OnMessage 监控到的是投给浮窗**窗口**的那一份 —— 合成 PostMessage 投给
+;   子控件能收到（所以早期那条合成断言是假绿），真实的直投消息收不到。
+;   控件事件由 AHK 自身的控件子类化派发，直投消息同样收得到，才是可靠的那条路。
+; 判据用「本线程当前焦点是否还在浮窗内」（GetFocus 只对调用线程有效，正合适）：
+;   · 焦点在浮窗自己的控件之间挪（点操作条按钮 / 编辑框 ↔ 窗口）→ 不关；
+;   · 焦点被别的窗口接走（GetFocus 为空或不是自己人）→ 关。
+; 覆盖的是 WM_ACTIVATE 覆盖不到的场景：焦点被**本进程别的窗口**接走、但激活没变
+;  （例如焦点落到脚本自己的隐藏主窗口上）。
+ClipEditOnLoseFocus(*) {
+    global ClipGui, ClipEditing
+    if !ClipGui || !ClipEditing
+        return
+    if ClipIsOwnHwnd(DllCall("GetFocus", "ptr"))
+        return
+    SetTimer ClipListClose, -10
 }
 
 ; 消息是否来自本浮窗或其子控件

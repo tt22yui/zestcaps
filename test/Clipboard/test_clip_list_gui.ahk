@@ -11,7 +11,8 @@
 ;     且选中项恒落在可见窗口内；滚轮只滚动视图并把选中项带到边界
 ;   - 行内三个按钮与整行的「真实 Click 事件链路」（回归：Click 回调误写成 ByRef 形参）
 ;   - 失焦自动关闭：列表态与编辑态一样关（内容改过也关），但必须区分「焦点在浮窗内部迁移」
-;     （回归：一进编辑态就自杀）
+;     （回归：一进编辑态就自杀）；编辑态的真实失焦走控件的 LoseFocus 事件、真实失去激活走
+;     顶层窗口的 WA_INACTIVE（回归：点了别处、编辑页不关）
 ;   - 空闲自动关闭（防假死兜底）：到点会关、有交互不关、编辑态内容改过就不关
 ;   - 浮窗落位：落在输入法指示器的位置、开启期间抑制指示器（关掉恢复）、不越出工作区
 ;     （回归：物理/逻辑像素混用）
@@ -89,15 +90,28 @@ Check(cond, label) {
 }
 
 ; 确保浮窗处于打开态，返回窗口 hwnd（0 = 打开失败）
-; 打开后注销「失焦自动关闭」：本测试进程没有前台窗口，浮窗会被毫秒级回收，
-; 后续断言会随机失败。该行为本身在最后一节用投递 WM_KILLFOCUS 确定性验证。
+; 打开后注销「失焦自动关闭」的两条钩子：本测试进程没有前台窗口，浮窗会被毫秒级回收，
+; 后续断言会随机失败。该行为本身在最后一节确定性验证（真实激活转移 + 投递消息两条路）。
 EnsureOpen() {
     global ClipGui
     if !ClipGui {
         ClipListOpen()
-        OnMessage(0x0008, ClipListOnLostFocus, 0)   ; 仅测试期注销
+        MuteFocusClose()          ; 仅测试期注销
     }
     return ClipGui ? ClipGui.Hwnd : 0
+}
+
+; 「失焦即关」有两条路，测试里要成对摘除 / 接回：
+;   · 0x0008 WM_KILLFOCUS（焦点在浮窗窗口本身时）
+;   · 0x0006 WM_ACTIVATE(WA_INACTIVE)（顶层窗口一律收到，与焦点在哪个子控件无关）
+; 只摘一条的话，环境里别的窗口偶发抢激活仍会把浮窗关掉，无关断言随机失败。
+MuteFocusClose() {
+    OnMessage(0x0008, ClipListOnLostFocus, 0)
+    OnMessage(0x0006, ClipListOnActivate, 0)
+}
+RestoreFocusClose() {
+    OnMessage(0x0008, ClipListOnLostFocus)
+    OnMessage(0x0006, ClipListOnActivate)
 }
 
 ; 取浮窗的全部控件对象：AHK v2 的 Gui 对象没有 GetControls()，
@@ -693,7 +707,7 @@ RunChecks() {
     ; ⚠️ 下面这几个「点控件」只验 Click 链路，与失焦无关；而「失焦即关」是设计行为 ——
     ;   测试机上若恰好有别的窗口抢走焦点（不可控），浮窗会顺势关掉，断言就随机失败。
     ;   故点这些控件前先摘掉 0x0008 钩子，只在校验「点编辑按钮」那两行前接回来。
-    OnMessage(0x0008, ClipListOnLostFocus, 0)
+    MuteFocusClose()
     while ClipItemCount() > 0
         ClipSetTextByDisplay(1, "")
     Check(ClipItemCount() = 0, "按钮测试：应已清空历史")
@@ -716,14 +730,14 @@ RunChecks() {
     ClickCtrl(ClipRows[1].pin.Hwnd)
     Check(!ClipIsPinnedByDisplay(1), "再点置顶按钮应取消置顶")
     ; 接回失焦钩子：这一段要验的正是「进入编辑态时焦点从浮窗交给子 Edit，不得把浮窗关掉」
-    ;   （产品按 WM_KILLFOCUS 的 wParam 区分「内部迁移」，见 ClipListOnLostFocus）
-    OnMessage(0x0008, ClipListOnLostFocus)
+    ;   （产品按 WM_KILLFOCUS 的 wParam 与 WM_ACTIVATE 的 WA_*> 区分「内部迁移」，见两个回调）
+    RestoreFocusClose()
     ClickCtrl(ClipRows[1].edit.Hwnd)
     Check(ClipEditing, "点编辑按钮应进入编辑态")
     Check(ClipEditBox.Visible, "点编辑按钮后应显示多行 Edit 控件")
     ClipEditExit()
     ; 验完立刻摘掉：下面的悬停断言与失焦无关，别让它被环境抢焦点牵连
-    OnMessage(0x0008, ClipListOnLostFocus, 0)
+    MuteFocusClose()
     ; 悬停：真实 WM_MOUSEMOVE 必须点亮整行
     ; 回归：曾用 MouseGetPos 第 4 个输出参数当控件对象（v2 里它是 ClassNN 字符串），
     ;   鼠标一划过浮窗就抛异常，悬停高亮整条失效
@@ -760,7 +774,7 @@ RunChecks() {
     Check(ClipHoverRow = 0, "投递 WM_MOUSELEAVE 后应清掉当前悬停行，实际 " ClipHoverRow)
     ; 本节至此把 0x0008 钩子摘掉（它在「点编辑按钮」那两行前后才临时接回），
     ; 避免后续小节被测试机上的焦点漂移干扰（与 EnsureOpen 同策略）。
-    OnMessage(0x0008, ClipListOnLostFocus, 0)
+    MuteFocusClose()
 
     ; ---------------- 浮窗落位：指示器位置，且开启期间指示器让位 ----------------
     ; 需求：浮窗出现在输入法指示器的位置（光标右下方，偏移 IND_OFFSET_X/Y）；指示器在浮窗
@@ -773,7 +787,7 @@ RunChecks() {
     ; 打开置 1、关闭归 0（引用计数由该模块维护，成对调用是本模块的责任）。
     ClipListClose()
     ClipListOpen()
-    OnMessage(0x0008, ClipListOnLostFocus, 0)     ; 测试进程无前台窗口，避免浮窗被回收
+    MuteFocusClose()     ; 测试进程无前台窗口，避免浮窗被回收
     Check(IndicatorCaptureSuppress && IndicatorCaptureSuppressCount = 1,
         "打开浮窗应抑制输入法指示器（浮窗占的正是它的位置），实际计数=" IndicatorCaptureSuppressCount)
     while ClipItemCount() > 0
@@ -824,7 +838,7 @@ RunChecks() {
         "关闭浮窗应恢复输入法指示器（引用计数归零），实际计数=" IndicatorCaptureSuppressCount)
     ; 还原成打开态，供后续小节继续断言控件池
     ClipListOpen()
-    OnMessage(0x0008, ClipListOnLostFocus, 0)
+    MuteFocusClose()
 
     ; ---------------- 关闭清理 ----------------
     Check(GuiControls(ClipGui).Length = poolSize,
@@ -836,8 +850,9 @@ RunChecks() {
     ; ---------------- 失焦自动关闭（列表态与编辑态都必须关）----------------
     ; 设计行为：AlwaysOnTop 浮窗不自动消失会一直压住别的窗口，故失焦即关 —— **列表态与编辑态
     ;   一样关**，且不看编辑框里有没有改动（「改过就不关」只是空闲超时的豁免，与失焦路径无关）。
-    ; 真实焦点漂移不可控，这里直接投递 WM_KILLFOCUS 确定性复现
-    ; （一律从 ClipboardListToggle / ClipListOpen 打开，确保 0x0008 钩子处于注册态）
+    ; 两条路都要验：①③ 投递消息验处理逻辑；④ 用真实 SetFocus 验「焦点在子控件上」那条投递路径
+    ;   （合成投递做不到）；⑥ 用真实激活转移验「点了别处」那条路（顶层窗口收 WA_INACTIVE）。
+    ;   （一律从 ClipboardListToggle / ClipListOpen 打开，确保两条钩子处于注册态）
     ClipListOpen()
     Check(ClipGui ? true : false, "重新打开浮窗以便验证失焦关闭")
     focusHwnd := ClipGui.Hwnd
@@ -872,6 +887,65 @@ RunChecks() {
     Check(!ClipGui, "列表态失焦后浮窗应自动关闭")
     Check(WinExist("ahk_id " listHwnd) = 0 && WinExist("ahk_id " focusHwnd) = 0,
         "失焦关闭后窗口不应残留")
+    ; ④ 编辑态的**真实**失焦路径：真实的 WM_KILLFOCUS 是直投给子 Edit 的，OnMessage 收不到，
+    ;   只有控件的 LoseFocus 事件收得到 —— 用 SetFocus 造一次真正的焦点转移（同线程、不需要激活，
+    ;   测试环境里可稳定重现；合成投递消息做不到，那条路早期就是假绿）。
+    ClipListOpen()
+    MuteFocusClose()    ; 本用例只验控件事件那条路，先摘掉消息钩子
+    ClipListEnterEdit(1)
+    Check(ClipEditing, "控件事件用例：应已进入编辑态")
+    DllCall("SetFocus", "ptr", ClipGui.Hwnd)     ; 焦点只在浮窗内部挪（Edit → 浮窗窗口）
+    Sleep 120
+    Check(ClipGui ? true : false, "焦点只在浮窗内部挪动不应关闭浮窗")
+    DllCall("SetFocus", "ptr", A_ScriptHwnd)     ; 焦点交给浮窗之外的本线程窗口
+    Sleep 120
+    Check(!ClipGui, "编辑态焦点被别的窗口接走必须关闭（回归：编辑页点了别处不关）")
+    ; ⑤ 退出编辑态后焦点仍应留在浮窗**内部**（具体哪个控件不重要：键盘消息按 hwnd 过滤，照样收得到）。
+    ;   顺带钉一个实测事实：SetFocus 对顶层窗口不生效（焦点会落到浮窗里的某个 Static 上），
+    ;   所以「失焦即关」不能只押在「窗口本身持有焦点」那条路上 —— 见 ⑥ 的 WM_ACTIVATE 路。
+    ClipListOpen()
+    MuteFocusClose()
+    ClipListEnterEdit(1)
+    Check(ClipEditing, "焦点归还用例：应已进入编辑态")
+    ClipEditExit()
+    Check(ClipGui ? true : false, "退出编辑态不应关掉浮窗")
+    Check(ClipIsOwnHwnd(DllCall("GetFocus", "ptr")),
+        "退出编辑态后焦点应仍在浮窗内（实际 " DllCall("GetFocus", "ptr") "）")
+    ClipListClose()
+
+    ; ⑥ 真实「失去激活」——「点了别处」在生产里的等价路径，也是「编辑页失焦不关」那条回归的兜底：
+    ;   新建一个窗口并 Show()，它真的会把激活抢走，浮窗作为**顶层窗口**收到 WA_INACTIVE。
+    ;   这条路与「焦点在浮窗的哪个控件上」无关，子控件持焦点时同样有效。
+    ClipListOpen()
+    Check(ClipGui ? true : false, "激活用例前置：浮窗应已打开")
+    actWin := Gui("+AlwaysOnTop -Caption +ToolWindow", "")
+    actWin.BackColor := "101010"
+    actWin.Show("w120 h60")
+    Sleep 200
+    Check(!ClipGui ? true : false, "失去激活（别的窗口被激活）必须关闭浮窗 —— 列表态"
+        . "（诊断 popupActive=" (ClipGui ? (WinActive("ahk_id " ClipGui.Hwnd) ? 1 : 0) : -1)
+        . " actActive=" (WinActive("ahk_id " actWin.Hwnd) ? 1 : 0) "）")
+    ; 编辑态同样必须关：用户复现的就是「列表态点别处会关、编辑页不关」
+    ClipListOpen()
+    ClipListEnterEdit(1)
+    Check(ClipEditing, "激活用例前置：应已进入编辑态")
+    actWin.Show("w120 h60")
+    Sleep 200
+    Check(!ClipGui ? true : false, "失去激活必须关闭浮窗 —— 编辑态（回归：编辑页点了别处不关）"
+        . "（诊断 popupActive=" (ClipGui ? (WinActive("ahk_id " ClipGui.Hwnd) ? 1 : 0) : -1)
+        . " actActive=" (WinActive("ahk_id " actWin.Hwnd) ? 1 : 0) "）")
+    ; ⑦ WA_ACTIVE 不得关闭：与「失去激活」共用 0x0006，判据写错会变成「一被激活就自杀」
+    ClipListOpen()
+    popupHwnd := ClipGui.Hwnd
+    PostMessage(0x0006, 1, 0, popupHwnd)
+    Sleep 120
+    Check(ClipGui ? true : false, "WA_ACTIVE 不应关闭浮窗")
+    ; ⑧ 别的窗口失去激活要忽略：OnMessage 是本线程全局的，不按 hwnd 过滤就会误关浮窗
+    PostMessage(0x0006, 0, 0, actWin.Hwnd)
+    Sleep 120
+    Check(ClipGui ? true : false, "别的窗口的 WA_INACTIVE 不应关闭浮窗")
+    actWin.Destroy()
+    ClipListClose()
 
     ; ---------------- 空闲自动关闭（防假死的兜底）----------------
     ; 设计行为：浮窗全程持有焦点，正常靠「失焦即关」收场；但浮窗若**根本没拿到焦点**
@@ -882,7 +956,7 @@ RunChecks() {
     ;   见 ClipArmIdleTimer，故这里把超时改小后等它自己到点，而不是直接调 ClipIdleCheck）。
     CLIP_IDLE_MS := 400
     ClipListOpen()
-    OnMessage(0x0008, ClipListOnLostFocus, 0)     ; 测试进程无前台窗口，避免浮窗被回收
+    MuteFocusClose()     ; 测试进程无前台窗口，避免浮窗被回收
     Check(ClipGui ? true : false, "空闲用例：浮窗应已打开")
     Check(Abs(A_TickCount - ClipIdleSince) < 2000,
         "打开浮窗应刷新空闲起点（实际距现在 " (A_TickCount - ClipIdleSince) "ms）")
@@ -894,7 +968,7 @@ RunChecks() {
     ; ② 有交互就不该关：每 160ms 投递一条 WM_MOUSEMOVE（真实交互链路，会刷新空闲起点），
     ;    累计时长已明显超过 CLIP_IDLE_MS，浮窗必须还活着
     ClipListOpen()
-    OnMessage(0x0008, ClipListOnLostFocus, 0)
+    MuteFocusClose()
     t0 := A_TickCount
     loop 6 {
         Sleep 120
@@ -921,7 +995,7 @@ RunChecks() {
 
     ; ④ 编辑态、内容改过：绝不自动关闭（用户敲了一半的字不能丢）
     ClipListOpen()
-    OnMessage(0x0008, ClipListOnLostFocus, 0)
+    MuteFocusClose()
     ClipListEnterEdit(1)
     ClipEditBox.Value := "改过了"
     ClipEditChanged(ClipEditBox, "")              ; 模拟 Change 事件（程序化赋值不触发它）
