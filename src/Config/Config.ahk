@@ -84,11 +84,13 @@ CAPS_WATCHDOG_INTERVAL_MS   := 2000  ; 看门狗检测周期（毫秒）
 ; 空闲超过阈值后自动关 CapsLock、把中文输入法切回英文；依赖输入状态指示器（其检测提供中/英状态）
 ; ==================================================================
 AUTO_RESET_POLL_MS          := 1000  ; 空闲检测周期（毫秒）
-AUTO_RESET_DEFAULT_SECONDS  := 30    ; 空闲复位默认阈值（秒）
-AUTO_RESET_MIN_SECONDS      := 5     ; 空闲复位阈值下限（秒）
-AUTO_RESET_MAX_SECONDS      := 300   ; 空闲复位阈值上限（秒）
-; 阈值读自 config.ini 的 [AutoReset] IdleSeconds，夹取到 [MIN, MAX]（手改 ini 越界也不致异常）
-AutoResetIdleSeconds := Max(AUTO_RESET_MIN_SECONDS, Min(AUTO_RESET_MAX_SECONDS, IniReadInt(CONFIG_FILE, "AutoReset", "IdleSeconds", AUTO_RESET_DEFAULT_SECONDS)))
+; 空闲复位阈值改为固定档位（分钟）。OPTIONS 存秒数、LABELS 与 OPTIONS 下标一一对应
+; （设置页下拉直接用 LABELS，保存时按选中索引从 OPTIONS 取回秒数）
+AUTO_RESET_SECONDS_OPTIONS  := [600, 1800, 3600]
+AUTO_RESET_SECONDS_LABELS   := ["10 分钟", "30 分钟", "60 分钟"]
+AUTO_RESET_DEFAULT_SECONDS  := 600   ; 默认档：10 分钟
+; 阈值读自 config.ini 的 [AutoReset] IdleSeconds；非档位取值（手改 ini / 旧版任意秒数）归一到最接近的档位
+AutoResetIdleSeconds := AutoResetSecondsNormalize(IniReadInt(CONFIG_FILE, "AutoReset", "IdleSeconds", AUTO_RESET_DEFAULT_SECONDS))
 ; ==================================================================
 
 ; ==================================================================
@@ -337,6 +339,29 @@ ClipKeepDaysNormalize(days) {
 ClipKeepDaysIndex(days) {
     for i, d in CLIP_KEEP_DAYS_OPTIONS
         if d = days
+            return i
+    return 1
+}
+
+; 自动复位空闲档位归一化：非档位取值（手改 ini / 旧版 5-300 秒的自定义值）取最接近的档位，
+; 保留用户原本的等待意图；平局取更小的档（尽早复位更安全）。越界值自然落到首个/末个档位。
+AutoResetSecondsNormalize(seconds) {
+    best := AUTO_RESET_SECONDS_OPTIONS[1]
+    bestDist := Abs(seconds - best)
+    for s in AUTO_RESET_SECONDS_OPTIONS {
+        d := Abs(seconds - s)
+        if (d < bestDist) {
+            best := s
+            bestDist := d
+        }
+    }
+    return best
+}
+
+; 空闲秒数 -> 设置页下拉索引（1 起，与 AUTO_RESET_SECONDS_OPTIONS 同序；找不到回退第 1 档）
+AutoResetSecondsIndex(seconds) {
+    for i, s in AUTO_RESET_SECONDS_OPTIONS
+        if s = seconds
             return i
     return 1
 }

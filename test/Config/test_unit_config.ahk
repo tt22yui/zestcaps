@@ -85,6 +85,25 @@ class ConfigUnitTest {
         Yunit.Assert(ClipKeepDays >= 0, "读到的保留时间不应为负")
     }
 
+    test_自动复位空闲档位() {
+        ; 自动复位空闲时间只接受 10/30/60 分钟三个固定档位（600/1800/3600 秒）
+        for s in [600, 1800, 3600]
+            Yunit.Assert(AutoResetSecondsNormalize(s) = s, "合法档位 " s " 秒应原样返回")
+        ; 档位外的取值（旧版任意秒数 / 手改 ini）就近归一到最接近的档位（平局取更小档）
+        Yunit.Assert(AutoResetSecondsNormalize(60) = 600, "旧版 1 分钟最接近 10 分钟档")
+        Yunit.Assert(AutoResetSecondsNormalize(900) = 600, "900 秒最接近 600 秒档")
+        Yunit.Assert(AutoResetSecondsNormalize(1200) = 600, "1200 秒为 600/1800 平局，取较小的 600 秒档")
+        Yunit.Assert(AutoResetSecondsNormalize(1500) = 1800, "1500 秒最接近 1800 秒档")
+        Yunit.Assert(AutoResetSecondsNormalize(0) = 600, "0 应落到最小档 600 秒")
+        Yunit.Assert(AutoResetSecondsNormalize(99999) = 3600, "越界大值应落到最大档 3600 秒")
+        Yunit.Assert(AUTO_RESET_SECONDS_LABELS.Length = AUTO_RESET_SECONDS_OPTIONS.Length, "标签与取值应一一对应")
+        ; 下拉索引与 OPTIONS 同序（1 起）
+        Yunit.Assert(AutoResetSecondsIndex(600) = 1, "第 1 档索引应为 1")
+        last := AUTO_RESET_SECONDS_OPTIONS.Length
+        Yunit.Assert(AutoResetSecondsIndex(AUTO_RESET_SECONDS_OPTIONS[last]) = last, "末档索引应为档位数")
+        Yunit.Assert(AutoResetSecondsIndex(99999) = 1, "未知取值应回退第 1 档")
+    }
+
     test_时刻规范化() {
         Yunit.Assert(NormalizeClockTime("9:05", "12:00") = "09:05", "未补零应补零")
         Yunit.Assert(NormalizeClockTime("０９：００", "12:00") = "09:00", "全角应归一化后再解析")

@@ -34,12 +34,12 @@ ReadRBTime(hourEdit, minEdit) {
 ; 保存设置并重启脚本（「保存并重启」按钮回调）
 ; editPasteKey/editShotKey：两个快捷键文本框（AHK 原生格式，如 ^v / F1）
 ; rbOn / editKeepDays / editTimeHour / editTimeMin：回收站页开关、保留天数、每日清空时刻（时/分两个 UpDown 编辑框）
-; autoResetOn / editResetSecs：指示器页「空闲自动复位到英文」开关与空闲秒数
+; autoResetOn / ddlReset：指示器页「空闲自动复位到英文」开关与空闲时间固定档下拉
 ; editClipLimit：剪贴板页「普通历史条数」可编辑下拉（置顶项属收藏，不计入该上限）
 ; ddlClipKeep：剪贴板页「保留时间」固定档下拉；按选中索引从 CLIP_KEEP_DAYS_OPTIONS 取回天数
-SaveSettings(GuiObj, IndicatorOn, PasteOn, ScreenshotOn, StartupOn, SplashOn, DesktopShortcutOn, AutoUpdateOn, editPasteKey, editShotKey, rbOn, editKeepDays, editTimeHour, editTimeMin, autoResetOn, editResetSecs, editClipLimit, ddlClipKeep) {
+SaveSettings(GuiObj, IndicatorOn, PasteOn, ScreenshotOn, StartupOn, SplashOn, DesktopShortcutOn, AutoUpdateOn, editPasteKey, editShotKey, rbOn, editKeepDays, editTimeHour, editTimeMin, autoResetOn, ddlReset, editClipLimit, ddlClipKeep) {
     global CONFIG_FILE
-    global CLIP_LIMIT_MIN, CLIP_LIMIT_MAX, CLIP_KEEP_DAYS_OPTIONS
+    global CLIP_LIMIT_MIN, CLIP_LIMIT_MAX, CLIP_KEEP_DAYS_OPTIONS, AUTO_RESET_SECONDS_OPTIONS
     ; 快捷键冲突校验（非法 / CapsLock / 两功能相同均在此拦截）
     err := ValidateHotkeyPair(editPasteKey.Value, editShotKey.Value, "剪贴板列表", "区域截图")
     if err != "" {
@@ -63,13 +63,16 @@ SaveSettings(GuiObj, IndicatorOn, PasteOn, ScreenshotOn, StartupOn, SplashOn, De
     if (keepIdx < 1 || keepIdx > CLIP_KEEP_DAYS_OPTIONS.Length)
         keepIdx := 1
     clipKeepDaysVal := CLIP_KEEP_DAYS_OPTIONS[keepIdx]
-    ; 回收站参数校验（清空时刻格式与范围 / 保留天数合法性）+ 自动复位空闲秒数校验
+    ; 空闲时间取下拉选中档位（索引异常时退回第 1 档，绝不写出未定义档位）
+    resetIdx := ddlReset.Value
+    if (resetIdx < 1 || resetIdx > AUTO_RESET_SECONDS_OPTIONS.Length)
+        resetIdx := 1
+    autoResetSecs := AUTO_RESET_SECONDS_OPTIONS[resetIdx]
+    ; 回收站参数校验（清空时刻格式与范围 / 保留天数合法性）
     ; 包 try：保留天数与时刻来自可自由键入的控件，非数字时整数转换会抛异常；
     ; 不包的话异常会被全局兜底吞掉，用户点「保存并重启」将毫无反应也无提示
     try {
         err := ValidateRecycleBin(editKeepDays.Text, ReadRBTime(editTimeHour, editTimeMin))
-        if err = ""
-            err := ValidateAutoResetSeconds(editResetSecs.Text)
     } catch as e {
         err := "保留天数 / 执行时刻需填写有效数字（" e.Message "）"
     }
@@ -90,8 +93,8 @@ SaveSettings(GuiObj, IndicatorOn, PasteOn, ScreenshotOn, StartupOn, SplashOn, De
         ; 回收站参数配置写回（重启后由 Config.ahk 读取，RecycleBin.ahk 生效）
         IniWrite Integer(editKeepDays.Text), CONFIG_FILE, "RecycleBin", "KeepDays"
         IniWrite ReadRBTime(editTimeHour, editTimeMin), CONFIG_FILE, "RecycleBin", "Time"
-        ; 自动复位空闲秒数写回（重启后由 Config.ahk 读取并夹取到合法区间）
-        IniWrite Integer(NormalizeDigits(editResetSecs.Text)), CONFIG_FILE, "AutoReset", "IdleSeconds"
+        ; 自动复位空闲时长写回（重启后由 Config.ahk 读取并归一化到合法档位）
+        IniWrite autoResetSecs, CONFIG_FILE, "AutoReset", "IdleSeconds"
         ; 剪贴板普通历史条数写回（重启后由 Config.ahk 读取并夹取到合法区间）
         IniWrite clipLimit, CONFIG_FILE, "Clipboard", "Limit"
         ; 剪贴板保留时间写回（重启后由 Config.ahk 读取并归一化到合法档位）
@@ -128,17 +131,5 @@ ValidateRecycleBin(keepDays, time) {
         return "保留天数需为数字"
     if Integer(keepDays) < 1
         return "保留天数需至少为 1 天"
-    return ""
-}
-
-; 校验「空闲自动复位到英文」的空闲秒数：整数且在 [AUTO_RESET_MIN_SECONDS, AUTO_RESET_MAX_SECONDS] 内
-; 合法返回空串；先归一化（去空白 + 全角转半角）再用 IsIntText 判定，处理中文输入法全角数字
-ValidateAutoResetSeconds(text) {
-    global AUTO_RESET_MIN_SECONDS, AUTO_RESET_MAX_SECONDS
-    v := NormalizeDigits(text)
-    if !IsIntText(v)
-        return "空闲秒数需为整数（" AUTO_RESET_MIN_SECONDS "-" AUTO_RESET_MAX_SECONDS "）"
-    if (Integer(v) < AUTO_RESET_MIN_SECONDS || Integer(v) > AUTO_RESET_MAX_SECONDS)
-        return "空闲秒数需在 " AUTO_RESET_MIN_SECONDS " - " AUTO_RESET_MAX_SECONDS " 秒之间"
     return ""
 }

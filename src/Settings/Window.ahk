@@ -35,7 +35,7 @@ OpenSettings() {
     ; ---- 页签外：底部按钮 ----
     tabCtl.UseTab()    ; 回到页签外，底部按钮不受页签切换影响
     btnSave := settingsGui.Add("Button", "x210 y264 w116 h28", "保存并重启")
-    btnSave.OnEvent("Click", (*) => SaveSettings(settingsGui, c.cbIndicator.Value, c.cbPaste.Value, c.cbScreenshot.Value, c.cbStartup.Value, c.cbSplash.Value, c.cbDesktopShortcut.Value, c.cbAutoUpdate.Value, c.editPasteKey, c.editShotKey, c.rbCheck.Value, c.editKeepDays, c.editTimeHour, c.editTimeMin, c.cbAutoReset.Value, c.editResetSecs, c.editClipLimit, c.ddlClipKeep))
+    btnSave.OnEvent("Click", (*) => SaveSettings(settingsGui, c.cbIndicator.Value, c.cbPaste.Value, c.cbScreenshot.Value, c.cbStartup.Value, c.cbSplash.Value, c.cbDesktopShortcut.Value, c.cbAutoUpdate.Value, c.editPasteKey, c.editShotKey, c.rbCheck.Value, c.editKeepDays, c.editTimeHour, c.editTimeMin, c.cbAutoReset.Value, c.ddlReset, c.editClipLimit, c.ddlClipKeep))
     btnCancel := settingsGui.Add("Button", "x326 y264 w56 h28", "取消")
     btnCancel.OnEvent("Click", (*) => CloseSettings(settingsGui))
 
@@ -61,7 +61,7 @@ _SettingsBuildGeneral(gui, tabCtl, c) {
 ; ---- 指示器页 ----
 _SettingsBuildIndicator(gui, tabCtl, c) {
     global IndicatorEnabled, AutoResetEnglishEnabled, AutoResetIdleSeconds
-    global AUTO_RESET_MIN_SECONDS, AUTO_RESET_MAX_SECONDS
+    global AUTO_RESET_SECONDS_LABELS
     tabCtl.UseTab(2)
     gui.Add("GroupBox", "x28 y40 w332 h150", "功能开关")
     c.cbIndicator := gui.Add("CheckBox", "x44 y64 w306", "输入状态指示器")
@@ -69,15 +69,13 @@ _SettingsBuildIndicator(gui, tabCtl, c) {
     ; 空闲自动复位到英文：依赖指示器提供中/英状态，指示器关闭时联动禁用
     c.cbAutoReset := gui.Add("CheckBox", "x44 y92 w306", "自动复位到英文")
     c.cbAutoReset.Value := AutoResetEnglishEnabled
-    gui.Add("Text", "x44 y124 w64 h20", "空闲秒数")
-    c.editResetSecs := gui.Add("Edit", "x110 y120 w48")
-    c.uddResetSecs := gui.Add("UpDown", "Range" AUTO_RESET_MIN_SECONDS "-" AUTO_RESET_MAX_SECONDS)
-    c.uddResetSecs.Value := AutoResetIdleSeconds
-    c.editResetSecs.Text := Format("{}", c.uddResetSecs.Value)
+    gui.Add("Text", "x44 y124 w64 h20", "空闲时间")
+    ; 空闲时间：固定 3 档下拉，回显当前档位（档位与标签见 Config.ahk 的 AUTO_RESET_SECONDS_OPTIONS/LABELS）
+    c.ddlReset := gui.Add("DropDownList", "x110 y120 w80", AUTO_RESET_SECONDS_LABELS)
+    c.ddlReset.Value := AutoResetSecondsIndex(AutoResetIdleSeconds)
     c.cbAutoReset.Enabled := IndicatorEnabled
-    c.editResetSecs.Enabled := IndicatorEnabled
-    c.uddResetSecs.Enabled := IndicatorEnabled
-    c.cbIndicator.OnEvent("Click", (*) => _ToggleAutoResetEnabled(c.cbIndicator.Value, c.cbAutoReset, c.editResetSecs, c.uddResetSecs))
+    c.ddlReset.Enabled := IndicatorEnabled
+    c.cbIndicator.OnEvent("Click", (*) => _ToggleAutoResetEnabled(c.cbIndicator.Value, c.cbAutoReset, c.ddlReset))
 }
 
 ; ---- 剪贴板页：历史列表（开关 + 快捷键 + 保留条数 + 保留时间）----
@@ -174,8 +172,7 @@ _SettingsBuildAbout(gui, tabCtl, c) {
 }
 
 ; 指示器开关联动：关闭指示器时禁用「空闲自动复位到英文」相关控件（中/英状态检测不再运行）
-_ToggleAutoResetEnabled(On, cbAutoReset, editResetSecs, uddResetSecs) {
+_ToggleAutoResetEnabled(On, cbAutoReset, ddlReset) {
     cbAutoReset.Enabled := On
-    editResetSecs.Enabled := On
-    uddResetSecs.Enabled := On
+    ddlReset.Enabled := On
 }

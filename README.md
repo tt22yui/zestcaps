@@ -98,7 +98,7 @@ macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大�
 
 ### 10. 空闲自动复位到英文
 
-- 开启后（需同时开启输入状态指示器），键盘空闲超过设定秒数（默认 30 秒，可调 5-300）自动**关闭 CapsLock 并切回英文**，避免中文/大写状态残留导致快捷键失效
+- 开启后（需同时开启输入状态指示器），键盘空闲超过设定时长自动**关闭 CapsLock 并切回英文**，避免中文/大写状态残留导致快捷键失效；空闲时长提供 `10 分钟 / 30 分钟 / 60 分钟` 三档，默认 `10 分钟`
 - 复位时闪一下输入状态指示器反馈；仅在「键盘」空闲时触发（鼠标移动不算输入），同一段空闲只复位一次
 - 默认关闭
 
@@ -187,7 +187,7 @@ build.bat                编译脚本（输出 output\zestcaps_v<版本>.exe）
     - `[Features]` 段：`ClipboardListEnabled`、`ScreenshotEnabled`、`SplashEnabled`、`StartupEnabled`、`DesktopShortcutEnabled`、`RecycleBinEnabled`、`AutoUpdateEnabled`、`AutoResetEnglishEnabled`
     - `[Clipboard]` 段：`Limit`（剪贴板历史条数上限，10-500，只限制普通历史）、`KeepDays`（保留时间，`0` = 不限，只清理普通历史）
     - `[RecycleBin]` 段：`KeepDays`（保留天数）、`Time`（每日执行时刻 `HH:mm`）
-    - `[AutoReset]` 段：`IdleSeconds`（空闲复位秒数，5-300）
+    - `[AutoReset]` 段：`IdleSeconds`（空闲复位秒数，仅接受 10/30/60 分钟档位即 600/1800/3600，非档位取值归一到最接近的档位）
   - 可配置快捷键（`[Hotkeys]` 段：`ClipList`、`Screenshot`），在设置窗口「快捷键」文本框直接填写 AHK 原生格式（如 `^v`、`F1`），保存后重启生效
 - `src\Config\Config.ahk`：其余参数硬编码
   - 菜单文字（`MENU_TITLE`、`MENU_SETTINGS`、`MENU_RESTART`、`MENU_EXIT`）

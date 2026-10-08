@@ -75,6 +75,11 @@ expectKeep := CLIP_KEEP_DAYS_LABELS[ClipKeepDaysIndex(ClipKeepDays)]
 keepCtrl := FindCtrlByText(winHwnd, expectKeep)
 Check(IsObject(keepCtrl), "剪贴板页存在「保留时间」下拉且回显 [" expectKeep "]")
 
+; ---- 指示器页「空闲时间」下拉：存在且回显当前档位 ----
+expectReset := AUTO_RESET_SECONDS_LABELS[AutoResetSecondsIndex(AutoResetIdleSeconds)]
+resetCtrl := FindCtrlByText(winHwnd, expectReset)
+Check(IsObject(resetCtrl), "指示器页存在「空闲时间」下拉且回显 [" expectReset "]")
+
 ; ---- 默认态：无待下载更新时按钮为「检查更新」----
 ; 注意：本文件顶层变量都是脚本级全局（与 src 内所有模块同处一个作用域），
 ; 命名必须避开 src 里的局部变量名（如 btn），否则触发 #Warn 的 LocalSameAsGlobal 告警
