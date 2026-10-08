@@ -2,7 +2,7 @@
 
 本文件记录 ZestCaps 各版本的更新内容。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.4.3] - 2026-10-08
 
 ### 新增
 
@@ -549,7 +549,8 @@
 - 基于 AutoHotkey v2，绿色免安装；`build.bat` 可编译为独立 `zestcaps.exe`
 - 全局未捕获错误处理与调试日志，配备按键看门狗防假死
 
-[Unreleased]: https://github.com/tt22yui/zestcaps/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/tt22yui/zestcaps/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/tt22yui/zestcaps/releases/tag/v0.4.3
 [0.4.2]: https://github.com/tt22yui/zestcaps/releases/tag/v0.4.2
 [0.4.1]: https://github.com/tt22yui/zestcaps/releases/tag/v0.4.1
 [0.4.0]: https://github.com/tt22yui/zestcaps/releases/tag/v0.4.0
