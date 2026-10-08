@@ -32,12 +32,13 @@ The CapsLock-based input method switching on macOS has always been a great exper
 ### 3. Clipboard History (Ctrl+Shift+V)
 
 - Press the hotkey to pop up the clipboard history window at the cursor's **lower right — exactly where the input-state indicator appears** (10 rows by default, scrollable when longer); the indicator hides while the window is open and comes back once it closes, so the two never overlap; **clicking a row pastes it as-is** (original format) back into the previous window
-- Rows are numbered and highlight as a whole on hover; each row also offers two buttons: "paste as plain text" (strips formatting and leading/trailing whitespace) and "edit" (rewrite in place; clearing the content deletes the entry), both with hover tooltips
-- The edit view is a header (entry number + live character count), a text card with inner padding, and an action bar: "Cancel" / "Save" / "Save & paste" (Save & paste uses the accent color: it stores the change and immediately pastes the edited text back into the previous window; saving empty content deletes the entry). Long text scrolls with the wheel or the keyboard; `Ctrl+Enter` saves and `Esc` cancels
+- Rows are numbered and highlight as a whole on hover; each row also offers two buttons: "paste as plain text" (strips formatting and leading/trailing whitespace) and "edit" (rewrite in place), both with hover tooltips
+- The edit view stacks, top to bottom, a header (entry number + live character count) → a text card → an action bar: **edits are saved as you type** (there is no Save button, and closing the window does not lose them). The action bar's right side has "Back" (return to the list to keep browsing) and "Paste" (accent-colored: pastes the edited text back into the previous window). The card has inner padding and shows a scrollbar on its right when text overflows (draggable / click the track to page; auto-hidden for short text); the wheel and keyboard scrolling also work, plus `Ctrl+Enter` to paste and `Esc` to go back. Clearing the box only deletes the entry once you leave edit mode (so select-all-and-retype does not wipe it mid-way)
 - Supports **pinning favorites**: pinned entries always stay on top, are excluded from the item limit, and are kept forever
 - History is **stored as plain text** (at `src\Data\clipboard.txt` for source runs, UTF-8 without BOM) and restored across restarts
 - The item limit defaults to 50 and is adjustable in the settings window (10–500); duplicates are automatically "moved to the top" instead of added again
-- Text only; `↑`/`↓` move a highlighted selection, `Enter` pastes the selected entry, `Home`/`End` jump to the first/last, `PgUp`/`PgDn` page by screen, and the wheel only scrolls the view (the selection stays visible); closes on `Esc` or focus loss
+- Supports **retention time** (`1 day / 3 days / 7 days / unlimited`, default `3 days`, adjustable in the settings window): regular entries older than the retention are cleaned up automatically at startup, on each new capture, and when the window opens; pinned entries are favorites kept forever (unaffected by the item limit or retention time)
+- Text only; `↑`/`↓` move a highlighted selection, `Enter` pastes the selected entry, `Home`/`End` jump to the first/last, `PgUp`/`PgDn` page by screen, and the wheel only scrolls the view (the selection stays visible); closes on `Esc` or focus loss, and after 30 s of inactivity (edit mode ends the same way: content is already saved, so nothing is lost)
 - Toggleable in the settings window (off by default)
 
 ### 4. Region Screenshot (F1)
@@ -48,25 +49,34 @@ The CapsLock-based input method switching on macOS has always been a great exper
 - One-key **pin** (always-on-top, draggable, right-click to close), copy, or save as PNG
 - Toggleable in the settings window (off by default)
 
-### 5. Startup Splash Animation
+### 5. Scrolling Screenshot (Long Screenshot)
+
+- Click "Scrolling Screenshot" (`↕`) in the region-screenshot action toolbar to enter manual-scroll mode
+- Scroll the target content yourself; the tool polls the selection and, once a change is detected and stabilized, **auto-captures and stitches frames** into a long image
+- Frames are stitched with **vertical overlap matching** (scrollbars and fixed footers are ignored automatically); a tip shows the captured frame count and height in real time
+- `Esc` or right-click to finish; the **annotation editor** then opens as usual for annotating/copying/saving/pinning
+- Suits full-page capture of scrollable content such as web pages, chat logs, and documents; downward scrolling only
+
+### 6. Startup Splash Animation
 
 - Shows a dark rounded card at startup: title + `中/英/A` chips cycling through colors (green → blue → orange) at the bottom
 - Fades in and out and closes automatically, timer-driven, does not block hotkey registration
 - Drawn with GDI+ layered windows, requires no image assets
 
-### 6. Startup Options
+### 7. Startup Options
 
 - **Run at startup**: implemented via a shortcut in the Start menu startup folder, one-click toggle in the settings window; disabled by default
 - **Create desktop shortcut**: creates `ZestCaps.lnk` on the desktop, one-click toggle in the settings window; disabled by default (check to create, uncheck to delete)
 
-### 7. Scheduled Recycle Bin Cleanup
+### 8. Scheduled Recycle Bin Cleanup
 
 - Automatically empties, at a fixed daily time, items in the Recycle Bin whose **deletion time exceeds the retention days** (a "keep recent N days" policy)
-- Configurable in the settings window: toggle, retention days (7 / 15 / 30 days), and daily execution time (hour/minute steppers, 24-hour format)
+- Configurable in the settings window: toggle, retention days (7 / 15 / 30 common presets, or any custom value ≥ 1), and daily execution time (hour/minute steppers, 24-hour format)
 - The timer is a one-shot dynamic schedule that wakes only near the execution time, with zero load when idle
+- Catch-up on startup: if the daily time was missed since the last run (shutdown / sleep / not running), it cleans up once immediately at startup, so a missed run is never skipped
 - Disabled by default
 
-### 8. GitHub Auto-Update (compiled builds only)
+### 9. GitHub Auto-Update (compiled builds only)
 
 - The settings "About" page offers a "Check for Updates" button and an "auto check for updates at startup" toggle; clicking asynchronously queries the latest GitHub release
 - Semantic-version comparison + SHA256 verification, then download with a delayed auto-replace and restart after confirmation
@@ -74,6 +84,13 @@ The CapsLock-based input method switching on macOS has always been a great exper
 - Download/verification/replace failures are shown right in the settings window (and written to the debug log) instead of silently doing nothing
 - Self-replaces via the running executable's real path, so it works even if you rename the exe
 - Takes effect only in compiled builds; source runs show a "not available" notice
+- Disabled by default
+
+### 10. Idle Auto-Reset to English
+
+- When enabled (the input-state indicator must also be on), after the keyboard is idle beyond the configured duration it automatically **turns CapsLock off and switches back to English**, avoiding a stuck Chinese/uppercase state that breaks shortcuts; the duration offers three fixed options — `10 minutes / 30 minutes / 60 minutes` — defaulting to `10 minutes`
+- The indicator flashes once as feedback on reset; only keyboard idle time triggers it (mouse movement does not count), and a single idle period resets only once
+- Disabled by default
 
 ## Input Method Detection Principle
 
@@ -106,7 +123,8 @@ src\
 │   ├── IME.ahk         Input method Chinese/English state detection (WM_IME_CONTROL)
 │   └── Indicator.ahk   Input state indicator (GUI, cursor-following, flicker-proof cache)
 ├── InputSwitch\
-│   └── CapsLock.ahk    CapsLock behavior (short/long press dispatch, modifier release)
+│   ├── CapsLock.ahk    CapsLock behavior (short/long press dispatch, modifier release)
+│   └── AutoResetEnglish.ahk  Idle auto-reset to English (depends on the indicator)
 ├── Clipboard\
 │   ├── Clipboard.ahk   Clipboard module entry (includes the files below in order)
 │   ├── Text.ahk        Pure-function layer (clean/escape/record codec/preview/order/limit)
@@ -123,8 +141,20 @@ src\
 │   └── Updater.ahk     GitHub auto-update (compiled only: check/download/SHA256 verify/self-replace)
 ├── Screenshot\
 │   ├── Screenshot.ahk  Region screenshot main flow (selection overlay / capture / annotation editor)
-│   ├── Editor.ahk      Annotation editor (drawing tools / clear / pin / copy / save)
+│   ├── Editor.ahk      Annotation editor entry (global state + ShowEditor; includes the submodules below)
+│   ├── Editor\         Annotation editor submodules (mechanical split, moved only)
+│   │   ├── Render.ahk      Layered rendering & annotation drawing (rect/arrow/ellipse/text/mosaic/pen)
+│   │   ├── Input.ahk       Mouse interaction, dragging, ring cursor
+│   │   ├── Text.ahk        Text-annotation input overlay
+│   │   ├── Toolbar.ahk     Editor/selection shared toolbar (build/hover/position/dispatch)
+│   │   ├── Output.ahk      Copy/save/pin and overlay hiding on dialogs
+│   │   └── Lifecycle.ahk   Session cleanup, in-place pin transfer, size-change sync
+│   ├── Selection\      Selection submodules (mechanical split, moved only)
+│   │   ├── Select.ahk      Selection main flow (overlay/hover/drag/nudge/action toolbar)
+│   │   └── WindowFind.ahk  Real window under the cursor (skips the overlay)
 │   ├── Pin.ahk         Screenshot pinning (always-on-top / drag / right-click close)
+│   ├── Scroll\
+│   │   └── ScrollCapture.ahk  Scrolling screenshot (manual scroll + auto frame capture & overlap stitch)
 │   └── Common\
 │       ├── Overlay.ahk     Shared overlay component (mask cut-out + 4 borders)
 │       └── ToolbarUI.ahk   Shared toolbar component (color swatches / flat buttons / hover)
@@ -144,18 +174,21 @@ build.bat               Build script (outputs output\zestcaps_v<version>.exe)
 - `config.ini`: feature toggles and configurable hotkeys
   - Initial feature toggle states, written back automatically when saving in the settings window (note the sections: `IndicatorEnabled` lives in `[Indicator]`, the rest in `[Features]`, while recycle bin and clipboard params have their own sections):
     - `[Indicator]`: `IndicatorEnabled`
-    - `[Features]`: `ClipboardListEnabled`, `ScreenshotEnabled`, `SplashEnabled`, `StartupEnabled`, `DesktopShortcutEnabled`, `RecycleBinEnabled`, `AutoUpdateEnabled`
-    - `[Clipboard]`: `Limit` (clipboard history item limit, 10–500, applies to regular history only)
+    - `[Features]`: `ClipboardListEnabled`, `ScreenshotEnabled`, `SplashEnabled`, `StartupEnabled`, `DesktopShortcutEnabled`, `RecycleBinEnabled`, `AutoUpdateEnabled`, `AutoResetEnglishEnabled`
+    - `[Clipboard]`: `Limit` (clipboard history item limit, 10–500, applies to regular history only), `KeepDays` (retention time, `0` = unlimited, cleans regular history only)
     - `[RecycleBin]`: `KeepDays` (retention days), `Time` (daily execution time `HH:mm`)
+    - `[AutoReset]`: `IdleSeconds` (idle-reset seconds; only the 10/30/60-minute tiers 600/1800/3600 are accepted, and other values are normalized to the nearest tier)
   - Configurable hotkeys (`[Hotkeys]` section: `ClipList`, `Screenshot`), fill in AHK-native format directly in the settings window "hotkeys" text boxes (e.g. `^v`, `F1`); effective after save & restart
 - `src\Config\Config.ahk`: remaining hardcoded parameters
   - Menu text (`MENU_TITLE`, `MENU_SETTINGS`, `MENU_RESTART`, `MENU_EXIT`)
   - Indicator text/colors/size/offset/font (`IND_*`)
   - CapsLock short/long press thresholds (`CAPS_*`)
+  - Idle auto-reset to English threshold (`AUTO_RESET_*`, `AutoResetIdleSeconds`)
   - Recycle bin retention days / execution time (`RB_*`, `RecycleBinKeepDays`, `RecycleBinTime`)
-  - Clipboard history limit range and store path (`CLIP_LIMIT_*`, `CLIP_MAX_ITEM_CHARS`, `CLIP_STORE_*`, `ClipListLimit`)
+  - Clipboard history limit range / retention tiers / store path (`CLIP_LIMIT_*`, `CLIP_KEEP_DAYS_*`, `CLIP_MAX_ITEM_CHARS`, `CLIP_STORE_*`, `ClipListLimit`, `ClipKeepDays`)
   - Splash size/duration/colors (`SPLASH_*`)
   - Screenshot / selection / annotation-editor parameters (`SCREENSHOT_FILENAME`, `SEL_*`, `EDIT_*`, `SCREENSHOT_TIMEOUT_MS`, etc.)
+  - Scrolling-screenshot parameters (`SCROLL_POLL_MS`, `SCROLL_TIMEOUT_MS`, `SCROLL_TIP_*`, etc.)
 
 Restart the script after modifying.
 
