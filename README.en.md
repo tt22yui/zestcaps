@@ -14,6 +14,8 @@ The CapsLock-based input method switching on macOS has always been a great exper
 
 ## Features
 
+> Except for the CapsLock enhancement, all other features are **off by default** on first run; enable them in the settings window as needed.
+
 ### 1. CapsLock Enhancement
 
 - **Short press** (released within 0.3 s): switch between Chinese and English input methods
@@ -25,7 +27,7 @@ The CapsLock-based input method switching on macOS has always been a great exper
 - Based on the `WM_IME_CONTROL` message for **real-time detection** of the true state, no manual syncing, compatible with TSF input methods such as WeType
 - **Remembers the input method per process** and restores it automatically when switching windows (windows of one process share a single state; tracking is by process name because window handles are unstable in WebView2/Tauri apps)
 - State caching + repaint only on change, flicker-free and low resource usage
-- Toggleable in the settings window
+- Toggleable in the settings window (off by default)
 
 ### 3. Clipboard History (Ctrl+Shift+V)
 
@@ -36,7 +38,7 @@ The CapsLock-based input method switching on macOS has always been a great exper
 - History is **stored as plain text** (at `src\Data\clipboard.txt` for source runs, UTF-8 without BOM) and restored across restarts
 - The item limit defaults to 50 and is adjustable in the settings window (10–500); duplicates are automatically "moved to the top" instead of added again
 - Text only; `↑`/`↓` move a highlighted selection, `Enter` pastes the selected entry, `Home`/`End` jump to the first/last, `PgUp`/`PgDn` page by screen, and the wheel only scrolls the view (the selection stays visible); closes on `Esc` or focus loss
-- Toggleable in the settings window
+- Toggleable in the settings window (off by default)
 
 ### 4. Region Screenshot (F1)
 
@@ -44,7 +46,7 @@ The CapsLock-based input method switching on macOS has always been a great exper
 - Double-click the selection to copy it to the clipboard and close, or annotate/save/pin/copy via the toolbar; `Esc` or right-click to cancel, auto-cancel on timeout
 - After confirming, an **annotation editor** opens automatically: rectangle / arrow / ellipse / mosaic, with clear, and supports copy/save/pin
 - One-key **pin** (always-on-top, draggable, right-click to close), copy, or save as PNG
-- Toggleable in the settings window
+- Toggleable in the settings window (off by default)
 
 ### 5. Startup Splash Animation
 

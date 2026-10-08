@@ -51,11 +51,13 @@ try {
 try {
     RegisterCustomHotkeys()
     ; 已注册的热键可用 Hotkey 开关指令探测（未注册会抛错）；
-    ; 截图功能关闭时其热键按设计不注册（避免吞键），故仅在该功能开启时探测
-    Hotkey ClipListKey, "On"
+    ; 功能关闭时其热键按设计不注册（避免吞键），故仅在该功能开启时探测
+    ; （两者默认都关闭，全新环境不注册任何自定义热键，此段只验证注册函数本身未抛错）
+    if ClipboardListEnabled
+        Hotkey ClipListKey, "On"
     if ScreenshotEnabled
         Hotkey ScreenshotKey, "On"
-    FileAppend "OK: 自定义快捷键注册成功 (" ClipListKey " / " (ScreenshotEnabled ? ScreenshotKey : "截图已关闭，未注册") ")`n", testFile
+    FileAppend "OK: 自定义快捷键注册成功 (" (ClipboardListEnabled ? ClipListKey : "剪贴板列表已关闭，未注册") " / " (ScreenshotEnabled ? ScreenshotKey : "截图已关闭，未注册") ")`n", testFile
 } catch as err {
     failCount += 1
     FileAppend "FAIL: 自定义快捷键注册失败: " err.Message " @" err.Line "`n", testFile

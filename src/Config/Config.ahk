@@ -93,16 +93,18 @@ AutoResetIdleSeconds := Max(AUTO_RESET_MIN_SECONDS, Min(AUTO_RESET_MAX_SECONDS, 
 
 ; ==================================================================
 ; 功能开关初始状态（从 config.ini 读取，设置窗口保存时自动写回）
+; 产品原则：除 CapsLock 大小写/中英切换（固定热键，无开关、始终生效）外，其余功能首次运行一律默认关闭，
+;          由用户在设置窗口按需开启；故下列各项的「缺失回退值」与首次生成 config.ini 的写入值都取 0
 ; ==================================================================
-IndicatorEnabled        := IniReadText(CONFIG_FILE, "Indicator", "IndicatorEnabled", 1) = "1"            ; 鼠标输入状态指示器：1=开 0=关
-ScreenshotEnabled       := IniReadText(CONFIG_FILE, "Features", "ScreenshotEnabled", 1) = "1"            ; 简单截图（默认 F1，热键可配置）：1=开 0=关
+IndicatorEnabled        := IniReadText(CONFIG_FILE, "Indicator", "IndicatorEnabled", 0) = "1"            ; 鼠标输入状态指示器：1=开 0=关（默认关）
+ScreenshotEnabled       := IniReadText(CONFIG_FILE, "Features", "ScreenshotEnabled", 0) = "1"            ; 简单截图（默认 F1，热键可配置）：1=开 0=关（默认关）
 StartupEnabled          := IniReadText(CONFIG_FILE, "Features", "StartupEnabled", 0) = "1"                ; 开机自动启动：1=开 0=关（默认关）
 DesktopShortcutEnabled  := IniReadText(CONFIG_FILE, "Features", "DesktopShortcutEnabled", 0) = "1"          ; 桌面快捷方式：1=创建 0=不创建（默认关）
-SplashEnabled           := IniReadText(CONFIG_FILE, "Features", "SplashEnabled", 1) = "1"                 ; 启动闪屏动画：1=开 0=关
+SplashEnabled           := IniReadText(CONFIG_FILE, "Features", "SplashEnabled", 0) = "1"                 ; 启动闪屏动画：1=开 0=关（默认关）
 RecycleBinEnabled       := IniReadText(CONFIG_FILE, "Features", "RecycleBinEnabled", 0) = "1"             ; 定时清空回收站：1=开 0=关（默认关）
-AutoUpdateEnabled       := IniReadText(CONFIG_FILE, "Features", "AutoUpdateEnabled", 1) = "1"             ; 自动检查更新：1=开 0=关（默认开，仅编译版生效）
+AutoUpdateEnabled       := IniReadText(CONFIG_FILE, "Features", "AutoUpdateEnabled", 0) = "1"             ; 自动检查更新：1=开 0=关（默认关，仅编译版生效）
 AutoResetEnglishEnabled := IniReadText(CONFIG_FILE, "Features", "AutoResetEnglishEnabled", 0) = "1"          ; 空闲自动复位到英文：1=开 0=关（默认关，依赖输入状态指示器）
-ClipboardListEnabled    := IniReadText(CONFIG_FILE, "Features", "ClipboardListEnabled", 1) = "1"            ; 剪贴板列表（默认 Ctrl+Shift+V，热键可配置）：1=开 0=关
+ClipboardListEnabled    := IniReadText(CONFIG_FILE, "Features", "ClipboardListEnabled", 0) = "1"            ; 剪贴板列表（默认 Ctrl+Shift+V，热键可配置）：1=开 0=关（默认关）
 ; ==================================================================
 ; 剪贴板列表参数（条数上限在设置页可调；其余硬编码）
 ; ==================================================================
@@ -348,14 +350,16 @@ ClipKeepDaysIndex(days) {
 ; ==================================================================
 if !FileExist(CONFIG_FILE) {
     try {
-        IniWrite 1, CONFIG_FILE, "Indicator", "IndicatorEnabled"
-        IniWrite 1, CONFIG_FILE, "Features", "ScreenshotEnabled"
+        ; 除 CapsLock 切换外全部默认关闭（首次运行生成的配置里显式列出每个开关，便于用户手动改）
+        IniWrite 0, CONFIG_FILE, "Indicator", "IndicatorEnabled"
+        IniWrite 0, CONFIG_FILE, "Features", "ScreenshotEnabled"
         IniWrite 0, CONFIG_FILE, "Features", "StartupEnabled"
         IniWrite 0, CONFIG_FILE, "Features", "DesktopShortcutEnabled"
-        IniWrite 1, CONFIG_FILE, "Features", "SplashEnabled"
+        IniWrite 0, CONFIG_FILE, "Features", "SplashEnabled"
         IniWrite 0, CONFIG_FILE, "Features", "RecycleBinEnabled"
-        IniWrite 1, CONFIG_FILE, "Features", "AutoUpdateEnabled"
-        IniWrite 1, CONFIG_FILE, "Features", "ClipboardListEnabled"
+        IniWrite 0, CONFIG_FILE, "Features", "AutoUpdateEnabled"
+        IniWrite 0, CONFIG_FILE, "Features", "AutoResetEnglishEnabled"
+        IniWrite 0, CONFIG_FILE, "Features", "ClipboardListEnabled"
         IniWrite CLIP_LIMIT_DEFAULT, CONFIG_FILE, "Clipboard", "Limit"
         IniWrite CLIP_KEEP_DAYS_DEFAULT, CONFIG_FILE, "Clipboard", "KeepDays"
     } catch as configErr {
