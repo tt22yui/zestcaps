@@ -80,5 +80,6 @@ description: "Executes a software release prep workflow: update the changelog, b
 ## 硬性约束
 
 - **不自动 `git push`**：除非用户在当前对话里明确要求推送，否则只提交、建本地 tag。
+- **「提交」不等于「推送」**：用户说「提交 / commit / 提交吧」只表示本地 `git commit`，不得据此推断为推送授权；只有明确出现「推送 / push / 推到远程 / 发到远程」等表述，才执行 `git push`。
 - 日志日期使用「今天」实际日期；若跨天，以执行当天为准。
 - 新版本号未被明确指定时，只升 patch，不擅自升级 minor/major。
