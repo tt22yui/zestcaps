@@ -37,5 +37,10 @@ SetStartup(Enabled) {
 }
 
 ; 启动时自动补齐：配置要求开机启动但快捷方式被删（如用户手删）时补建，保证状态一致
-if StartupEnabled && !IsStartupEnabled()
-    CreateStartupShortcut()
+; 加载期调用整体兜底：失败只记日志，不中断整个脚本启动（与 DesktopShortcut.ahk 一致）
+try {
+    if StartupEnabled && !IsStartupEnabled()
+        CreateStartupShortcut()
+} catch as startupErr {
+    DebugLog("开机启动: 启动补齐失败 - " startupErr.Message)
+}
