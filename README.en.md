@@ -2,9 +2,9 @@
 
 > **[简体中文](README.md) | English**
 
-> v0.4.0 — [MIT License](LICENSE)
+> v0.4.0 — [Apache License 2.0](LICENSE)
 
-[![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![license](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 A macOS-style CapsLock input method switching tool: short-press to toggle between Chinese and English, long-press to toggle CapsLock. It also bundles everyday utilities such as an input state indicator, clipboard history, and region screenshot. Built with AutoHotkey v2, portable and no installation required.
 
@@ -205,4 +205,4 @@ Run `build.bat` to compile the script into a standalone `output\zestcaps_v<versi
 
 ## License
 
-This project is released under the [MIT License](LICENSE), allowing free use, modification, and distribution. See the [LICENSE](LICENSE) file for details.
+This project is released under the [Apache License 2.0](LICENSE), allowing free use, modification, and distribution. See the [LICENSE](LICENSE) file for details.
