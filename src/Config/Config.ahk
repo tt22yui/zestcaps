@@ -106,9 +106,9 @@ ClipboardListEnabled    := IniReadText(CONFIG_FILE, "Features", "ClipboardListEn
 ; ==================================================================
 ; 剪贴板列表参数（条数上限在设置页可调；其余硬编码）
 ; ==================================================================
-CLIP_LIMIT_MIN      := 5      ; 历史条数下限（设置页可调区间的下界）
-CLIP_LIMIT_MAX      := 100    ; 历史条数上限（区间上界）
-CLIP_LIMIT_DEFAULT  := 10     ; 默认保留条数
+CLIP_LIMIT_MIN      := 10     ; 历史条数下限（设置页可调区间的下界）
+CLIP_LIMIT_MAX      := 500    ; 历史条数上限（区间上界）
+CLIP_LIMIT_DEFAULT  := 50     ; 默认保留条数
 CLIP_STORE_DIR      := A_ScriptDir "\Data"        ; 历史落盘目录
 CLIP_STORE_FILE     := CLIP_STORE_DIR "\clipboard.txt"  ; 历史落盘路径（UTF-8 无 BOM 明文，跨重启恢复）
 ; 历史条数上限：手改 ini 写成 0 / 9999 也会被夹到合法区间，不会因越界产生异常

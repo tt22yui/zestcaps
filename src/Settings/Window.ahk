@@ -92,7 +92,7 @@ _SettingsBuildClipboard(gui, tabCtl, c) {
     c.editPasteKey := gui.Add("Edit", "x110 y88 w208 h22", ClipListKey)
     ; 保留条数：可编辑下拉（常用档位可点选，也允许直接键入区间内任意值）
     gui.Add("Text", "x44 y120 w64 h20", "保留条数")
-    c.editClipLimit := gui.Add("ComboBox", "x110 y116 w64", ["5", "10", "20", "30", "50", "100"])
+    c.editClipLimit := gui.Add("ComboBox", "x110 y116 w64", ["10", "30", "50", "100", "500"])
     c.editClipLimit.Text := Format("{}", ClipListLimit)
     ; 保留时间：固定 4 档下拉，回显当前档位（档位与标签见 Config.ahk 的 CLIP_KEEP_DAYS_OPTIONS/LABELS）
     gui.Add("Text", "x44 y148 w64 h20", "保留时间")

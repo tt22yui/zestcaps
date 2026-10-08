@@ -34,7 +34,7 @@ The CapsLock-based input method switching on macOS has always been a great exper
 - The edit view is a header (entry number + live character count), a text card with inner padding, and an action bar: "Cancel" / "Save" / "Save & paste" (Save & paste uses the accent color: it stores the change and immediately pastes the edited text back into the previous window; saving empty content deletes the entry). Long text scrolls with the wheel or the keyboard; `Ctrl+Enter` saves and `Esc` cancels
 - Supports **pinning favorites**: pinned entries always stay on top, are excluded from the item limit, and are kept forever
 - History is **stored as plain text** (at `src\Data\clipboard.txt` for source runs, UTF-8 without BOM) and restored across restarts
-- The item limit defaults to 10 and is adjustable in the settings window (5–100); duplicates are automatically "moved to the top" instead of added again
+- The item limit defaults to 50 and is adjustable in the settings window (10–500); duplicates are automatically "moved to the top" instead of added again
 - Text only; `↑`/`↓` move a highlighted selection, `Enter` pastes the selected entry, `Home`/`End` jump to the first/last, `PgUp`/`PgDn` page by screen, and the wheel only scrolls the view (the selection stays visible); closes on `Esc` or focus loss
 - Toggleable in the settings window
 
@@ -143,7 +143,7 @@ build.bat               Build script (outputs output\zestcaps_v<version>.exe)
   - Initial feature toggle states, written back automatically when saving in the settings window (note the sections: `IndicatorEnabled` lives in `[Indicator]`, the rest in `[Features]`, while recycle bin and clipboard params have their own sections):
     - `[Indicator]`: `IndicatorEnabled`
     - `[Features]`: `ClipboardListEnabled`, `ScreenshotEnabled`, `SplashEnabled`, `StartupEnabled`, `DesktopShortcutEnabled`, `RecycleBinEnabled`, `AutoUpdateEnabled`
-    - `[Clipboard]`: `Limit` (clipboard history item limit, 5–100, applies to regular history only)
+    - `[Clipboard]`: `Limit` (clipboard history item limit, 10–500, applies to regular history only)
     - `[RecycleBin]`: `KeepDays` (retention days), `Time` (daily execution time `HH:mm`)
   - Configurable hotkeys (`[Hotkeys]` section: `ClipList`, `Screenshot`), fill in AHK-native format directly in the settings window "hotkeys" text boxes (e.g. `^v`, `F1`); effective after save & restart
 - `src\Config\Config.ahk`: remaining hardcoded parameters
