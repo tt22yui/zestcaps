@@ -80,10 +80,10 @@ _SettingsBuildIndicator(gui, tabCtl, c) {
 
 ; ---- 剪贴板页：历史列表（开关 + 快捷键 + 保留条数 + 保留时间）----
 _SettingsBuildClipboard(gui, tabCtl, c) {
-    global ClipboardListEnabled, ClipListKey, HOTKEY_FORMAT_HINT
-    global CLIP_LIMIT_MIN, CLIP_LIMIT_MAX, CLIP_KEEP_DAYS_LABELS, ClipKeepDays
+    global ClipboardListEnabled, ClipListKey
+    global CLIP_KEEP_DAYS_LABELS, ClipKeepDays
     tabCtl.UseTab(3)
-    gui.Add("GroupBox", "x28 y40 w332 h176", "功能开关")
+    gui.Add("GroupBox", "x28 y40 w332 h136", "功能开关")
     c.cbPaste := gui.Add("CheckBox", "x44 y62 w306", "剪贴板历史列表")
     c.cbPaste.Value := ClipboardListEnabled
     gui.Add("Text", "x44 y92 w64 h20", "快捷键")
@@ -96,22 +96,17 @@ _SettingsBuildClipboard(gui, tabCtl, c) {
     gui.Add("Text", "x44 y148 w64 h20", "保留时间")
     c.ddlClipKeep := gui.Add("DropDownList", "x110 y144 w80", CLIP_KEEP_DAYS_LABELS)
     c.ddlClipKeep.Value := ClipKeepDaysIndex(ClipKeepDays)
-    ; 置顶项属收藏：不计入条数上限、也不受保留时间影响，两条说明据此写
-    gui.Add("Text", "x44 y172 w312 h18", "普通历史条数（置顶项不计入，范围 " CLIP_LIMIT_MIN "-" CLIP_LIMIT_MAX "）")
-    gui.Add("Text", "x44 y192 w312 h18", "保留时间：超期的普通历史自动清理，置顶项永久保留")
-    gui.Add("Text", "x44 y214 w312 h18", HOTKEY_FORMAT_HINT)
 }
 
 ; ---- 截图页：区域截图（开关 + 跟随页签的快捷键文本框）----
 _SettingsBuildScreenshot(gui, tabCtl, c) {
-    global ScreenshotEnabled, ScreenshotKey, HOTKEY_FORMAT_HINT
+    global ScreenshotEnabled, ScreenshotKey
     tabCtl.UseTab(4)
     gui.Add("GroupBox", "x28 y40 w332 h92", "截图开关")
     c.cbScreenshot := gui.Add("CheckBox", "x44 y62 w306", "区域截图")
     c.cbScreenshot.Value := ScreenshotEnabled
     gui.Add("Text", "x44 y94 w64 h20", "快捷键")
     c.editShotKey := gui.Add("Edit", "x110 y90 w208 h22", ScreenshotKey)
-    gui.Add("Text", "x44 y140 w312 h20", HOTKEY_FORMAT_HINT)
 }
 
 ; ---- 回收站页：定时清空回收站（开关 + 保留天数 + 每日清空时刻）----
