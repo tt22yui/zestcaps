@@ -17,6 +17,7 @@
 ;     关掉不丢），清空后的删除推迟到这一刻收尾
 ;   - 浮窗落位：落在输入法指示器的位置、开启期间抑制指示器（关掉恢复）、不越出工作区
 ;     （回归：物理/逻辑像素混用）
+;   - 保留时间：打开浮窗时清理超期的普通项，置顶项永久保留；「不限」不清理
 ;   - 落盘往返：含制表符/换行/反斜杠的文本经 写盘 -> 读回 完全一致
 ; 带看门狗（20 秒强制退出），结果写入 %TEMP%\_tmp_clip_list_gui.txt
 ; 注意：浮窗「失焦即关闭」是设计行为，测试环境焦点会漂移，
@@ -319,7 +320,7 @@ TextWidthPx(text, ctrlHwnd) {
 }
 
 RunChecks() {
-    global ClipItems, ClipGui, ClipScroll, ClipSel, ClipEditing, ClipEditBox, ClipListLimit, ClipRows, ClipHoverRow
+    global ClipItems, ClipGui, ClipScroll, ClipSel, ClipEditing, ClipEditBox, ClipListLimit, ClipKeepDays, ClipRows, ClipHoverRow
     global ClipEditBtnBack, ClipEditBtnPaste, ClipPrevHwnd, ClipSelfWriteText, ClipBuilt
     global ClipEditHead, ClipEditCount, ClipHoverTip
     global IndicatorCaptureSuppress, IndicatorCaptureSuppressCount
@@ -655,6 +656,32 @@ RunChecks() {
                 same := false
     }
     Check(same, "落盘往返后每条正文应完全一致（含制表符 / 换行 / 反斜杠）")
+
+    ; ---------------- 保留时间：超期普通项被清、置顶项保留 ----------------
+    ; 直接置 ClipKeepDays 全局档位 + 手工构造新旧时间戳，确定性验证「打开浮窗时的过期清理」
+    ;   （调 ClipExpireNow，与 ClipListOpen 内的调用是同一入口；不依赖真实等待）
+    prevKeep := ClipKeepDays
+    ClipItems := []
+    ClipItems.Push(ClipNewItem("20200101120000", true, "很旧的置顶项"))
+    ClipItems.Push(ClipNewItem("20200101120000", false, "很旧的普通项"))
+    ClipItems.Push(ClipNewItem(FormatTime(A_Now, "yyyyMMddHHmmss"), false, "刚复制的普通项"))
+
+    ; 不限（0）：全部保留
+    ClipKeepDays := 0
+    ClipExpireNow()
+    Check(ClipItemCount() = 3, "保留时间「不限」时不应清理任何条目，实际 " ClipItemCount())
+
+    ; 1 天：只清过期的普通项
+    ClipKeepDays := 1
+    ClipExpireNow()
+    Check(ClipItemCount() = 2, "保留时间 1 天应清掉过期的普通项，实际 " ClipItemCount())
+    Check(ClipIsPinnedByDisplay(1) && ClipGetTextByDisplay(1) = "很旧的置顶项",
+        "置顶项永久保留且排在最前，实际 [" ClipGetTextByDisplay(1) "]")
+    Check(ClipGetTextByDisplay(2) = "刚复制的普通项",
+        "未超期的普通项应保留，实际 [" ClipGetTextByDisplay(2) "]")
+
+    ; 恢复原档位：清理只删不增，后续小节自会按当前条数重算，不受影响
+    ClipKeepDays := prevKeep
 
     ; ---------------- 滚动（超过可见行数才生效）----------------
     ClipListLimit := 30          ; 临时放大上限以制造可滚动场景

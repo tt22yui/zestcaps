@@ -70,6 +70,21 @@ class ConfigUnitTest {
         Yunit.Assert(!IsIntText("０９"), "全角数字不是整数文本（需先归一化）")
     }
 
+    test_剪贴板保留时间档位() {
+        ; 只接受 4 个固定档位（0 = 不限），手改 ini 写入档位之外的数须回退默认
+        for d in [1, 3, 7, 0]
+            Yunit.Assert(ClipKeepDaysNormalize(d) = d, "合法档位 " d " 应原样返回")
+        Yunit.Assert(ClipKeepDaysNormalize(5) = CLIP_KEEP_DAYS_DEFAULT, "档位之外的数应回退默认 " CLIP_KEEP_DAYS_DEFAULT)
+        Yunit.Assert(ClipKeepDaysNormalize(-1) = CLIP_KEEP_DAYS_DEFAULT, "负值应回退默认")
+        Yunit.Assert(CLIP_KEEP_DAYS_LABELS.Length = CLIP_KEEP_DAYS_OPTIONS.Length, "标签与取值应一一对应")
+        ; 下拉索引与 OPTIONS 同序（1 起）
+        Yunit.Assert(ClipKeepDaysIndex(1) = 1, "第 1 档索引应为 1")
+        last := CLIP_KEEP_DAYS_OPTIONS.Length
+        Yunit.Assert(ClipKeepDaysIndex(CLIP_KEEP_DAYS_OPTIONS[last]) = last, "末档索引应为档位数")
+        Yunit.Assert(ClipKeepDaysIndex(-99) = 1, "未知取值应回退第 1 档")
+        Yunit.Assert(ClipKeepDays >= 0, "读到的保留时间不应为负")
+    }
+
     test_时刻规范化() {
         Yunit.Assert(NormalizeClockTime("9:05", "12:00") = "09:05", "未补零应补零")
         Yunit.Assert(NormalizeClockTime("０９：００", "12:00") = "09:00", "全角应归一化后再解析")

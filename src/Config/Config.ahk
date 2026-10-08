@@ -114,6 +114,13 @@ CLIP_STORE_FILE     := CLIP_STORE_DIR "\clipboard.txt"  ; 历史落盘路径（U
 ; 历史条数上限：手改 ini 写成 0 / 9999 也会被夹到合法区间，不会因越界产生异常
 ; 语义：限制的是「普通（非置顶）历史」的保留条数；置顶项属收藏，不计入上限、永久保留
 ClipListLimit       := Max(CLIP_LIMIT_MIN, Min(CLIP_LIMIT_MAX, IniReadInt(CONFIG_FILE, "Clipboard", "Limit", CLIP_LIMIT_DEFAULT)))
+; 保留时间：4 个固定档位（0 = 不限），超期的「普通（非置顶）历史」自动清理；置顶项永久保留
+; OPTIONS 与 LABELS 按下标一一对应（设置页下拉直接用 LABELS，保存时按索引取回 OPTIONS）
+CLIP_KEEP_DAYS_OPTIONS := [1, 3, 7, 0]
+CLIP_KEEP_DAYS_LABELS  := ["1 天", "3 天", "7 天", "不限"]
+CLIP_KEEP_DAYS_DEFAULT := 3
+; 手改 ini 写成档位之外的数（如 5）时归一化到默认档，绝不出现未定义档位
+ClipKeepDays        := ClipKeepDaysNormalize(IniReadInt(CONFIG_FILE, "Clipboard", "KeepDays", CLIP_KEEP_DAYS_DEFAULT))
 ; ==================================================================
 ; 定时清空回收站参数（KeepDays/Time 由设置页保存到 config.ini 的 [RecycleBin] 段）
 ; ==================================================================
@@ -315,6 +322,22 @@ NormalizeClockTime(raw, fallback) {
     }
     return fallback
 }
+
+; 剪贴板保留时间档位归一化：只接受 CLIP_KEEP_DAYS_OPTIONS 里的值，其余（手改 ini / 旧值）回退默认档
+ClipKeepDaysNormalize(days) {
+    for d in CLIP_KEEP_DAYS_OPTIONS
+        if d = days
+            return d
+    return CLIP_KEEP_DAYS_DEFAULT
+}
+
+; 保留时间取值 -> 设置页下拉索引（1 起，与 CLIP_KEEP_DAYS_OPTIONS 同序；找不到回退第 1 档）
+ClipKeepDaysIndex(days) {
+    for i, d in CLIP_KEEP_DAYS_OPTIONS
+        if d = days
+            return i
+    return 1
+}
 ; ==================================================================
 
 ; ==================================================================
@@ -334,6 +357,7 @@ if !FileExist(CONFIG_FILE) {
         IniWrite 1, CONFIG_FILE, "Features", "AutoUpdateEnabled"
         IniWrite 1, CONFIG_FILE, "Features", "ClipboardListEnabled"
         IniWrite CLIP_LIMIT_DEFAULT, CONFIG_FILE, "Clipboard", "Limit"
+        IniWrite CLIP_KEEP_DAYS_DEFAULT, CONFIG_FILE, "Clipboard", "KeepDays"
     } catch as configErr {
         ; 变量名刻意不用 err：顶层（自动执行段）赋值会创建全局 err，
         ; 使各处函数内 `catch as err` 被 #Warn LocalSameAsGlobal 判为「局部与全局同名」而刷告警

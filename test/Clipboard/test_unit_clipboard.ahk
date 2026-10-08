@@ -5,6 +5,7 @@
 ;               / ClipParseRecord / ClipTruncate / ClipPreviewText
 ;               / ClipCharUnits / ClipPreviewByPx
 ;               / ClipNewItem / ClipDisplayOrder / ClipDisplayIndex / ClipApplyLimit
+;               / ClipApplyKeepDays / ClipTsExpired
 ;               / ClipItemIndex（按对象引用定位，供编辑态实时保存的收尾用）
 ;   ListUI.ahk  ClipPlacement（浮窗落位纯几何：指示器位置 + 翻上 / 夹取）
 ; 单跑：AutoHotkey64 test\Clipboard\test_unit_clipboard.ahk
@@ -349,6 +350,58 @@ class ClipboardUnitTest {
         items := [ClipNewItem(CLIP_TS_TEST, false, "a")]
         out := ClipApplyLimit(items, 100)
         Yunit.Assert(out.Length = 1, "上限远大于条数时应原样保留")
+    }
+
+    ; ================= 保留时间（ClipApplyKeepDays / ClipTsExpired）=================
+    ; 语义：超过 keepDays 天的「普通（非置顶）历史」清理，置顶项永久保留；0 = 不限
+    test_保留时间不限时全保留() {
+        items := [
+            ClipNewItem("20200101120000", false, "旧普通"),
+            ClipNewItem("20200101120000", true, "旧置顶"),
+            ClipNewItem(CLIP_TS_TEST, false, "新普通"),
+        ]
+        out := ClipApplyKeepDays(items, 0, "20260110120000")
+        Yunit.Assert(out.Length = 3, "不限（0）应保留全部，实际剩 " out.Length)
+    }
+
+    test_保留时间清除过期普通项() {
+        now := "20260110120000"          ; 3 天阈值 = 20260107120000
+        items := [
+            ClipNewItem("20260110120000", false, "边界（正好保留期）"),
+            ClipNewItem("20260109120000", false, "一天前（保留期内）"),
+            ClipNewItem("20260107115959", false, "三天零一秒前（过期）"),
+            ClipNewItem("20260107115959", true, "过期的置顶项"),
+        ]
+        out := ClipApplyKeepDays(items, 3, now)
+        Yunit.Assert(out.Length = 3, "3 天应只清掉过期的普通项，实际剩 " out.Length)
+        Yunit.Assert(out[1].text = "边界（正好保留期）", "正好等于阈值（保留期边界）应保留")
+        Yunit.Assert(out[2].text = "一天前（保留期内）", "保留期内应保留")
+        Yunit.Assert(out[3].text = "过期的置顶项", "置顶项即使超期也永久保留")
+    }
+
+    test_保留时间时间戳异常不误删() {
+        now := "20260110120000"
+        items := [
+            ClipNewItem("坏时间戳", false, "异常"),
+            ClipNewItem("20260107115959", false, "过期"),
+        ]
+        out := ClipApplyKeepDays(items, 3, now)
+        Yunit.Assert(out.Length = 1 && out[1].text = "异常", "时间戳非法应保留（绝不误删），实际剩 " out.Length)
+    }
+
+    test_超期判定边界() {
+        now := "20260110120000"          ; 阈值 = 20260107120000
+        Yunit.Assert(!ClipTsExpired("20260107120000", 3, now), "正好等于阈值应判为未超期")
+        Yunit.Assert(ClipTsExpired("20260107115959", 3, now), "早于阈值一秒应判为超期")
+        Yunit.Assert(!ClipTsExpired("20260110120000", 0, now), "不限时任何时间戳都不超期")
+        Yunit.Assert(!ClipTsExpired("abc", 3, now), "非法时间戳应判为未超期（保守，绝不误删）")
+    }
+
+    test_保留时间不改动入参数组() {
+        a := ClipNewItem("20200101120000", false, "旧")
+        src := [a]
+        ClipApplyKeepDays(src, 1, "20260110120000")
+        Yunit.Assert(src.Length = 1 && src[1].text = "旧", "裁剪函数不得就地修改入参数组")
     }
 
     ; ================= 按对象引用定位（实时保存的收尾路径）=================

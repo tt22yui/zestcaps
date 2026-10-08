@@ -36,9 +36,10 @@ ReadRBTime(hourEdit, minEdit) {
 ; rbOn / editKeepDays / editTimeHour / editTimeMin：回收站页开关、保留天数、每日清空时刻（时/分两个 UpDown 编辑框）
 ; autoResetOn / editResetSecs：指示器页「空闲自动复位到英文」开关与空闲秒数
 ; editClipLimit：剪贴板页「普通历史条数」可编辑下拉（置顶项属收藏，不计入该上限）
-SaveSettings(GuiObj, IndicatorOn, PasteOn, ScreenshotOn, StartupOn, SplashOn, DesktopShortcutOn, AutoUpdateOn, editPasteKey, editShotKey, rbOn, editKeepDays, editTimeHour, editTimeMin, autoResetOn, editResetSecs, editClipLimit) {
+; ddlClipKeep：剪贴板页「保留时间」固定档下拉；按选中索引从 CLIP_KEEP_DAYS_OPTIONS 取回天数
+SaveSettings(GuiObj, IndicatorOn, PasteOn, ScreenshotOn, StartupOn, SplashOn, DesktopShortcutOn, AutoUpdateOn, editPasteKey, editShotKey, rbOn, editKeepDays, editTimeHour, editTimeMin, autoResetOn, editResetSecs, editClipLimit, ddlClipKeep) {
     global CONFIG_FILE
-    global CLIP_LIMIT_MIN, CLIP_LIMIT_MAX
+    global CLIP_LIMIT_MIN, CLIP_LIMIT_MAX, CLIP_KEEP_DAYS_OPTIONS
     ; 快捷键冲突校验（非法 / CapsLock / 两功能相同均在此拦截）
     err := ValidateHotkeyPair(editPasteKey.Value, editShotKey.Value, "剪贴板列表", "区域截图")
     if err != "" {
@@ -57,6 +58,11 @@ SaveSettings(GuiObj, IndicatorOn, PasteOn, ScreenshotOn, StartupOn, SplashOn, De
         MsgBox "历史条数需在 " CLIP_LIMIT_MIN "-" CLIP_LIMIT_MAX " 之间（当前 " clipLimit "）。", "设置", "IconX"
         return
     }
+    ; 保留时间：下拉为固定档位，按选中索引取回天数（索引异常时退回第 1 档，绝不写出未定义档位）
+    keepIdx := ddlClipKeep.Value
+    if (keepIdx < 1 || keepIdx > CLIP_KEEP_DAYS_OPTIONS.Length)
+        keepIdx := 1
+    clipKeepDaysVal := CLIP_KEEP_DAYS_OPTIONS[keepIdx]
     ; 回收站参数校验（清空时刻格式与范围 / 保留天数合法性）+ 自动复位空闲秒数校验
     ; 包 try：保留天数与时刻来自可自由键入的控件，非数字时整数转换会抛异常；
     ; 不包的话异常会被全局兜底吞掉，用户点「保存并重启」将毫无反应也无提示
@@ -88,6 +94,8 @@ SaveSettings(GuiObj, IndicatorOn, PasteOn, ScreenshotOn, StartupOn, SplashOn, De
         IniWrite Integer(NormalizeDigits(editResetSecs.Text)), CONFIG_FILE, "AutoReset", "IdleSeconds"
         ; 剪贴板普通历史条数写回（重启后由 Config.ahk 读取并夹取到合法区间）
         IniWrite clipLimit, CONFIG_FILE, "Clipboard", "Limit"
+        ; 剪贴板保留时间写回（重启后由 Config.ahk 读取并归一化到合法档位）
+        IniWrite clipKeepDaysVal, CONFIG_FILE, "Clipboard", "KeepDays"
         ; 快捷键配置写回（重启后由 Hotkeys.ahk 读取并动态注册）
         IniWrite editPasteKey.Value, CONFIG_FILE, "Hotkeys", "ClipList"
         IniWrite editShotKey.Value, CONFIG_FILE, "Hotkeys", "Screenshot"

@@ -1,5 +1,5 @@
 ; ==================================================================
-; 剪贴板列表 —— 数据层（采集 / 去重 / 置顶 / 编辑，不含 UI）
+; 剪贴板列表 —— 数据层（采集 / 去重 / 置顶 / 编辑 / 裁剪，不含 UI）
 ; 数据模型：ClipItems 数组，每项 {ts, pinned, text, truncated}
 ; 关键不变式：ClipItems 永远保持「新→旧」的新近顺序，与是否置顶无关。
 ;   显示顺序（置顶项在前、组内仍是新→旧）一律由 ClipDisplayOrder 派生，
@@ -238,14 +238,29 @@ ClipIsPinnedByDisplay(row) {
 }
 
 ; ------------------------------------------------------------------
-; 归一化：按条数上限裁剪
+; 归一化：先按保留时间清过期项，再按条数上限裁剪
 ; ClipItems 保持「新→旧」新近顺序，故直接在它上面裁剪即等价于
 ; 「置顶项全留 + 普通项留最新 N 条」（普通项在新近顺序里天然是最新在前）
+; 两步都是「只删不增」且只删更旧的普通项，先后顺序不影响结果
 ; 任何改动 ClipItems 的路径在收尾处都要过一遍
 ; ------------------------------------------------------------------
 ClipNormalize() {
-    global ClipItems, ClipListLimit
+    global ClipItems, ClipListLimit, ClipKeepDays
     ClipItems := ClipApplyLimit(ClipItems, ClipListLimit)
+    ClipItems := ClipApplyKeepDays(ClipItems, ClipKeepDays, A_Now)
+}
+
+; ------------------------------------------------------------------
+; 打开浮窗时的过期清理：按保留时间裁一遍，确有删除才调度落盘
+; 启动（InitClipboardHistory）与新增（ClipAdd）两条路径已各走一次 ClipNormalize，
+; 这里补的是「脚本长期挂着、期间没新增」时打开浮窗仍能看到过滤后的列表
+; ------------------------------------------------------------------
+ClipExpireNow() {
+    global ClipItems
+    before := ClipItems.Length
+    ClipNormalize()
+    if ClipItems.Length != before
+        ClipStoreScheduleSave()
 }
 
 ; ------------------------------------------------------------------

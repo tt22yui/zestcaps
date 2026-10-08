@@ -1,6 +1,6 @@
 ; ==================================================================
 ; 剪贴板列表 —— 纯函数层（无副作用，可直接单测）
-; 职责：文本清洗 / 落盘记录编解码 / 预览与截断 / 条数上限 / 排序
+; 职责：文本清洗 / 落盘记录编解码 / 预览与截断 / 条数上限 / 保留时间 / 排序
 ; 本文件所有函数都不读写文件、不触碰剪贴板、不依赖 GUI 与窗口消息，
 ; 因此可被 test\Clipboard\test_unit_clipboard.ahk 直接调用
 ; ==================================================================
@@ -266,4 +266,31 @@ ClipApplyLimit(items, limit) {
         slots -= 1
     }
     return out
+}
+
+; ------------------------------------------------------------------
+; 保留时间裁剪：删除超过 keepDays 天的「普通（非置顶）历史」；置顶项永久保留
+; 这是「存储裁剪」，与「浮窗只显示若干行 + 滚动」无关；与条数上限 ClipApplyLimit 相互独立、叠加生效
+; keepDays <= 0 表示不限（全部保留）；同样返回新数组、不改动入参
+; 安全策略（时间戳异常绝不触发误删，对齐回收站清理的保守取舍）：
+;   - 时间戳不是 14 位数字 → 保留（不删）
+;   - 严格早于「now - keepDays 天」才删除；正好等于阈值（保留期边界）保留
+; now：yyyyMMddHHmmss（本地时间，与条目 ts 同一套口径）
+; ------------------------------------------------------------------
+ClipApplyKeepDays(items, keepDays, now) {
+    out := []
+    for it in items {
+        if it.pinned || !ClipTsExpired(it.ts, keepDays, now)
+            out.Push(it)
+    }
+    return out
+}
+
+; 某时间戳是否已超过保留天数（纯函数，便于单测）
+ClipTsExpired(ts, keepDays, now) {
+    if keepDays <= 0
+        return false
+    if !RegExMatch(ts, CLIP_TS_PATTERN)
+        return false
+    return ts < DateAdd(now, -keepDays, "Days")
 }

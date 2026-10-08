@@ -69,6 +69,12 @@ OpenSettings()
 winHwnd := WinExist("设置 - " MENU_TITLE)
 Check(winHwnd != 0, "设置窗口已创建")
 
+; ---- 剪贴板页「保留时间」下拉：存在且回显当前档位 ----
+; FindCtrlByText 对 DropDownList 比对的是选中项文本，故用当前档位的标签反查
+expectKeep := CLIP_KEEP_DAYS_LABELS[ClipKeepDaysIndex(ClipKeepDays)]
+keepCtrl := FindCtrlByText(winHwnd, expectKeep)
+Check(IsObject(keepCtrl), "剪贴板页存在「保留时间」下拉且回显 [" expectKeep "]")
+
 ; ---- 默认态：无待下载更新时按钮为「检查更新」----
 ; 注意：本文件顶层变量都是脚本级全局（与 src 内所有模块同处一个作用域），
 ; 命名必须避开 src 里的局部变量名（如 btn），否则触发 #Warn 的 LocalSameAsGlobal 告警

@@ -41,6 +41,8 @@ macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大�
 - 支持**置顶收藏**常用项：置顶项永远排在最前，且不计入条数上限、永久保留
 - 历史**明文落盘**（源码运行时为 `src\Data\clipboard.txt`，UTF-8 无 BOM），跨重启自动恢复
 - 条数上限默认 10、可在设置窗口调整（5–100）；重复内容自动「移到顶部」而不新增
+- 支持**保留时间**（`1 天 / 3 天 / 7 天 / 不限`，默认 `3 天`，设置窗口可调）：超过保留天数的普通历史
+  在启动、每次新增、打开浮窗时自动清理，置顶项属收藏、永久保留（不受条数上限与保留时间影响）
 - 仅记录文本；`↑`/`↓` 移动高亮选中项、`Enter` 粘贴选中项、`Home`/`End` 到首尾、`PgUp`/`PgDn` 翻屏，
   滚轮只滚动视图（选中项始终可见）；`Esc` 或失焦自动关闭，30 秒无操作也会自动关闭（编辑态同样
   按此收场：内容已实时保存，关掉不丢）
@@ -179,7 +181,7 @@ build.bat                编译脚本（输出 output\zestcaps_v<版本>.exe）
   - 功能开关初始状态，设置窗口保存时自动写回（注意分段：`IndicatorEnabled` 在 `[Indicator]` 段，其余开关在 `[Features]` 段，回收站与剪贴板参数各有独立段）：
     - `[Indicator]` 段：`IndicatorEnabled`
     - `[Features]` 段：`ClipboardListEnabled`、`ScreenshotEnabled`、`SplashEnabled`、`StartupEnabled`、`DesktopShortcutEnabled`、`RecycleBinEnabled`、`AutoUpdateEnabled`、`AutoResetEnglishEnabled`
-    - `[Clipboard]` 段：`Limit`（剪贴板历史条数上限，5-100，只限制普通历史）
+    - `[Clipboard]` 段：`Limit`（剪贴板历史条数上限，5-100，只限制普通历史）、`KeepDays`（保留时间，`0` = 不限，只清理普通历史）
     - `[RecycleBin]` 段：`KeepDays`（保留天数）、`Time`（每日执行时刻 `HH:mm`）
     - `[AutoReset]` 段：`IdleSeconds`（空闲复位秒数，5-300）
   - 可配置快捷键（`[Hotkeys]` 段：`ClipList`、`Screenshot`），在设置窗口「快捷键」文本框直接填写 AHK 原生格式（如 `^v`、`F1`），保存后重启生效
@@ -189,7 +191,7 @@ build.bat                编译脚本（输出 output\zestcaps_v<版本>.exe）
   - CapsLock 短按/长按判定阈值（`CAPS_*`）
   - 空闲自动复位到英文阈值（`AUTO_RESET_*`、`AutoResetIdleSeconds`）
   - 回收站保留天数/执行时刻（`RB_*`、`RecycleBinKeepDays`、`RecycleBinTime`）
-  - 剪贴板历史上限范围与落盘路径（`CLIP_LIMIT_*`、`CLIP_MAX_ITEM_CHARS`、`CLIP_STORE_*`、`ClipListLimit`）
+  - 剪贴板历史上限范围 / 保留时间档位与落盘路径（`CLIP_LIMIT_*`、`CLIP_KEEP_DAYS_*`、`CLIP_MAX_ITEM_CHARS`、`CLIP_STORE_*`、`ClipListLimit`、`ClipKeepDays`）
   - 启动闪屏尺寸/时长/配色（`SPLASH_*`）
   - 截图/选区/标注编辑窗参数（`SCREENSHOT_FILENAME`、`SEL_*`、`EDIT_*`、`SCREENSHOT_TIMEOUT_MS` 等）
   - 滚动截图参数（`SCROLL_POLL_MS`、`SCROLL_TIMEOUT_MS`、`SCROLL_TIP_*` 等）
