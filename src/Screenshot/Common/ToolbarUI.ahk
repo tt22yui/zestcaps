@@ -225,6 +225,7 @@ class ToolbarHoverState {
             _HoverLast.Delete(btn)
         if this.tips.Has(btn)
             this.tips.Delete(btn)
+        HoverTipHide("shot-toolbar", btn.Hwnd)  ; 悬停中就被摘除的图标：立刻收掉它的提示
         if (this.ctrl = btn)
             this.ctrl := 0
         for i, b in this.btns {
@@ -249,14 +250,13 @@ class ToolbarHoverState {
         this.wx := x, this.wy := y, this.ww := w, this.wh := h
     }
 
-    ; 显示/隐藏按钮悬停工具提示（ToolTip 全局命令，一次只显示一个；仅对注册了非空文本的按钮生效）
+    ; 显示/隐藏按钮悬停工具提示。ToolTip() 是全局单例，与剪贴板浮窗共用一套归属协调，
+    ;   避免「被别的模块顶掉后，本按钮再悬停却不重新显示」（见 Common\UiKit.ahk 的 HoverTip*）。
     SetTip(btn) {
-        if this.tips.Has(btn) && this.tips[btn] != ""
-            ToolTip(this.tips[btn])
+        HoverTipShow("shot-toolbar", btn.Hwnd, this.tips.Has(btn) ? this.tips[btn] : "")
     }
     ClearTip(btn) {
-        if this.tips.Has(btn) && this.tips[btn] != ""
-            ToolTip()
+        HoverTipHide("shot-toolbar", btn.Hwnd)
     }
 
     ; 悬停命中刷新（WM_MOUSEMOVE 分发）：命中按钮→高亮；光标离开窗口→复位
@@ -283,8 +283,13 @@ class ToolbarHoverState {
                 break
             }
         }
-        if (c = this.ctrl)
+        if (c = this.ctrl) {
+            ; 悬停未变：仍让提示协调器确认一次 —— 提示可能已被别的模块顶掉，需要重新显示。
+            ;   HoverTipShow 内部按 owner+key 去重，正常情况下是空操作，不会引发闪烁 / 跟手。
+            if c
+                this.SetTip(c)
             return
+        }
         ; 悬停变化：先清旧按钮提示并刷新状态，再进新按钮；c 一定 ≠ old（上面已提前返回）
         old := this.ctrl
         this.ctrl := c
@@ -333,7 +338,7 @@ class ToolbarHoverState {
 
     ; 工具栏销毁时清理本实例按钮的渐变/底色暂存，避免 Map 残存控件引用导致内存累积
     ClearTransient() {
-        ToolTip()  ; 兜底清除可能残留的悬停提示（窗口销毁不再触发 WM_MOUSELEAVE）
+        HoverTipReset()  ; 兜底清除可能残留的悬停提示（窗口销毁不再触发 WM_MOUSELEAVE）
         for b in this.btns {
             if _HoverEase.Has(b) {
                 SetTimer _HoverEase[b].timer, 0

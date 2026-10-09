@@ -2,12 +2,15 @@
 ; 通用窗口消息小工具（截图工具栏 / 剪贴板列表浮窗 共用）
 ;   - CursorPos       ：取当前光标屏幕坐标（GetCursorPos 一行封装）
 ;   - TrackMouseLeave ：预约 WM_MOUSELEAVE（TRACKMOUSEEVENT 结构体填充 + TrackMouseEvent）
-; 为什么只共享这两层、而不共享「悬停」整体：
+;   - HoverTip*       ：全局悬停提示（ToolTip 单例）的归属协调，供多处浮窗共用
+; 为什么只共享这两层消息手法、而不共享「悬停」整体：
 ;   两边的悬停**机制**本就不同 —— 截图工具栏按缓存矩形做命中测试、只改单个控件的底色
 ;   （ToolbarUI.ahk ToolbarHoverState.HitTestAndRefresh），剪贴板浮窗按消息自带的控件 hwnd
 ;   反查行槽位、整行重绘（ListUI.ahk ClipListOnMouseMove），且窗口生命周期也不同（工具栏
 ;   常驻注册 OnMessage，浮窗按会话装卸）。硬抽一个通用悬停框架只会把两边都改成四不像；
-;   真正逐字相同、又与本模块无关的只有下面这两个消息层手法，故只共享到这一层。
+;   真正逐字相同、又与本模块无关的只有下面这两个消息层手法。
+;   另有 ToolTip() 这个**全局单例资源**必须跨模块协调归属（否则 A 显示的提示会被 B 悄悄顶掉，
+;   A 的记录却还停在原控件上，之后同一控件内移动就不再重新显示），故一并收到本模块。
 ; 放在 src\Common\ 而非某个业务模块下：跨模块共用，不应挂在某个业务模块下（同 Monitor.ahk）。
 ; 仅依赖 AHK 内置 DllCall，无其它模块依赖。
 ; ==================================================================
@@ -42,4 +45,57 @@ TrackMouseLeave(hwnd) {
         return DllCall("TrackMouseEvent", "ptr", tme)
     catch
         return 0
+}
+
+; ------------------------------------------------------------------
+; 全局悬停提示（ToolTip 单例）归属协调
+;   ToolTip() 一次只显示一个提示窗口，而截图工具栏与剪贴板浮窗都要用它显示按钮悬停提示。
+;   两端若各自只记「我显示了哪个控件」，一旦别处调了 ToolTip()，记录就成了脏状态 —— 之后光标在
+;   **同一个**控件内移动会被误判为「没变化」而不再重新显示（提示被顶掉后回不来）。故把「当前显示的
+;   是谁、哪个控件」收到这里两端共用：任一端显示 / 清除都会更新共享记录，天然互相让位。
+;   owner 用字符串区分使用者（如 "clipboard" / "shot-toolbar"）；key 在同一 owner 内标识被悬停的
+;   控件（一般传控件 hwnd），0 表示「本 owner 当前没有提示」。
+; ------------------------------------------------------------------
+global HoverTipOwner := ""
+global HoverTipKey := 0
+
+; 显示悬停提示：owner + key 未变化则跳过（避免同一控件内反复调 ToolTip 引发闪烁 / 跟手）。
+; text 为空表示「该控件无提示」，等同清除本 owner 的提示（但仍记下 key 以免反复清）。
+HoverTipShow(owner, key, text) {
+    global HoverTipOwner, HoverTipKey
+    if (owner = HoverTipOwner && key = HoverTipKey)
+        return
+    if (HoverTipOwner != "")
+        ToolTip()                  ; 让位：先把上一归属的提示收掉，避免切换时残留
+    HoverTipOwner := owner
+    HoverTipKey := key
+    if (text != "")
+        ToolTip(text)
+}
+
+; 清除悬停提示。默认只清本 owner 的任意提示；给定 key 时仅当当前正显示该 key 才清
+; （键不匹配说明提示已切到别的控件 / 别的工具栏，不能误清）。
+HoverTipHide(owner, key := 0) {
+    global HoverTipOwner, HoverTipKey
+    if (HoverTipOwner != owner)
+        return
+    if (key && HoverTipKey != key)
+        return
+    ToolTip()
+    HoverTipOwner := ""
+    HoverTipKey := 0
+}
+
+; 本 owner 当前显示的 key（0 = 未显示）；用于「移出的正是当前显示提示的那个控件」这类判定。
+HoverTipKeyOf(owner) {
+    global HoverTipOwner, HoverTipKey
+    return (HoverTipOwner = owner) ? HoverTipKey : 0
+}
+
+; 无条件清除并复位（不关心归属）：窗口销毁等场景的兜底，避免提示残留在屏幕上。
+HoverTipReset() {
+    global HoverTipOwner, HoverTipKey
+    ToolTip()
+    HoverTipOwner := ""
+    HoverTipKey := 0
 }

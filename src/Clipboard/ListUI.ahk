@@ -90,6 +90,16 @@ CLIP_ICON_STAR      := Chr(0xE734)   ; 未置顶（空心星）
 CLIP_ICON_STAR_FILL := Chr(0xE735)   ; 已置顶（实心星）
 CLIP_ICON_PLAIN     := Chr(0xE8A5)   ; 纯文本粘贴
 CLIP_ICON_EDIT      := Chr(0xE70F)   ; 编辑
+; 行内图标按钮与编辑态操作条按钮的悬停提示文本（图标没有文字，靠提示说明用途）。
+; ⚠️ 提示必须显式登记并走全局 ToolTip()（见 ClipTooltipSync）：AHK v2 的 GuiControl **没有** .ToolTip
+;   属性，`ctrl.ToolTip := "..."` 既不报错也不显示 —— 实测只是给对象挂了个自定义属性。
+; ⚠️ 前缀用 CLIP_TOOLTIP_ 而非 CLIP_TIP_：后者是编辑态操作条的布局常量（CLIP_TIP_H / CLIP_TIP_BTN_W …），
+;   含义是「提示条」不是「tooltip」，共用前缀会看不出哪个是哪一个。
+CLIP_TOOLTIP_PIN   := "置顶 / 取消置顶（置顶项永远排在前面）"
+CLIP_TOOLTIP_PLAIN := "纯文本粘贴（去掉首尾空白）"
+CLIP_TOOLTIP_EDIT  := "编辑这条（输入即保存；清空后离开即删除）"
+CLIP_TOOLTIP_BACK  := "回到列表（Esc）；内容已实时保存"
+CLIP_TOOLTIP_PASTE := "把内容粘回原来的窗口（Ctrl+Enter）"
 
 ; 行底色三态（常态 / 悬停 / 键盘选中）直接引用设计语言 token，且只在函数里读：
 ; ⚠️ 不能写成顶层常量 —— 本模块必须能脱离 Config.ahk 单独 include（单测就只 include
@@ -117,6 +127,7 @@ ClipEditing   := false        ; 是否处于整窗编辑态
 ClipEditRow   := 0            ; 编辑中的显示行号（进编辑态时定住：实时保存只改文本，不重排）
 ClipEditItem  := 0            ; 编辑中的条目对象（写库按引用定位——行号会漂移，见 ClipSetTextByItem）
 ClipHit       := Map()        ; 控件 hwnd -> 行槽位下标（把任意行内控件反查成整行）
+ClipTooltips  := Map()        ; 控件 hwnd -> 悬停提示文本（三个行内工具按钮 + 编辑态操作条按钮）
 ClipSel       := 1            ; 键盘选中的显示行号（1 起；↑↓ 移动，Enter 粘贴它）
 ClipHoverRow  := 0            ; 鼠标悬停的显示行号（0 = 无；整行高亮用）
 ClipAnchorX   := 0            ; 打开浮窗时的光标位置（物理像素）：落点只按它算（见 ClipListPosition）
@@ -198,7 +209,7 @@ ClipListOpen() {
 ClipListClose() {
     global ClipGui, ClipEditing, ClipEditBox, ClipEditTip, ClipEditRow, ClipHit, ClipHoverRow, ClipRows, ClipSel
     global ClipEditBtnBack, ClipEditBtnPaste, ClipEditHead, ClipEditCount, ClipHoverTip
-    global ClipIdleSince, ClipEditItem, ClipBuilt
+    global ClipIdleSince, ClipEditItem, ClipBuilt, ClipTooltips
     if !ClipGui
         return
     ; 先撤掉空闲计时器：下面几步（注销钩子 / 销毁窗口）万一抛异常，它不能再对着已失效的会话状态触发
@@ -220,6 +231,8 @@ ClipListClose() {
     ; 撤掉过渡补间（含上面 ClipEditLeave 可能刚置上的待启动补间）：窗口马上销毁，
     ;   别再对着失效的控件跑帧；这里不动窗口本身，免得销毁前还闪一下
     ClipTransitionAbort()
+    ; 提示是全局 ToolTip 窗口，与浮窗生命周期无关，必须显式清掉，否则会残留在屏幕上
+    ClipTooltipClear()
     try ClipGui.Destroy()
     ; 控件对象随窗口一起失效，必须整池丢弃，否则下次打开会往已销毁的控件上写
     ClipGui := 0
@@ -236,6 +249,7 @@ ClipListClose() {
     ClipEditRow := 0
     ClipEditItem := 0
     ClipHit := Map()
+    ClipTooltips := Map()
     ClipSel := 1
     ClipHoverRow := 0
     ClipIdleSince := 0
@@ -284,11 +298,12 @@ ClipListRefreshIfOpen() {
 ; 建控件：一次性把可见行与编辑态控件全部建好，之后只做显隐与改字
 ; ------------------------------------------------------------------
 ClipListBuildControls() {
-    global ClipGui, ClipRows, ClipEmpty, ClipEditBox, ClipEditTip, ClipHit
+    global ClipGui, ClipRows, ClipEmpty, ClipEditBox, ClipEditTip, ClipHit, ClipTooltips
     global ClipEditBtnBack, ClipEditBtnPaste
     global ClipEditHead, ClipEditCount, ClipBuilt
     ClipRows := []
     ClipHit := Map()
+    ClipTooltips := Map()
     y := 0
     ; 用 Loop 计数而非 for i in <数字>：AHK v2 数字不可枚举（无 Range() 内置函数）
     Loop CLIP_VISIBLE_ROWS {
@@ -311,19 +326,19 @@ ClipListBuildControls() {
             " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, CLIP_ICON_STAR)
         pin.SetFont("s9", CLIP_ICON_FONT)
         pin.OnEvent("Click", ClipPinClick)
-        pin.ToolTip := "置顶 / 取消置顶（置顶项永远排在前面）"
+        ClipTooltips[pin.Hwnd] := CLIP_TOOLTIP_PIN
         ; 纯文本粘贴按钮
         plain := ClipGui.Add("Text", "x" (bx + CLIP_BTN_W) " y" y " w" CLIP_BTN_W " h" CLIP_ROW_H
             " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, CLIP_ICON_PLAIN)
         plain.SetFont("s9", CLIP_ICON_FONT)
         plain.OnEvent("Click", ClipPlainClick)
-        plain.ToolTip := "纯文本粘贴（去掉首尾空白）"
+        ClipTooltips[plain.Hwnd] := CLIP_TOOLTIP_PLAIN
         ; 编辑按钮
         btnEdit := ClipGui.Add("Text", "x" (bx + CLIP_BTN_W * 2) " y" y " w" CLIP_BTN_W " h" CLIP_ROW_H
             " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, CLIP_ICON_EDIT)
         btnEdit.SetFont("s9", CLIP_ICON_FONT)
         btnEdit.OnEvent("Click", ClipEditClick)
-        btnEdit.ToolTip := "编辑这条（输入即保存；清空后离开即删除）"
+        ClipTooltips[btnEdit.Hwnd] := CLIP_TOOLTIP_EDIT
         ; 悬停命中表：登记整行 4 个控件 → 行槽位下标。
         ; 光标落在行内任意控件（含 3 个按钮）都要把「整行」点亮，否则行看着不像能点
         slotIdx := A_Index
@@ -385,12 +400,12 @@ ClipListBuildControls() {
     ClipEditBtnBack := ClipGui.Add("Text", "x" bx " y" barY " w" CLIP_TIP_BTN_W " h" CLIP_TIP_H
         " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, "返回")
     ClipEditBtnBack.OnEvent("Click", ClipEditBackClick)
-    ClipEditBtnBack.ToolTip := "回到列表（Esc）；内容已实时保存"
+    ClipTooltips[ClipEditBtnBack.Hwnd] := CLIP_TOOLTIP_BACK
     bx += CLIP_TIP_BTN_W + CLIP_TIP_GAP
     ClipEditBtnPaste := ClipGui.Add("Text", "x" bx " y" barY " w" CLIP_TIP_BTN_W " h" CLIP_TIP_H
         " Center 0x200 Background" UI_ACCENT_WASH " c" UI_ACCENT_TEXT, "粘贴")
     ClipEditBtnPaste.OnEvent("Click", ClipEditPasteClick)
-    ClipEditBtnPaste.ToolTip := "把内容粘回原来的窗口（Ctrl+Enter）"
+    ClipTooltips[ClipEditBtnPaste.Hwnd] := CLIP_TOOLTIP_PASTE
     ; 控件全部就位：此后数据层的刷新回调才允许渲染（见 ClipListRender 的说明）
     ClipBuilt := true
 }
@@ -624,6 +639,23 @@ ClipPaintRow(row) {
     if !it
         return
     ClipApplyRowColors(slot, row, it.pinned)
+}
+
+; 工具按钮的悬停提示：显示 / 隐藏。
+; ⚠️ 不能用 GuiControl 的 .ToolTip 属性：AHK v2 的 GuiControl **没有**这个属性，赋值既不报错也不
+;   显示（实测 HasProp("ToolTip") 为真，其实是挂在对象上的自定义属性，屏幕上什么都没有）。
+;   控件提示只能走全局 ToolTip() —— 与截图工具栏同一套。ToolTip() 是全局单例，两端共用
+;   Common\UiKit.ahk 的 HoverTip* 做归属协调（否则被别的模块顶掉后，同一控件内移动就不再重新显示）。
+;   hwnd 归一：只对登记过提示的控件显示，其余（行背景 / 输入框 / 窗口自身）一律视为「无提示」。
+ClipTooltipSync(hwnd) {
+    global ClipTooltips
+    if !(hwnd && ClipTooltips.Has(hwnd))
+        hwnd := 0
+    HoverTipShow("clipboard", hwnd, hwnd ? ClipTooltips[hwnd] : "")
+}
+
+ClipTooltipClear() {
+    HoverTipHide("clipboard")
 }
 
 ; 编辑态操作条：控件 hwnd → 按钮名（"" = 光标不在按钮上）
@@ -962,6 +994,7 @@ ClipListEnterEdit(row) {
     ; 进编辑态前的悬停态一律清掉：列表行悬停不再有意义，操作条按钮也不该带着上次的高亮
     ClipHoverRow := 0
     ClipHoverTip := ""
+    ClipTooltipClear()      ; 进编辑态时悬停的行内按钮已隐藏，其提示也要收起
     ClipPaintTips()
     ; Text 属性原样存取不翻译换行；多行输入要用 Value（内部走 CRLF 转换）
     ClipEditBox.Value := it.text
@@ -996,6 +1029,7 @@ ClipEditLeave() {
     ClipEditing := false
     ClipEditItem := 0
     ClipHoverTip := ""
+    ClipTooltipClear()      ; 退编辑态时操作条按钮已隐藏，其提示也要收起
     ClipPaintTips()
     ClipEditHide()
     ; 文本与库里一致就不写库：免得每次进出编辑都触发一次改写 + 去重 + 落盘调度
@@ -1171,6 +1205,9 @@ ClipListOnMouseMove(w, l, m, h) {
     ;   最后划过的那一行底色会一直留在屏幕上（一次预约只管一次移出，故每次移动都要重约）
     ;   底层手法（TRACKMOUSEEVENT 结构体大小等）与截图工具栏共用，见 Common\UiKit.ahk
     TrackMouseLeave(h)
+    ; 工具按钮悬停提示：光标落在三个行内按钮（或编辑态操作条按钮）上才显示，落在行背景 / 空白
+    ;   处清掉。与「整行高亮」互不影响：提示按控件 hwnd 判定，高亮按行判定。
+    ClipTooltipSync(h)
     if ClipEditing {
         name := ClipTipHitName(h)
         if name != ClipHoverTip {
@@ -1206,6 +1243,10 @@ ClipListOnMouseLeave(w, l, m, h) {
     global ClipGui, ClipEditing, ClipHit, ClipRows, ClipHoverRow, ClipHoverTip
     if !ClipGui || !ClipIsOwnHwnd(h)
         return ""
+    ; 提示只在「移出的正是当前显示提示的那个控件」时清：两个按钮之间移动时，旧控件的 LEAVE
+    ;   可能晚于新控件的 MOUSEMOVE 到达（与行悬停同理），无条件清会让新按钮的提示闪一下
+    if (h = HoverTipKeyOf("clipboard"))
+        ClipTooltipClear()
     if ClipEditing {
         ; 编辑态点亮的不是行，而是操作条按钮（ClipHoverTip 存按钮名）
         name := ClipTipHitName(h)

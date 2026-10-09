@@ -322,7 +322,7 @@ TextWidthPx(text, ctrlHwnd) {
 RunChecks() {
     global ClipItems, ClipGui, ClipScroll, ClipSel, ClipEditing, ClipEditBox, ClipListLimit, ClipKeepDays, ClipRows, ClipHoverRow
     global ClipEditBtnBack, ClipEditBtnPaste, ClipPrevHwnd, ClipSelfWriteText, ClipBuilt
-    global ClipEditHead, ClipEditCount, ClipHoverTip
+    global ClipEditHead, ClipEditCount, ClipHoverTip, ClipTooltips
     global IndicatorCaptureSuppress, IndicatorCaptureSuppressCount
     global ClipAnchorX, ClipAnchorY
     global CLIP_IDLE_MS, ClipIdleSince
@@ -464,6 +464,17 @@ RunChecks() {
     Check(ClipHoverTip = "paste", "悬停「粘贴」应点亮它，实际 [" ClipHoverTip "]")
     HoverTipAt(ClipEditBox.Hwnd)
     Check(ClipHoverTip = "", "光标移出按钮应清掉悬停，实际 [" ClipHoverTip "]")
+    ; 工具按钮悬停提示：AHK v2 的 GuiControl 没有 .ToolTip 属性（写了也不显示），提示必须显式
+    ;   登记并走全局 ToolTip()；显隐状态由 UiKit 的 HoverTipOwner/Key 协调（见 UiKit.ahk HoverTip*）
+    Check(ClipTooltips.Has(ClipEditBtnBack.Hwnd) && ClipTooltips[ClipEditBtnBack.Hwnd] = CLIP_TOOLTIP_BACK,
+        "「返回」按钮应登记悬停提示")
+    Check(ClipTooltips.Has(ClipEditBtnPaste.Hwnd) && ClipTooltips[ClipEditBtnPaste.Hwnd] = CLIP_TOOLTIP_PASTE,
+        "「粘贴」按钮应登记悬停提示")
+    HoverTipAt(ClipEditBtnBack.Hwnd)
+    Check(HoverTipKeyOf("clipboard") = ClipEditBtnBack.Hwnd,
+        "悬停「返回」应显示提示，实际 " HoverTipKeyOf("clipboard"))
+    HoverTipAt(ClipEditBox.Hwnd)
+    Check(HoverTipKeyOf("clipboard") = 0, "光标移到输入框应清掉提示，实际 " HoverTipKeyOf("clipboard"))
     ; 移出**浮窗**（而不是移到浮窗里别的控件）：移出后不再有 WM_MOUSEMOVE，只能靠 WM_MOUSELEAVE
     ;   兜底，否则按钮高亮会一直亮着
     HoverTipAt(ClipEditBtnBack.Hwnd)
@@ -892,6 +903,18 @@ RunChecks() {
     Check(ClipHoverRow = ClipRows[1].bg.Tag, "鼠标移到行内控件上应点亮整行，实际 ClipHoverRow=" ClipHoverRow)
     HoverTipAt(ClipGui.Hwnd)
     Check(ClipHoverRow = 0, "鼠标移出到浮窗空白处应清除悬停，实际 ClipHoverRow=" ClipHoverRow)
+    ; 工具按钮悬停提示：三个行内图标按钮都要登记提示，且只有光标落到按钮上时才显示
+    Check(ClipTooltips.Has(ClipRows[1].pin.Hwnd) && ClipTooltips[ClipRows[1].pin.Hwnd] = CLIP_TOOLTIP_PIN,
+        "置顶按钮应登记悬停提示")
+    Check(ClipTooltips.Has(ClipRows[1].plain.Hwnd) && ClipTooltips[ClipRows[1].plain.Hwnd] = CLIP_TOOLTIP_PLAIN,
+        "纯文本按钮应登记悬停提示")
+    Check(ClipTooltips.Has(ClipRows[1].edit.Hwnd) && ClipTooltips[ClipRows[1].edit.Hwnd] = CLIP_TOOLTIP_EDIT,
+        "编辑按钮应登记悬停提示")
+    HoverTipAt(ClipRows[1].pin.Hwnd)
+    Check(HoverTipKeyOf("clipboard") = ClipRows[1].pin.Hwnd,
+        "悬停置顶按钮应显示提示，实际 " HoverTipKeyOf("clipboard"))
+    HoverTipAt(ClipRows[1].bg.Hwnd)
+    Check(HoverTipKeyOf("clipboard") = 0, "光标落到行背景应清掉提示，实际 " HoverTipKeyOf("clipboard"))
     ; 移出**浮窗**（不是移到窗口内空白处）：移出后不再有任何 WM_MOUSEMOVE，必须靠 WM_MOUSELEAVE
     ;   兜底清除 —— 否则最后划过的那一行底色会一直亮在屏幕上（回归）
     HoverTipAt(ClipRows[1].bg.Hwnd)
