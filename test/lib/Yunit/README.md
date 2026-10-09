@@ -4,8 +4,8 @@
 
 - 许可：GNU AGPL-3.0（上游许可文本：[LICENSE.txt](https://github.com/Uberi/Yunit/blob/v2/LICENSE.txt)，
   规范文本：<https://www.gnu.org/licenses/agpl-3.0.txt>）。
-  本目录未随附许可全文——引入时环境无外网，无法下载核对；如需完整文本请从上述地址获取，
-  或执行：`Invoke-WebRequest https://www.gnu.org/licenses/agpl-3.0.txt -OutFile test\lib\Yunit\LICENSE-AGPL-3.0.txt`。
+  本仓库根目录 [LICENSE](../../LICENSE) 即为 AGPL-3.0 全文，已涵盖本组件；
+  另见仓库根 [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md)。
 - 文件说明：
   - `Yunit.ahk` — 框架核心（`Yunit.Use(输出模块...).Test(测试类...)`）
   - `Stdout.ahk` — `YunitStdOut`，逐条输出 PASS/FAIL 到 stdout

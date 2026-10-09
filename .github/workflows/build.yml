@@ -203,6 +203,11 @@ jobs:
             $body = "> 未在 CHANGELOG.md 中检索到 [$v] 对应的发布日志，请补充后重新打标签。"
           }
           if ($body -eq "") { $body = "> 该版本暂无发布日志。" }
+          # 追加第三方组件与许可声明：发布产物内嵌 GPL-2.0 的 AutoHotkey，须随分发附声明
+          $noticesPath = "THIRD-PARTY-NOTICES.md"
+          if (Test-Path $noticesPath) {
+            $body = $body + "`n`n---`n`n" + (Get-Content $noticesPath -Raw -Encoding UTF8).Trim()
+          }
           # PowerShell 7 下 Set-Content -Encoding UTF8 输出无 BOM，可直接作为 GitHub 正文。
           Set-Content -Path "release_body.md" -Value $body -Encoding UTF8
           Write-Host "发布日志已提取，长度=$($body.Length)"
@@ -325,5 +330,7 @@ jobs:
           files: |
             output/zestcaps_v${{ steps.version.outputs.version }}.exe
             output/zestcaps_v${{ steps.version.outputs.version }}.exe.sha256
+            THIRD-PARTY-NOTICES.md
+            licenses/GPL-2.0.txt
           body_path: release_body.md   # 使用 CHANGELOG 中对应版本的发布日志作为正文
           draft: false           # 打标签直接正式发布（不再先存草稿）

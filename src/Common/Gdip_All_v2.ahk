@@ -1,4 +1,11 @@
 #Requires AutoHotkey v2.0
+; ------------------------------------------------------------------
+; 第三方组件（非本项目原创）：GDI+ 标准库
+;   原作者：tic (Tariq Porter)；后续维护：Rseding91、fincs、nnnik、
+;   Bartlomiej Uliasz、ysquare 等（见下方修订记录）。
+;   原作者声明本库可自由用于商业与非商业分发；本文件仅为适配/打包引入，
+;   未改变其版权归属。完整第三方清单见仓库根 THIRD-PARTY-NOTICES.md。
+; ------------------------------------------------------------------
 ; Gdip standard library v1.60 on 1/27/2023 - to work with AHKv2.0 released version (ysquare)
 ; Gdip standard library v1.54 on 11/15/2017
 ; Gdip standard library v1.53 on 6/19/2017
