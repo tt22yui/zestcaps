@@ -2,9 +2,9 @@
 
 > **简体中文 | [English](README.en.md)**
 
-> v0.4.0 — [Apache License 2.0](LICENSE)
+> v0.4.0 — [AGPL-3.0](LICENSE)
 
-[![license](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
 macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大小写，并集成输入状态指示器、剪贴板历史、区域截图等日常小工具。基于 AutoHotkey v2 编写，绿色免安装。
 
@@ -215,4 +215,8 @@ build.bat                编译脚本（输出 output\zestcaps_v<版本>.exe）
 
 ## License
 
-本项目基于 [Apache License 2.0](LICENSE) 开源发布，允许自由使用、修改与分发，详情见 [LICENSE](LICENSE) 文件。
+本项目基于 [GNU Affero General Public License v3.0](LICENSE) 开源发布，允许自由使用、修改与分发；若通过网络向用户提供服务，需按协议向用户提供对应源码。详情见 [LICENSE](LICENSE) 文件。
+
+Copyright (C) 2026 tiantian。
+
+发布的可执行文件内嵌 AutoHotkey v2（GPL-2.0）等第三方组件，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。

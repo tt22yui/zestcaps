@@ -146,7 +146,7 @@ _SettingsBuildAbout(gui, tabCtl, c) {
     ; 版本信息分组（一行精简）
     gui.Add("GroupBox", "x28 y40 w332 h64", "版本信息")
     gui.Add("Text", "x44 y62 w44 h20", "版本")
-    gui.Add("Text", "x88 y62 w240 h20", "v" APP_VERSION "（AutoHotkey v2 · Apache-2.0）")
+    gui.Add("Text", "x88 y62 w240 h20", "v" APP_VERSION "（AutoHotkey v2 · AGPL-3.0）")
     ; 自动更新分组：开关 + 下载/检查按钮（点击即反馈：不确定进度条脉冲 + 状态文本，不依赖 TrayTip）
     gui.Add("GroupBox", "x28 y128 w332 h116", "自动更新")
     c.cbAutoUpdate := gui.Add("CheckBox", "x44 y146 w220 h22", "启动时自动检查更新")
