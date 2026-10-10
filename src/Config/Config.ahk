@@ -2,6 +2,8 @@
 ; 配置 —— 仅功能开关状态从 config.ini 读取，其余参数硬编码
 ; 修改 config.ini 后需重启脚本生效
 ; ==================================================================
+#Include "..\Common\Theme.ahk"   ; 主题判定 + 调色板（深浅色单一来源；本模块不依赖 Config，可反向 include）
+
 CONFIG_FILE := A_ScriptDir "\config.ini"
 
 ; 启动计时起点：进程已启动，记录此刻用于统计各模块加载耗时（见 Main.ahk 的 DebugLog 打点）
@@ -182,9 +184,32 @@ UI_TEXT_DIM        := "999FAD"   ; 次要文字（冷灰蓝）
 UI_ACCENT          := "5B8BFF"
 UI_ACCENT_WASH     := "1F2A44"   ; 选中工具背景：低饱和深靛墨，暗底上温和凸显（精制选中态）
 UI_ACCENT_TEXT     := "AEC6FF"   ; 选中工具文字：亮靛，在靛墨底上清晰可读的精致强调
-; ---- 工具栏样式（深色主题；多数色直接引用设计语言 token，颜色为 6 位十六进制 RGB 字符串）----
-; 深浅对比优化：工具栏面板保持最深冷灰（UIBG），在浅色/深色截图上都自带面板承托；
-; 重点提升「面板内部」元素对比——文字提纯白、分隔线/色块外框提亮，浅背景下深色工具栏内结构更醒目
+; ---- 工具栏样式（随系统深浅色；色板集中定义在 Common\Theme.ahk，值为 6 位十六进制 RGB 字符串）----
+; 下面这组是给截图工具栏/ToolbarUI 读的**全局名**；此处先写深色默认值（保证静态分析可见、
+; 也挡住「创建前就被读」的情形），浅/深两套实际值由 ThemeToolbarPal() 提供。
+; 深色沿用原手调值：面板保持最深冷灰，浅/深截图上都自带承托；浅色新增，面板用浅灰阶与浅色截图区分。
+; ⚠️ 运行期由 ThemeApplyScreenshotTokens() 按当前主题刷新：创建工具栏/提示条前调用即可「打开即定」
+;   （切系统主题后，下次打开才变；无需长驻监听）。
+
+; 按当前主题刷新工具栏 / 滚动提示条的全局 token（浅/深值取自 Common\Theme.ahk）。
+ThemeApplyScreenshotTokens() {
+    global EDIT_TB_BG, EDIT_TB_BTN_BG, EDIT_TB_BTN_HOVER, EDIT_TB_BTN_SEL, EDIT_TB_BTN_SEL_TEXT
+    global EDIT_TB_BTN_TEXT, EDIT_TB_SEP, EDIT_TB_RING, EDIT_TB_RING_SEL
+    global SCROLL_TIP_BG, SCROLL_TIP_TEXT
+    tb := ThemeToolbarPal()
+    EDIT_TB_BG           := tb["bg"]
+    EDIT_TB_BTN_BG       := tb["btn_bg"]
+    EDIT_TB_BTN_HOVER    := tb["btn_hover"]
+    EDIT_TB_BTN_SEL      := tb["btn_sel"]
+    EDIT_TB_BTN_SEL_TEXT := tb["btn_sel_text"]
+    EDIT_TB_BTN_TEXT     := tb["btn_text"]
+    EDIT_TB_SEP          := tb["sep"]
+    EDIT_TB_RING         := tb["ring"]
+    EDIT_TB_RING_SEL     := tb["ring_sel"]
+    tip := ThemeTipPal()
+    SCROLL_TIP_BG        := tip["bg"]
+    SCROLL_TIP_TEXT      := tip["text"]
+}
 EDIT_TB_BG          := UI_BG             ; 工具栏背景色（最深板底）
 EDIT_TB_BTN_BG      := UI_SURFACE        ; 按钮默认背景色
 EDIT_TB_BTN_HOVER   := UI_SURFACE_HOVER  ; 按钮悬停背景色

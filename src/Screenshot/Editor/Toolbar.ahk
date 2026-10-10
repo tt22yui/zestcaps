@@ -35,9 +35,11 @@ ScreenToolbarCreateRow1(dpiFrom := 0) {
     global EDIT_TB_BG, EDIT_TB_SEP
     if EditorToolbar
         return EditorToolbar
+    ; 按当前系统主题刷新工具栏配色（「打开即定」：切系统主题后下次打开才变）
+    ThemeApplyScreenshotTokens()
     ; 防御性重置（正常流程中清理函数已清空，这里兜底防重复调用时累积）
     EditorToolButtons := Map()
-    ; 深色主题面板，微软雅黑字体（按钮统一 24 高：文字按钮/色块/分隔线对齐）
+    ; 主题面板（深浅随系统，见 ThemeApplyScreenshotTokens），微软雅黑字体（按钮统一 24 高：文字按钮/色块/分隔线对齐）
     ; +E0x08000000(WS_EX_NOACTIVATE)：工具栏不抢焦点/不激活，点击无需「先激活再点击」，
     ; 首次点击即触发按钮（否则从其它前台应用切来时首击会被激活吞掉，表现为「点了没反应」）
     EditorToolbar := Gui("-Caption +AlwaysOnTop -DPIScale ToolWindow +E0x08000000")
@@ -108,6 +110,8 @@ ScreenToolbarCreateRow2() {
     global EDIT_COLORS, EDIT_TB_BG, EDIT_LINE_WIDTHS, EDIT_LINE_WIDTH_DISPLAY
     if EditorColorToolbar
         return EditorColorToolbar
+    ; 按当前系统主题刷新配色（工具栏与颜色条同一套值；「打开即定」）
+    ThemeApplyScreenshotTokens()
     EditorColorSwatches := []
     EditorSwatchFrames := []
     EditorPenWidthFrames := []

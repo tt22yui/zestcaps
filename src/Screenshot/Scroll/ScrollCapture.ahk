@@ -285,6 +285,8 @@ RunScrollCapture(region) {
 ; ------------------------------------------------------------------
 ScrollTipCreate(rect) {
     global SCROLL_TIP_BG, SCROLL_TIP_TEXT, SCROLL_TIP_HINT
+    ; 按当前系统主题刷新提示条配色（「打开即定」：切系统主题后下次进入才变）
+    ThemeApplyScreenshotTokens()
     g := Gui("-Caption +AlwaysOnTop -DPIScale ToolWindow +E0x08000000")
     g.BackColor := SCROLL_TIP_BG
     g.SetFont("s10", "Microsoft YaHei")
