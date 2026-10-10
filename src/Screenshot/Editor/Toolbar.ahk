@@ -2,6 +2,11 @@
 ; Editor 子模块：Toolbar（由 Editor.ahk 机械拆分，仅搬运、逻辑不变）
 ; ==================================================================
 
+; 「选区→编辑」过渡动画的当前实例（0=无）。销毁工具栏前必须经 _ToolbarTransitionStop() 中止：
+; 动画定时器会在窗口销毁途中继续 Move/WinSetTransparent，而 WinSetTransparent 已把 row2 变成
+; 分层窗口，分层窗口在动画途中被 Destroy 偶发死锁。
+global ToolbarTransitionAnim := 0
+
 ; ------------------------------------------------------------------
 ; 悬浮工具栏（置于编辑窗下方）
 ; ------------------------------------------------------------------
@@ -191,16 +196,20 @@ ShowToolbarRowsAnimated() {
 ; 编排过渡动画：10ms 步进，ease-out（Cubic）；row1 平移插值到目标位，row2 展开 + 透明度渐升
 ; ---------------------------------------------------------------
 _ToolbarTransitionRun(anim) {
+    global ToolbarTransitionAnim
     anim.elapsed := 0
     anim.then := A_TickCount
     anim.tick := _ToolbarTransitionTick.Bind(anim)
+    ToolbarTransitionAnim := anim
     SetTimer anim.tick, 10
 }
 
 _ToolbarTransitionTick(anim) {
+    global ToolbarTransitionAnim
     ; 窗口可能已中途销毁（用户取消/切换）：安全终止
     if !WinExist("ahk_id " anim.r1.Hwnd) || !WinExist("ahk_id " anim.r2.Hwnd) {
         SetTimer anim.tick, 0
+        ToolbarTransitionAnim := 0
         return
     }
     now := A_TickCount
@@ -222,7 +231,23 @@ _ToolbarTransitionTick(anim) {
         if IsObject(anim.r2.HoverState)
             anim.r2.HoverState.SetWindowPos(anim.r2x, anim.r2ey, anim.w2, anim.h2)
         SetTimer anim.tick, 0
+        ToolbarTransitionAnim := 0
     }
+}
+
+; ---------------------------------------------------------------
+; 中止进行中的「选区→编辑」过渡动画：取消 10ms 步进定时器，并撤掉 row2 的整窗透明度
+; ---------------------------------------------------------------
+; 必须在销毁工具栏**之前**调用。过渡动画通过 WinSetTransparent 把 row2 变成**分层窗口**，
+; 分层窗口在动画途中被 Destroy 偶发与窗口消息处理死锁（与 test_pin_resize.ahk 记录的光标
+; 悬停死锁同属一类）；用户在动画播放期（约 160ms）内 Esc 取消同样会命中。幂等。
+_ToolbarTransitionStop() {
+    global ToolbarTransitionAnim
+    if !IsObject(ToolbarTransitionAnim)
+        return
+    try SetTimer ToolbarTransitionAnim.tick, 0
+    try WinSetTransparent "Off", "ahk_id " ToolbarTransitionAnim.r2.Hwnd
+    ToolbarTransitionAnim := 0
 }
 
 ; 选区 → 编辑过渡：row1 已在选区阶段持久存在，这里只补行2、切阶段、把锚点从「选区矩形」

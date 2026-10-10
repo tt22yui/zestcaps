@@ -27,6 +27,7 @@ SetTimer(Watchdog, -15000)
 Watchdog() {
     _Cleanup()
     try FileAppend "TIMEOUT 看门狗触发`n", A_Temp "\_tmp_toolbar_promote.txt"
+    try FileAppend "TIMEOUT 看门狗触发`n", "*"   ; 同步回显到 stdout，聚合器/CI 才能看到超时原因
     ExitApp 1   ; 超时按失败计（非零退出，聚合器/CI 可见）
 }
 
@@ -44,6 +45,7 @@ Check(cond, label) {
 ; 兜底清理：销毁 row1/row2 工具栏与假编辑窗，并清空全局引用
 _Cleanup() {
     global EditorToolbar, EditorColorToolbar, ToolbarHoverActive, gEd
+    _ToolbarTransitionStop()   ; 先中止过渡动画：row2 分层中，动画途中 Destroy 偶发死锁
     if IsObject(EditorToolbar) && IsObject(EditorToolbar.HoverState)
         try EditorToolbar.HoverState.ClearTransient()
     if IsObject(EditorToolbar)

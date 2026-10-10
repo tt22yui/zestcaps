@@ -35,6 +35,7 @@ EditorCloseOverlays() {
     global ToolbarHoverActive, ToolbarHoverAux
     global EditorDragging
     SetTimer EditorDragTick, 0
+    _ToolbarTransitionStop()  ; 先中止过渡动画：row2 分层中，动画途中 Destroy 偶发死锁
     if EditorToolbar {
         ; 工具栏销毁后悬停分发不再转发到其状态实例（防止 ToolbarHoverActive 悬空引用）
         if IsObject(EditorToolbar.HoverState) && ToolbarHoverActive = EditorToolbar.HoverState
