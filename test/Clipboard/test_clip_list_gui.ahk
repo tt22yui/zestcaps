@@ -63,6 +63,7 @@ ClipTestOnError(thrown, mode) {
     try {
         FileAppend "ERROR " thrown.Message " @ " what " (line=" thrown.Line ", file=" thrown.File ", mode=" mode ")`n", resultFile
     }
+    try FileAppend "ERROR " thrown.Message " @ " what " (line=" thrown.Line ", file=" thrown.File ", mode=" mode ")`n", "*"   ; 同步回显到 stdout
     ExitApp 1
 }
 
@@ -72,6 +73,7 @@ Watchdog() {
     global resultFile
     try {
         FileAppend "TIMEOUT 看门狗触发`n", resultFile
+        try FileAppend "TIMEOUT 看门狗触发`n", "*"   ; 同步回显到 stdout，聚合器/CI 才能看到超时原因
     }
     ExitApp 1   ; 超时按失败计（非零退出，聚合器 / CI 可见）
 }
@@ -103,17 +105,27 @@ EnsureOpen() {
     return ClipGui ? ClipGui.Hwnd : 0
 }
 
-; 「失焦即关」有两条路，测试里要成对摘除 / 接回：
+; 「失焦即关」有三条路，测试里要成对摘除 / 接回：
 ;   · 0x0008 WM_KILLFOCUS（焦点在浮窗窗口本身时）
 ;   · 0x0006 WM_ACTIVATE(WA_INACTIVE)（顶层窗口一律收到，与焦点在哪个子控件无关）
-; 只摘一条的话，环境里别的窗口偶发抢激活仍会把浮窗关掉，无关断言随机失败。
+;   · Edit 控件的 LoseFocus 事件（编辑态焦点在子 Edit 上时的**真实**失焦路径，见 ListUI.ahk ClipEditOnLoseFocus）
+; 只摘前两条的话，环境里焦点偶发漂移仍会让第三条把浮窗关掉 —— 编辑态断言跑到一半
+;   ClipEditBtnBack 变 0、浮窗消失，表现为随机假失败（沙箱里真机光标/桌面更容易触发）。
+;   ⚠️ 第三条挂在**每次 ClipListOpen 新建的 Edit 控件**上，摘掉后任何一次 ClipListOpen 都会重新登记，
+;     故 MuteFocusClose 必须在 ClipListOpen 之后调用（EnsureOpen 正是这个顺序）。
 MuteFocusClose() {
+    global ClipEditBox
     OnMessage(0x0008, ClipListOnLostFocus, 0)
     OnMessage(0x0006, ClipListOnActivate, 0)
+    if ClipEditBox
+        ClipEditBox.OnEvent("LoseFocus", ClipEditOnLoseFocus, 0)
 }
 RestoreFocusClose() {
+    global ClipEditBox
     OnMessage(0x0008, ClipListOnLostFocus)
     OnMessage(0x0006, ClipListOnActivate)
+    if ClipEditBox
+        ClipEditBox.OnEvent("LoseFocus", ClipEditOnLoseFocus)
 }
 
 ; 取浮窗的全部控件对象：AHK v2 的 Gui 对象没有 GetControls()，
@@ -1116,8 +1128,10 @@ RunChecks() {
     ;     可能仍看到**旧的**焦点窗口（= 浮窗的 Edit，被当成「自己人」而不关）—— 实测偶发假失败；
     ;     真实激活转移时系统会先把焦点置空，回调里 GetFocus 为空，这条路才是确定的。
     ClipListOpen()
-    MuteFocusClose()    ; 本用例只验控件事件那条路，先摘掉消息钩子
+    MuteFocusClose()    ; 先摘掉两条消息钩子
     ClipListEnterEdit(1)
+    ; MuteFocusClose 现在连控件事件（第三条路）一并摘掉，而本用例要验的正是它 —— 单独接回来
+    ClipEditBox.OnEvent("LoseFocus", ClipEditOnLoseFocus)
     Check(ClipEditing, "控件事件用例：应已进入编辑态")
     Check(ClipGui ? true : false, "进入编辑态（焦点交给子 Edit）不应关闭浮窗")
     Check(DllCall("GetFocus", "ptr") = ClipEditBox.Hwnd,
@@ -1141,6 +1155,8 @@ RunChecks() {
     ClipListOpen()
     MuteFocusClose()
     ClipListEnterEdit(1)
+    ; 同 ④：MuteFocusClose 连控件事件一并摘了，本用例要验「退编辑态时控件事件不误关」——接回来
+    ClipEditBox.OnEvent("LoseFocus", ClipEditOnLoseFocus)
     Check(ClipEditing, "焦点归还用例：应已进入编辑态")
     ClipEditLeave()
     Check(ClipGui ? true : false, "退出编辑态不应关掉浮窗")
