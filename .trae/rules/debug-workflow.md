@@ -60,6 +60,19 @@ ExitApp YunitJUnit.Last.tests.fail ? 1 : 0
   - 若脚本卡死在窗口操作（如 WinSetRegion/DllCall 挂起），看门狗必须仍能触发恢复屏幕。
   - 测试完成后立即销毁窗口并退出，不留残留。
   - 全屏窗口/遮罩蒙版场景下看门狗为强制要求（防止全屏被蒙住导致用户无法操作）。
+- 需要**不打扰当前桌面**地跑 GUI 套件（`test/run_gui_tests.ahk`）时，可用 Windows Sandbox 隔离运行：
+  `powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1`
+  （仓库只读映射进沙箱 `C:\src`、本机 AutoHotkey 只读映射 `C:\AHK`、结果回传到 `%TEMP%\zestcaps_sandbox`，跑完自动关窗；
+  沙箱窗口**出现即被切到最小化**在后台跑（Windows Sandbox 无 headless 启动方式，`-NoMinimize` 可关掉最小化）；
+  需专业版/企业版并启用「Windows 沙盒」功能；`.wsb` 由运行器按本机实际路径生成，不提交机器相关路径）。
+- 沙箱内 `sandbox_bootstrap.cmd` 在 GUI 套件前**常驻**启动 `park_cursor.ahk`（定时把 guest 光标钉在左上角）：
+  Windows Sandbox 会持续把宿主鼠标位置同步进 guest，一次性归零会中途失效；光标悬停在新建/重绘的窗口上会与
+  窗口消息处理死锁（见 `test_pin_resize.ahk` 注释与 `lessons-learned.md` 对应条目）。
+- 运行器默认在**整轮失败时自动重试一次**（GUI 套件里有已知偶发竞态；`-NoRetry` 关掉）。失败那轮的产物会被归档到
+  outbox 同级的 `%TEMP%\zestcaps_sandbox_attempt1\`，便于与重试后的结果对比复盘。
+- 沙箱跑失败时排查：聚合器只回显 `>>> FAIL: <用例>` 一行，**逐条 `PASS/FAIL #n` 的细节在每个用例自己的结果文件里**。
+  运行器已把 guest 的 `%TEMP%\_tmp_*.txt` 收集到 `%TEMP%\zestcaps_sandbox\tmpfiles\`，沙箱关闭后仍可在宿主侧查看
+  （例如 `_tmp_clip_list_gui.txt` 最后一行的 `DONE failCount=N` 与它前面的 `FAIL #n <标签>`）。
 
 ## 产物清理
 
