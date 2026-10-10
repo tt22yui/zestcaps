@@ -93,14 +93,23 @@ ClipColor(name) {
     return pal.Has(name) ? pal[name] : "FF00FF"
 }
 
+; ----- 帧间隔有个硬约束（实测，见 .trae\rules\lessons-learned.md）-----
+; SetTimer 的真实最小间隔 ≈ 15.6ms（系统时钟节拍）：请求 1 / 5 / 10 / 15ms 实测都落在 ≈15.5ms，
+; 而 16ms 会跨到下一个节拍变成 ≈23.4ms、20 / 30ms 变成 ≈31ms。**帧间隔一律写 15，别写 16**：
+; 差 1ms 就让整段动画慢一半。下面的「时长」都按 ≈15.6ms/帧 估（不是按标称值乘）。
+
 ; ----- 进出编辑态的过渡（窗口形变补间 + 新态淡入，见 ClipTransitionStart）-----
 CLIP_TRANS_FRAMES := 8       ; 补间帧数
-CLIP_TRANS_MS     := 16      ; 每帧间隔（毫秒）：8 × 16 ≈ 130ms
+CLIP_TRANS_MS     := 16      ; 每帧间隔（毫秒）：⚠️ 16ms 跨节拍 → 实际 ≈23.4ms，8 帧 ≈190ms（既有观感，不动）
 CLIP_TRANS_ALPHA  := 128     ; 过渡起始透明度（0~255）：先把新态压暗再涨回不透明，掩掉内容硬切
 
 ; ----- 置顶 / 取消置顶的重排滑动（见 ClipPinToggleAnimated）-----
-CLIP_REORDER_FRAMES := 12    ; 补间帧数（帧多则每帧位移小，观感更连续）
-CLIP_REORDER_MS     := 15    ; 每帧间隔（毫秒）：12 × 15 ≈ 180ms
+CLIP_REORDER_FRAMES := 16    ; 补间帧数：16 × ≈15.6ms ≈ 250ms（「移动」类过渡的常见时长）
+CLIP_REORDER_MS     := 15    ; 每帧间隔（毫秒）
+; 曲线用缓入缓出，而不是原先的缓出（outQuad）。实测抓帧对比：outQuad 起步一帧就吃掉 16% 的行程
+; （满行程 288px 时首帧跳 46px）、末几帧又几乎不动 —— 观感是「窜出去 → 蹭到位」，正是「不够丝滑」
+; 的主因；inOutQuad 首末都轻、中段快（同行程峰值 ≈34px/帧），整段连续。
+CLIP_REORDER_EASE   := "inOutQuad"
 
 ; ----- 空闲自动关闭（防假死兜底，见文件头部说明）-----
 ; 连续这么多毫秒没有任何交互就自动关掉浮窗。编辑态**同样**按空闲关闭：内容实时落库，
@@ -168,8 +177,8 @@ ClipAnchorY   := 0
 ClipIdleSince := 0            ; 最后一次交互的时刻（A_TickCount；空闲超时按它判，见 ClipIdleCheck）
 ClipLastRect  := 0            ; 最近一次定位的窗口矩形（逻辑像素，与 Gui.Move 同一套）：过渡补间的起点
 ClipTweenFrom := 0            ; 非 0 = 下一次定位要从这个矩形补间过去（进 / 退编辑态时置上）
-ClipTrans     := 0            ; 正在跑的过渡状态（0 = 没有；见 ClipTransitionStart）
-ClipReorder   := 0            ; 正在跑的置顶重排滑动（0 = 没有；见 ClipReorderStart）
+ClipTrans     := 0            ; 正在跑的过渡状态 {from, to, tween}（0 = 没有；见 ClipTransitionStart）
+ClipReorder   := 0            ; 正在跑的置顶重排滑动 {targets, tween}（0 = 没有；见 ClipReorderStart）
 ClipBackColor := ""           ; 当前窗口底色名（列表态 surface / 编辑态 bg）：避免重复设置触发整窗重画
 
 ; ------------------------------------------------------------------
@@ -876,8 +885,8 @@ ClipListPosition(mx := "auto", my := "auto") {
     target := {x: p.x, y: p.y, w: CLIP_WIN_W, h: h}
     if ClipTrans {
         ; 过渡进行中又有渲染（数据层回调等）：只改目标，绝不中途硬跳 —— 否则动画白做还闪一下
-        ClipTrans.tx := target.x, ClipTrans.ty := target.y
-        ClipTrans.tw := target.w, ClipTrans.th := target.h
+        ClipTrans.to.x := target.x, ClipTrans.to.y := target.y
+        ClipTrans.to.w := target.w, ClipTrans.to.h := target.h
     } else {
         ClipGui.Move(target.x, target.y, target.w, target.h)
         ClipFrameLayout(target.w, target.h)
@@ -919,28 +928,28 @@ ClipTransitionStart(from, to) {
     ClipTransitionAbort()           ; 上一段没跑完：直接接管
     ; 不能先「落到旧终态」再起新补间 —— 那一帧会把窗口弹到旧目标再拉回来，看着就是闪一下。
     ;   调用方给的 from 就是**当前在屏上**的矩形（ClipLastRect 逐帧更新），接着走即可。
-    ClipTrans := {sx: from.x, sy: from.y, sw: from.w, sh: from.h
-        , tx: to.x, ty: to.y, tw: to.w, th: to.h, step: 0, total: CLIP_TRANS_FRAMES}
+    ClipTrans := {from: {x: from.x, y: from.y, w: from.w, h: from.h}
+        , to: {x: to.x, y: to.y, w: to.w, h: to.h}}
     ClipLastRect := {x: from.x, y: from.y, w: from.w, h: from.h}
     ; 压暗到起始透明度：内容硬切就发生在这一帧上（先压暗、后换内容，用户看不到「切」本身）
     try WinSetTransparent CLIP_TRANS_ALPHA, "ahk_id " ClipGui.Hwnd
-    SetTimer ClipTransitionTick, CLIP_TRANS_MS
+    ClipTrans.tween := AnimTweenNew({total: CLIP_TRANS_FRAMES, step: CLIP_TRANS_MS
+        , ease: "outQuad", tick: ClipTransitionFrame, done: ClipTransitionFinish})
+    AnimTweenRun(ClipTrans.tween)
 }
 
-ClipTransitionTick() {
+; 每帧：几何走缓出（e）、透明度走线性（t）—— 两套曲线各管各的，观感是「先亮起来、再落定」
+ClipTransitionFrame(tw, t, e) {
     global ClipTrans, ClipGui, ClipLastRect, CLIP_TRANS_ALPHA
-    t := ClipTrans
-    if !t || !ClipGui {
+    src := ClipTrans ? ClipTrans.from : 0
+    dst := ClipTrans ? ClipTrans.to : 0
+    if !src || !ClipGui {
         ClipTransitionFinish()
         return
     }
-    t.step += 1
-    f := t.step / t.total
-    e := 1 - (1 - f) ** 2                     ; 缓出：起步快、收尾软（尺寸类补间的常规选择）
-    x := Round(t.sx + (t.tx - t.sx) * e), y := Round(t.sy + (t.ty - t.sy) * e)
-    w := Round(t.sw + (t.tw - t.sw) * e), h := Round(t.sh + (t.th - t.sh) * e)
-    ; 透明度线性涨回：与尺寸分开取曲线，观感是「先亮起来、再落定」
-    a := Round(CLIP_TRANS_ALPHA + (255 - CLIP_TRANS_ALPHA) * f)
+    x := Round(AnimLerp(src.x, dst.x, e)), y := Round(AnimLerp(src.y, dst.y, e))
+    w := Round(AnimLerp(src.w, dst.w, e)), h := Round(AnimLerp(src.h, dst.h, e))
+    a := Round(AnimLerp(CLIP_TRANS_ALPHA, 255, t))
     try {
         ClipGui.Move(x, y, w, h)
         ClipFrameLayout(w, h)
@@ -950,8 +959,6 @@ ClipTransitionTick() {
         return
     }
     ClipLastRect := {x: x, y: y, w: w, h: h}
-    if t.step >= t.total
-        ClipTransitionFinish()
 }
 
 ; 收尾：撤定时器、落到终态、恢复不透明。幂等（没有过渡时是空操作），故关窗 / 再切换都能直接调
@@ -959,15 +966,16 @@ ClipTransitionFinish() {
     global ClipTrans, ClipGui, ClipLastRect
     t := ClipTrans
     ClipTrans := 0
-    SetTimer ClipTransitionTick, 0
+    if t
+        AnimTweenStop(t.tween)
     if !t
         return
-    ClipLastRect := {x: t.tx, y: t.ty, w: t.tw, h: t.th}
+    ClipLastRect := {x: t.to.x, y: t.to.y, w: t.to.w, h: t.to.h}
     if !ClipGui
         return
-    ; 两步都吞异常：收尾路径可能在窗口刚被销毁 / 正在销毁时走到
-    try ClipGui.Move(t.tx, t.ty, t.tw, t.th)
-    try ClipFrameLayout(t.tw, t.th)
+    ; 三步都吞异常：收尾路径可能在窗口刚被销毁 / 正在销毁时走到
+    try ClipGui.Move(t.to.x, t.to.y, t.to.w, t.to.h)
+    try ClipFrameLayout(t.to.w, t.to.h)
     try WinSetTransparent "Off", "ahk_id " ClipGui.Hwnd
 }
 
@@ -976,9 +984,10 @@ ClipTransitionFinish() {
 ;   的首次定位走补间（从 (0,0) 飞进来），必须在会话边界上一起清掉
 ClipTransitionAbort() {
     global ClipTrans, ClipTweenFrom
+    if ClipTrans
+        AnimTweenStop(ClipTrans.tween)
     ClipTrans := 0
     ClipTweenFrom := 0
-    SetTimer ClipTransitionTick, 0
 }
 
 ; ------------------------------------------------------------------
@@ -990,6 +999,9 @@ ClipTransitionAbort() {
 ; 不在这里做的情况：编辑态没有列表行、控件尚未建好（窗口期），都直接走数据层（其内部会渲染）。
 ; ⚠️ 滑动期间任何一次普通渲染都会先 ClipReorderSettle 收尾（见 ClipListRender 开头），
 ;   否则会把内容重挂到停在半路的控件上（位置与内容对不上）。
+; ⚠️ 被搬动的那一行在滑动前会被提到**所有行之上**（见 ClipRaiseRowZ）：行是一个个不透明子控件、
+;   z 序按槽位固定，点下面某行置顶时它正好在最底层，否则会一路从别的行**下面**钻过去、每穿过一行
+;   就被切掉半个字（实测抓帧：两行的序号/文字在同一个 32px 行带里互相压住）。
 ; ------------------------------------------------------------------
 ClipPinToggleAnimated(row) {
     global ClipGui, ClipBuilt, ClipEditing, ClipScroll, ClipReorder
@@ -1048,31 +1060,86 @@ ClipReorderTargets(before) {
 ; 起一段滑动补间：targets[i] = 第 i 个槽位的内容重排后应去的槽位（1 起始）
 ClipReorderStart(targets) {
     global ClipReorder
-    global CLIP_REORDER_FRAMES, CLIP_REORDER_MS
+    global CLIP_REORDER_FRAMES, CLIP_REORDER_MS, CLIP_REORDER_EASE
     moving := false
-    for i, tgt in targets
-        if (tgt != i) {
+    carried := 1, travel := 0
+    for i, tgt in targets {
+        d := Abs(tgt - i)
+        if (d > 0)
             moving := true
-            break
+        if (d > travel) {                 ; 行程最长的那个槽位就是「被搬动的那一行」（置顶 / 取消置顶各只一个）
+            travel := d
+            carried := i
         }
+    }
     if !moving {                          ; 顺序没变：不需要动画，直接渲染
         ClipListRender()
         return
     }
-    ClipReorder := {targets: targets, step: 0, total: CLIP_REORDER_FRAMES}
-    SetTimer ClipReorderTick, CLIP_REORDER_MS
+    ClipReorder := {targets: targets}
+    ClipReorder.tween := AnimTweenNew({total: CLIP_REORDER_FRAMES, step: CLIP_REORDER_MS
+        , ease: CLIP_REORDER_EASE, tick: ClipReorderFrame, done: ClipReorderSettle})
+    ClipRaiseRowZ(carried)                ; 先提层再起动画：第一帧就是「卡片在上层」的样子
+    AnimTweenRun(ClipReorder.tween)
 }
 
-ClipReorderTick() {
-    global ClipReorder, ClipRows, CLIP_ROW_H
-    t := ClipReorder
-    if !t
+; 把某个槽位的 4 个控件提到**所有行之上**（四根外框线若本就在行之上，则仍留在它们之下）。
+; 静止时行与行不重叠、z 序无意义；只有滑动穿越才看得见，故只在起滑动时提一次，落定**不用**还原：
+;   · 静止的各行 y 互不重叠 → 谁高谁低不影响显示，也不影响命中测试（点到的仍是那一行自己的控件）；
+;   · 下一次滑动会把自己那一行提到「四根外框线之下、其余行之上」，仍然压住上一次提起来的行。
+ClipRaiseRowZ(slot) {
+    global ClipRows
+    if (!IsObject(ClipRows) || slot < 1 || slot > ClipRows.Length)
         return
-    t.step += 1
-    f := t.step / t.total
-    e := 1 - (1 - f) ** 2                 ; 缓出：起步快、收尾软（与窗口形变补间同一条曲线）
+    ref := ClipZRefAboveRows()
+    SWP := 0x0001 | 0x0002 | 0x0010      ; NOSIZE | NOMOVE | NOACTIVATE
+    c := ClipRows[slot]
     try {
-        for i, tgt in t.targets {
+        for ctrl in [c.bg, c.pin, c.plain, c.edit]
+            DllCall("SetWindowPos", "ptr", ctrl.Hwnd, "ptr", ref, "int", 0, "int", 0, "int", 0, "int", 0, "uint", SWP)
+    }
+}
+
+; 见 ClipRaiseRowZ：返回「插在它后面 = 仍在四根外框线之下、但在所有行之上」的参考窗口（0 = 提到最上层）。
+; 不去赌 AHK 的子控件 z 序约定（仓库里踩过坑，见 lessons-learned），而是直接问系统当前谁在上层：
+; 沿子窗口链从最上层往下走，只要还是外框线就记下、碰到非外框线就停 —— 记下的最后一根就是「最低那根外框线」。
+; 若最上层子窗口根本不是外框线（说明外框线本就不在行之上），退回 HWND_TOP：
+; 两种情况都保持外框线原有的可见性，不会因为一次滑动凭空多出一圈边框。
+ClipZRefAboveRows() {
+    global ClipGui, ClipFrame
+    if (!ClipGui || !IsObject(ClipFrame))
+        return 0
+    GW_CHILD := 5, GW_HWNDNEXT := 2
+    isFrame := Map()
+    for f in ClipFrame
+        if f
+            isFrame[f.Hwnd] := true
+    h := DllCall("GetWindow", "ptr", ClipGui.Hwnd, "uint", GW_CHILD, "ptr")   ; 最上层子窗口
+    ref := 0
+    while (h && isFrame.Has(h)) {
+        ref := h
+        h := DllCall("GetWindow", "ptr", h, "uint", GW_HWNDNEXT, "ptr")       ; 往下走一层
+    }
+    return ref
+}
+
+; 推一帧：定时器（见 Common\Anim.ahk）与测试手工推帧共用 AnimTweenStep 这**一条**推进路径。
+;   测试为去掉时序依赖而直接调本函数（见 test\Clipboard\test_clip_list_gui.ahk）；
+;   落定后 ClipReorder 归 0，再调是空操作。
+ClipReorderTick() {
+    global ClipReorder
+    if ClipReorder
+        AnimTweenStep(ClipReorder.tween)
+}
+
+; 每帧：只动**位置**（内容等落定后由 ClipReorderSettle 统一重挂，避免滑到一半就换脸）
+ClipReorderFrame(tw, t, e) {
+    global ClipReorder, ClipRows, CLIP_ROW_H
+    st := ClipReorder
+    if !st
+        return
+    try {
+        for i, tgt in st.targets {
             if (tgt = i)
                 continue
             ; 起点 = 规范行位（i-1），终点 = 目标槽位（tgt-1）；Move 用的逻辑坐标与建控件时同一套
@@ -1085,21 +1152,18 @@ ClipReorderTick() {
         }
     } catch {
         ClipReorderSettle()               ; 窗口被别的路径销毁：静默收尾，别让定时器反复报错
-        return
     }
-    if t.step >= t.total
-        ClipReorderSettle()
 }
 
 ; 收尾：控件归回规范行位 + 按新顺序重挂内容。两步在同一执行步内完成（不返回消息循环），故不闪。
 ; 归位后每个 y 上显示的仍是同一条（补间终点就是它该在的位置），所以「归位 + 重挂」看着是静止的。
-; 幂等（没有滑动时是空操作），故 ClipListRender / 滑动起点 / Tick 收尾都能直接调。
+; 幂等（没有滑动时是空操作），故 ClipListRender / 滑动起点 / 推帧收尾都能直接调。
 ClipReorderSettle() {
     global ClipReorder
     if !ClipReorder
         return
+    AnimTweenStop(ClipReorder.tween)
     ClipReorder := 0
-    SetTimer ClipReorderTick, 0
     ClipRestoreRowPositions()
     ClipListRender()
 }
@@ -1107,8 +1171,9 @@ ClipReorderSettle() {
 ; 关窗专用：只撤定时器与状态，**不动控件**（窗口马上销毁，此时移动只会闪一下）
 ClipReorderAbort() {
     global ClipReorder
+    if ClipReorder
+        AnimTweenStop(ClipReorder.tween)
     ClipReorder := 0
-    SetTimer ClipReorderTick, 0
 }
 
 ; 把每个槽位的四个控件挪回规范行位（内容由随后的 ClipListRender 重挂）

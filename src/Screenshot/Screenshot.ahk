@@ -18,6 +18,7 @@
 ; ==================================================================
 
 #Include "..\Common\Gdip_All_v2.ahk"
+#Include "..\Common\Anim.ahk"       ; 补间与缓动（工具栏「选区→编辑」过渡；与剪贴板浮窗形变 / 重排同一来源）
 #Include "Common\Overlay.ahk"    ; 覆盖层共享组件（全屏挖洞蒙版 + 4 条边框），选区/编辑器/钉屏三阶段复用
 #Include "Common\ToolbarUI.ahk"  ; 工具栏通用组件（色块/扁平按钮/悬停），Editor 与选区工具栏共用
 #Include "Editor.ahk"

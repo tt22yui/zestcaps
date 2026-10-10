@@ -420,11 +420,14 @@ RunChecks() {
     Check(IsObject(ClipReorder), "点击置顶应起滑动补间")
     Check(RowRawText(ClipGui, 3) = "  3. 第一条",
         "补间期间不应瞬移换序（屏幕上仍是旧顺序），实际 [" RowRawText(ClipGui, 3) "]")
-    ClipReorderTick()                           ; 手工推一帧
+    ; 缓动是 inOutQuad（缓入缓出）：首帧位移不足 1px（会被 Round 吃掉），故推几帧再看 —— 断言的是
+    ; 「往上带了、又没到位」，不依赖具体曲线。
+    Loop 3                                      ; 手工推帧（约 47ms 处，位移已明显）
+        ClipReorderTick()
     y3Mid := CtrlRelY(ClipRows[3].bg)
     Check(y3Mid < y3Before, "补间应把置顶行往上带（前 " y3Before " 后 " y3Mid "）")
-    Check(y3Mid > 0, "一帧后不应直接到位（应为中途态，实际 y=" y3Mid "）")
-    Loop 20                                     ; 推进到结束（收尾后再调是空操作）
+    Check(y3Mid > 0, "几帧后不应直接到位（应为中途态，实际 y=" y3Mid "）")
+    Loop 40                                     ; 推进到结束（帧数 16；收尾后再调是空操作）
         ClipReorderTick()
     Check(ClipReorder = 0, "补间跑完应自行收尾")
     Check(ClipGetTextByDisplay(1) = "第一条" && ClipIsPinnedByDisplay(1), "收尾后置顶项应排到第 1 位")

@@ -7,6 +7,12 @@
 ; 分层窗口，分层窗口在动画途中被 Destroy 偶发死锁。
 global ToolbarTransitionAnim := 0
 
+; 过渡参数（补间按帧推进，见 Common\Anim.ahk）：帧数 × 每帧毫秒。
+; ⚠️ 每帧毫秒写 15：SetTimer 的真实最小间隔 ≈15.6ms（系统时钟节拍），写 16 会跨节拍变 ≈23.4ms。
+;   10 帧 × ≈15.6ms ≈ 156ms，对齐改造前「按实际耗时 160ms」的墙钟时长。
+TOOLBAR_TRANS_FRAMES := 10
+TOOLBAR_TRANS_MS     := 15
+
 ; ------------------------------------------------------------------
 ; 悬浮工具栏（置于编辑窗下方）
 ; ------------------------------------------------------------------
@@ -193,54 +199,51 @@ ShowToolbarRowsAnimated() {
     _ToolbarTransitionRun({r1: EditorToolbar, r2: EditorColorToolbar
         , sx: sx, sy: sy, fx: fx, fy: fy
         , w1: EditorToolbarW, h1: EditorToolbarH, w2: EditorColorToolbarW, h2: EditorColorToolbarH
-        , r2x: cx, r2sy: r2StartY, r2ey: cy, dur: 160})
+        , r2x: cx, r2sy: r2StartY, r2ey: cy})
 }
 
 ; ---------------------------------------------------------------
-; 编排过渡动画：10ms 步进，ease-out（Cubic）；row1 平移插值到目标位，row2 展开 + 透明度渐升
+; 编排过渡动画：ease-out（Cubic）；row1 平移插值到目标位，row2 展开 + 透明度渐升
+; （按帧推进，见 Common\Anim.ahk；推满帧后走 _ToolbarTransitionDone）
 ; ---------------------------------------------------------------
 _ToolbarTransitionRun(anim) {
     global ToolbarTransitionAnim
-    anim.elapsed := 0
-    anim.then := A_TickCount
-    anim.tick := _ToolbarTransitionTick.Bind(anim)
     ToolbarTransitionAnim := anim
-    SetTimer anim.tick, 10
+    anim.tween := AnimTweenNew({total: TOOLBAR_TRANS_FRAMES, step: TOOLBAR_TRANS_MS
+        , ease: "outCubic", tick: _ToolbarTransitionFrame, done: _ToolbarTransitionDone})
+    AnimTweenRun(anim.tween)
 }
 
-_ToolbarTransitionTick(anim) {
+; 每帧：row1 平移 + row2 展开（都用缓出后的 e）；row2 透明度随 e 渐升
+_ToolbarTransitionFrame(tw, t, e) {
     global ToolbarTransitionAnim
+    a := ToolbarTransitionAnim
     ; 窗口可能已中途销毁（用户取消/切换）：安全终止
-    if !WinExist("ahk_id " anim.r1.Hwnd) || !WinExist("ahk_id " anim.r2.Hwnd) {
-        SetTimer anim.tick, 0
-        ToolbarTransitionAnim := 0
+    if !a || !WinExist("ahk_id " a.r1.Hwnd) || !WinExist("ahk_id " a.r2.Hwnd) {
+        _ToolbarTransitionStop()
         return
     }
-    now := A_TickCount
-    anim.elapsed += now - anim.then
-    anim.then := now
-    t := Min(1, anim.elapsed / anim.dur)
-    e := 1 - (1 - t) ** 3            ; easeOutCubic
-    r1x := anim.sx + (anim.fx - anim.sx) * e
-    r1y := anim.sy + (anim.fy - anim.sy) * e
-    r2y := anim.r2sy + (anim.r2ey - anim.r2sy) * e
-    anim.r1.Move(Round(r1x), Round(r1y))
-    anim.r2.Move(anim.r2x, Round(r2y))
-    try WinSetTransparent Round(255 * e), "ahk_id " anim.r2.Hwnd
-    if t >= 1 {
-        try WinSetTransparent "Off", "ahk_id " anim.r2.Hwnd
-        ; 动画落地：同步悬停命中测试的窗口坐标缓存（与 ToolbarPlaceUnder 一致）
-        if IsObject(anim.r1.HoverState)
-            anim.r1.HoverState.SetWindowPos(anim.fx, anim.fy, anim.w1, anim.h1)
-        if IsObject(anim.r2.HoverState)
-            anim.r2.HoverState.SetWindowPos(anim.r2x, anim.r2ey, anim.w2, anim.h2)
-        SetTimer anim.tick, 0
-        ToolbarTransitionAnim := 0
-    }
+    a.r1.Move(Round(AnimLerp(a.sx, a.fx, e)), Round(AnimLerp(a.sy, a.fy, e)))
+    a.r2.Move(a.r2x, Round(AnimLerp(a.r2sy, a.r2ey, e)))
+    try WinSetTransparent Round(255 * e), "ahk_id " a.r2.Hwnd
+}
+
+; 落地：撤掉 row2 整窗透明度，并同步悬停命中测试的窗口坐标缓存（与 ToolbarPlaceUnder 一致）
+_ToolbarTransitionDone() {
+    global ToolbarTransitionAnim
+    a := ToolbarTransitionAnim
+    if !a
+        return
+    try WinSetTransparent "Off", "ahk_id " a.r2.Hwnd
+    if IsObject(a.r1.HoverState)
+        a.r1.HoverState.SetWindowPos(a.fx, a.fy, a.w1, a.h1)
+    if IsObject(a.r2.HoverState)
+        a.r2.HoverState.SetWindowPos(a.r2x, a.r2ey, a.w2, a.h2)
+    ToolbarTransitionAnim := 0
 }
 
 ; ---------------------------------------------------------------
-; 中止进行中的「选区→编辑」过渡动画：取消 10ms 步进定时器，并撤掉 row2 的整窗透明度
+; 中止进行中的「选区→编辑」过渡动画：取消补间定时器，并撤掉 row2 的整窗透明度
 ; ---------------------------------------------------------------
 ; 必须在销毁工具栏**之前**调用。过渡动画通过 WinSetTransparent 把 row2 变成**分层窗口**，
 ; 分层窗口在动画途中被 Destroy 偶发与窗口消息处理死锁（与 test_pin_resize.ahk 记录的光标
@@ -249,8 +252,9 @@ _ToolbarTransitionStop() {
     global ToolbarTransitionAnim
     if !IsObject(ToolbarTransitionAnim)
         return
-    try SetTimer ToolbarTransitionAnim.tick, 0
-    try WinSetTransparent "Off", "ahk_id " ToolbarTransitionAnim.r2.Hwnd
+    a := ToolbarTransitionAnim
+    try AnimTweenStop(a.tween)
+    try WinSetTransparent "Off", "ahk_id " a.r2.Hwnd
     ToolbarTransitionAnim := 0
 }
 

@@ -13,6 +13,7 @@
 ; 注册的全部单测脚本（按依赖顺序排列；路径相对本文件所在目录）
 tests := [
     "Common\test_unit_theme.ahk",
+    "Common\test_unit_anim.ahk",
     "Config\test_unit_config.ahk",
     "DebugLog\test_unit_debuglog.ahk",
     "Hotkeys\test_unit_hotkeys.ahk",
