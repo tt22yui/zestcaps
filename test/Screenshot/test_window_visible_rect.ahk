@@ -25,6 +25,7 @@ Watchdog() {
     global gv
     try gv.Destroy()
     try FileAppend "TIMEOUT 看门狗触发`n", resultFile
+    try FileAppend "TIMEOUT 看门狗触发`n", "*"   ; 同步回显到 stdout，聚合器/CI 才能看到超时原因
     ExitApp 1
 }
 

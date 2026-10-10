@@ -8,6 +8,8 @@
 ;   - 本文件：会创建真实窗口的 GUI/交互回归测试（需要可交互桌面，本地跑，CI 默认不跑）。
 ;
 ; 前置要求：每个 GUI 测试必须自带看门狗（超时自杀），否则本运行器会一起挂住。
+; 看门狗 / OnError 除写结果文件外，须同步 `FileAppend ..., "*"` 回显 TIMEOUT/ERROR，
+; 否则用例被杀时越过了末尾回显，本运行器只能看到退出码、看不到失败原因。
 ; 提示：运行期间屏幕上会短暂出现工具栏/蒙版/编辑窗/钉屏等窗口（每个用例约 1~3 秒）。
 ;
 ; 未纳入本套件（原因）：
@@ -58,21 +60,30 @@ for t in tests {
     total++
     script := A_ScriptDir "\" t
     logFile := A_Temp "\_tmp_gui_run_" A_Index ".log"
-    ; AHK RunWait 原生重定向：stdout+stderr 合并写入临时日志
-    code := RunWait(Format('"{1}" /ErrorStdOut "{2}" > "{3}" 2>&1', A_AhkPath, script, logFile), , "Hide")
+    ; 经 cmd(A_ComSpec) 重定向 stdout+stderr 合并写入临时日志。
+    ; 注意：AHK 的 Run/RunWait **不**经 shell 解释 `>`，直接写 `> log 2>&1` 会被当作脚本参数
+    ; 丢弃、logFile 根本不会生成（历史 bug：子进程输出从未被捕获）；必须显式套 cmd /c。
+    code := RunWait(Format('{1} /c ""{2}" /ErrorStdOut "{3}" > "{4}" 2>&1"'
+        , A_ComSpec, A_AhkPath, script, logFile), , "Hide")
     StdOut("==== " t " (exit=" code ") ====`n")
+    logDetail := false
     if FileExist(logFile) {
         ; 只回显失败/错误/汇总行，避免每个用例的 PASS 明细刷屏（需要明细时单跑该用例）
         content := FileRead(logFile)
         for line in StrSplit(content, "`n") {
-            if (line ~= "^(FAIL|ERROR|TIMEOUT|DONE)")
+            if (line ~= "^(FAIL|ERROR|TIMEOUT|DONE)") {
                 StdOut("  " line "`n")
+                logDetail := true
+            }
         }
         try FileDelete(logFile)
     }
     if code != 0 {
         failTotal++
         StdOut(">>> FAIL: " t "`n")
+        ; 兜底：未来若有用例忘记回显，也提示超时/异常可能，并指向结果文件
+        if !logDetail
+            StdOut("    无明细行：可能被看门狗超时杀死，或未回显结果（详见 %TEMP%\_tmp_*.txt）`n")
     }
 }
 StdOut(Format("==== 汇总: {1}/{2} 通过, {3} 失败 ====`n", total - failTotal, total, failTotal))

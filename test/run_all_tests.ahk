@@ -40,8 +40,10 @@ for t in tests {
     total++
     script := A_ScriptDir "\" t
     logFile := A_Temp "\_tmp_unit_run_" A_Index ".log"
-    ; AHK Run 原生重定向：stdout+stderr 合并写入临时日志，/ErrorStdOut 双保险
-    code := RunWait(Format('"{1}" /ErrorStdOut "{2}" > "{3}" 2>&1', A_AhkPath, script, logFile), , "Hide")
+    ; 经 cmd(A_ComSpec) 重定向 stdout+stderr 合并写入临时日志，/ErrorStdOut 双保险。
+    ; 注意：AHK Run/RunWait 不经 shell，直接写 `> log 2>&1` 不会生效、logFile 不生成。
+    code := RunWait(Format('{1} /c ""{2}" /ErrorStdOut "{3}" > "{4}" 2>&1"'
+        , A_ComSpec, A_AhkPath, script, logFile), , "Hide")
     StdOut("==== " t " (exit=" code ") ====`n")
     if FileExist(logFile) {
         content := FileRead(logFile)

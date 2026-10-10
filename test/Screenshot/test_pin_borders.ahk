@@ -27,6 +27,7 @@ SetTimer(Watchdog, -8000)
 Watchdog() {
     PinEscClose()
     try FileAppend "TIMEOUT 看门狗触发`n", A_Temp "\_tmp_pin_borders.txt"
+    try FileAppend "TIMEOUT 看门狗触发`n", "*"   ; 同步回显到 stdout，聚合器/CI 才能看到超时原因
     ExitApp 1
 }
 

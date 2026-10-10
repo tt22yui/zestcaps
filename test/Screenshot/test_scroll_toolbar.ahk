@@ -25,6 +25,7 @@ SetTimer(Watchdog, -15000)
 Watchdog() {
     _Cleanup()
     try FileAppend "TIMEOUT 看门狗触发`n", A_Temp "\_tmp_scroll_toolbar.txt"
+    try FileAppend "TIMEOUT 看门狗触发`n", "*"   ; 同步回显到 stdout，聚合器/CI 才能看到超时原因
     ExitApp 1   ; 超时按失败计（非零退出，聚合器/CI 可见）
 }
 

@@ -33,7 +33,9 @@ DEBUG_LOG_ENABLED := false
 OnError(TestOnError)
 TestOnError(Thrown, Mode) {
     global resultFile, hvGui
-    try FileAppend "ERROR: " (Thrown is Error ? Thrown.Message " @" Thrown.Line : String(Thrown)) "`n", resultFile
+    msg := Thrown is Error ? Thrown.Message " @" Thrown.Line : String(Thrown)
+    try FileAppend "ERROR: " msg "`n", resultFile
+    try FileAppend "ERROR: " msg "`n", "*"   ; 同步回显到 stdout，聚合器/CI 才能看到异常原因
     if IsObject(hvGui)
         try hvGui.Destroy()
     ExitApp 2
@@ -46,6 +48,7 @@ Watchdog() {
     if IsObject(hvGui)
         try hvGui.Destroy()
     try FileAppend "TIMEOUT 看门狗触发`n", resultFile
+    try FileAppend "TIMEOUT 看门狗触发`n", "*"   ; 同步回显到 stdout，聚合器/CI 才能看到超时原因
     ExitApp 1
 }
 

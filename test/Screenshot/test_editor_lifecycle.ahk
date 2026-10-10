@@ -36,7 +36,9 @@ DEBUG_LOG_ENABLED := false     ; 屏蔽日志写入，避免污染正式日志
 OnError(TestOnError)
 TestOnError(Thrown, Mode) {
     global resultFile
-    try FileAppend "ERROR: " (Thrown is Error ? Thrown.Message " @" Thrown.Line : String(Thrown)) "`n", resultFile
+    msg := Thrown is Error ? Thrown.Message " @" Thrown.Line : String(Thrown)
+    try FileAppend "ERROR: " msg "`n", resultFile
+    try FileAppend "ERROR: " msg "`n", "*"   ; 同步回显到 stdout，聚合器/CI 才能看到异常原因
     try PinEscClose()
     ExitApp 2
     return 1
@@ -50,6 +52,7 @@ Watchdog() {
     if IsObject(EditorGui)
         try EditorGui.Destroy()
     try FileAppend "TIMEOUT 看门狗触发`n", resultFile
+    try FileAppend "TIMEOUT 看门狗触发`n", "*"   ; 同步回显到 stdout，聚合器/CI 才能看到超时原因
     ExitApp 1
 }
 
