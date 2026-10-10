@@ -9,6 +9,7 @@
 ;     清空后**离开编辑态**才删除、按对象引用改写（行号漂移保护）、行号失效保护
 ;   - 键盘选中模型：↑ ↓ PgUp PgDn Home End 移动「选中项」本身（不是在滚动视图），
 ;     且选中项恒落在可见窗口内；滚轮只滚动视图并把选中项带到边界
+;   - 置顶重排的滑动过渡（点击路径）：补间期间不瞬移换序，落定后重挂新顺序并把控件归回规范行位
 ;   - 行内三个按钮与整行的「真实 Click 事件链路」（回归：Click 回调误写成 ByRef 形参）
 ;   - 失焦自动关闭：列表态与编辑态一样关（内容改过也关），但必须区分「焦点在浮窗内部迁移」
 ;     （回归：一进编辑态就自杀）；编辑态的真实失焦走控件的 LoseFocus 事件、真实失去激活走
@@ -144,11 +145,17 @@ GuiControls(g) {
 
 ; 只数「可见」控件：浮窗用的是控件池，隐藏的槽位仍在窗口里，不该计入
 ; （AHK v2 无法销毁控件，故按 Visible 判定当前实际渲染出的内容）
+; 排除 1px 外框（ClipFrame 的四根装饰线，始终可见，不属于内容控件池）
 CountVisible(g) {
+    global ClipFrame
+    frame := Map()
+    if IsSet(ClipFrame) && IsObject(ClipFrame)
+        for c in ClipFrame
+            try frame[c.Hwnd] := true
     n := 0
     for c in GuiControls(g) {
         try {
-            if c.Visible
+            if c.Visible && !frame.Has(c.Hwnd)
                 n++
         }
     }
@@ -231,12 +238,26 @@ LeaveCtrl(hwnd) {
     Sleep 40
 }
 
+; 推进「悬停提示计时」到点：提示现在是延迟显示的（ClipTooltipSync 只负责重新计时，ClipTipShow
+;   到点才真正弹出），所以发一条 WM_MOUSEMOVE 只等于「刚移过来」。测试里直接触发那次计时回调，
+;   不依赖真实等待 CLIP_TOOLTIP_DELAY_MS。
+TipDwell() {
+    ClipTipShow()
+    Sleep 20
+}
+
 ; 控件在屏幕上的矩形（像素）
 CtrlRect(hwnd) {
     r := Buffer(16)
     DllCall("GetWindowRect", "ptr", hwnd, "ptr", r)
     return {x: NumGet(r, 0, "int"), y: NumGet(r, 4, "int")
         , w: NumGet(r, 8, "int") - NumGet(r, 0, "int"), h: NumGet(r, 12, "int") - NumGet(r, 4, "int")}
+}
+
+; 控件相对浮窗左上角的 y（物理像素）：断言行控件是否回到规范行位用
+CtrlRelY(ctrl) {
+    global ClipGui
+    return CtrlRect(ctrl.Hwnd).y - CtrlRect(ClipGui.Hwnd).y
 }
 
 ; 窗口宽 - 客户区宽（非客户区宽度）。系统滚动条占的就是这块：显示时 = SM_CXVSCROLL（实测 21），
@@ -333,6 +354,7 @@ TextWidthPx(text, ctrlHwnd) {
 
 RunChecks() {
     global ClipItems, ClipGui, ClipScroll, ClipSel, ClipEditing, ClipEditBox, ClipListLimit, ClipKeepDays, ClipRows, ClipHoverRow
+    global ClipReorder
     global ClipEditBtnBack, ClipEditBtnPaste, ClipPrevHwnd, ClipSelfWriteText, ClipBuilt
     global ClipEditHead, ClipEditCount, ClipHoverTip, ClipTooltips
     global IndicatorCaptureSuppress, IndicatorCaptureSuppressCount
@@ -386,6 +408,33 @@ RunChecks() {
     ClipTogglePinByDisplay(1)
     Check(!ClipIsPinnedByDisplay(3), "再次点击应取消置顶")
     Check(ClipGetTextByDisplay(1) = "第三条", "取消置顶后应回到按新→旧排序")
+
+    ; ---------------- 置顶重排：滑动过渡（点击路径）----------------
+    ; 需求：点置顶后条目不再瞬移到最上面。点击走 ClipPinToggleAnimated —— 先起「滑动补间」、
+    ;   内容暂不重排（屏幕上仍是旧顺序，避免瞬移），落定（ClipReorderSettle）后才统一重挂
+    ;   序号 / 图钉态 / 配色。补间是异步逐帧（SetTimer），测试里**手工推进帧**（直接调
+    ;   ClipReorderTick）去掉时序依赖，与编辑态过渡测试「显式收尾」同一策略。
+    Check(RowRawText(ClipGui, 3) = "  3. 第一条", "前置：第 3 行应为第一条，实际 [" RowRawText(ClipGui, 3) "]")
+    y3Before := CtrlRelY(ClipRows[3].bg)
+    ClipPinToggleAnimated(3)                    ; 点击置顶第 3 行（第一条）
+    Check(IsObject(ClipReorder), "点击置顶应起滑动补间")
+    Check(RowRawText(ClipGui, 3) = "  3. 第一条",
+        "补间期间不应瞬移换序（屏幕上仍是旧顺序），实际 [" RowRawText(ClipGui, 3) "]")
+    ClipReorderTick()                           ; 手工推一帧
+    y3Mid := CtrlRelY(ClipRows[3].bg)
+    Check(y3Mid < y3Before, "补间应把置顶行往上带（前 " y3Before " 后 " y3Mid "）")
+    Check(y3Mid > 0, "一帧后不应直接到位（应为中途态，实际 y=" y3Mid "）")
+    Loop 20                                     ; 推进到结束（收尾后再调是空操作）
+        ClipReorderTick()
+    Check(ClipReorder = 0, "补间跑完应自行收尾")
+    Check(ClipGetTextByDisplay(1) = "第一条" && ClipIsPinnedByDisplay(1), "收尾后置顶项应排到第 1 位")
+    Check(RowRawText(ClipGui, 1) = "  1. 第一条", "收尾后第 1 行应重挂为新顺序，实际 [" RowRawText(ClipGui, 1) "]")
+    ; 控件必须归回规范行位（否则后续渲染会把内容挂到半路的 y 上）：三行等距即已归位
+    Check(CtrlRelY(ClipRows[2].bg) - CtrlRelY(ClipRows[1].bg)
+        = CtrlRelY(ClipRows[3].bg) - CtrlRelY(ClipRows[2].bg),
+        "收尾后各行应等距（控件已归位）")
+    ClipTogglePinByDisplay(1)                   ; 还原：取消置顶，回到小节前的顺序
+    Check(!ClipIsPinnedByDisplay(1) && ClipGetTextByDisplay(1) = "第三条", "还原后应回到按新→旧排序")
 
     ; ---------------- 编辑态：实时保存 + 「返回 / 粘贴」 ----------------
     EnsureOpen()
@@ -483,6 +532,7 @@ RunChecks() {
     Check(ClipTooltips.Has(ClipEditBtnPaste.Hwnd) && ClipTooltips[ClipEditBtnPaste.Hwnd] = CLIP_TOOLTIP_PASTE,
         "「粘贴」按钮应登记悬停提示")
     HoverTipAt(ClipEditBtnBack.Hwnd)
+    TipDwell()
     Check(HoverTipKeyOf("clipboard") = ClipEditBtnBack.Hwnd,
         "悬停「返回」应显示提示，实际 " HoverTipKeyOf("clipboard"))
     HoverTipAt(ClipEditBox.Hwnd)
@@ -923,10 +973,19 @@ RunChecks() {
     Check(ClipTooltips.Has(ClipRows[1].edit.Hwnd) && ClipTooltips[ClipRows[1].edit.Hwnd] = CLIP_TOOLTIP_EDIT,
         "编辑按钮应登记悬停提示")
     HoverTipAt(ClipRows[1].pin.Hwnd)
+    TipDwell()
     Check(HoverTipKeyOf("clipboard") = ClipRows[1].pin.Hwnd,
         "悬停置顶按钮应显示提示，实际 " HoverTipKeyOf("clipboard"))
     HoverTipAt(ClipRows[1].bg.Hwnd)
     Check(HoverTipKeyOf("clipboard") = 0, "光标落到行背景应清掉提示，实际 " HoverTipKeyOf("clipboard"))
+    ; 延迟显示走的是**真实定时器**（SetTimer），不能只靠直接调 ClipTipShow 验证：这里真等过去，
+    ;   确认「停住不动满 CLIP_TOOLTIP_DELAY_MS 就自动弹出」这条真实链路是通的。
+    HoverTipAt(ClipRows[1].plain.Hwnd)
+    Sleep CLIP_TOOLTIP_DELAY_MS + 400
+    Check(HoverTipKeyOf("clipboard") = ClipRows[1].plain.Hwnd,
+        "停住不动满 CLIP_TOOLTIP_DELAY_MS 后应自动弹出提示，实际 " HoverTipKeyOf("clipboard"))
+    HoverTipAt(ClipRows[1].bg.Hwnd)
+    Check(HoverTipKeyOf("clipboard") = 0, "移动后应立刻收起提示，实际 " HoverTipKeyOf("clipboard"))
     ; 移出**浮窗**（不是移到窗口内空白处）：移出后不再有任何 WM_MOUSEMOVE，必须靠 WM_MOUSELEAVE
     ;   兜底清除 —— 否则最后划过的那一行底色会一直亮在屏幕上（回归）
     HoverTipAt(ClipRows[1].bg.Hwnd)

@@ -117,15 +117,18 @@ ClipAdd(text, pinned) {
 ; 置顶 / 取消置顶（行号为用户在浮窗里看到的行号，从 1 开始）
 ; 只翻转标志位，不移动条目：显示顺序是派生的，重排由 ClipNormalize 后的
 ; ClipDisplayOrder 自然完成，取消置顶即回到原时间位置
+; refresh=false：只改数据、不渲染 —— 供浮窗的滑动过渡（ClipPinToggleAnimated）先翻转、
+;   再由补间收口时统一渲染（默认 true 保持原语义，单测 / 其它调用方不受影响）
 ; ------------------------------------------------------------------
-ClipTogglePinByDisplay(row) {
+ClipTogglePinByDisplay(row, refresh := true) {
     it := ClipItemByDisplay(row)
     if !it
         return false
     it.pinned := !it.pinned
     ClipNormalize()
     ClipStoreScheduleSave()
-    ClipListRefreshIfOpen()
+    if refresh
+        ClipListRefreshIfOpen()
     return true
 }
 

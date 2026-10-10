@@ -1,6 +1,6 @@
 ; ==================================================================
 ; 剪贴板列表 —— 浮窗 UI
-; 形态：+AlwaysOnTop -Caption +ToolWindow 的无边框深色浮窗
+; 形态：+AlwaysOnTop -Caption +ToolWindow 的无边框浮窗（深/浅双主题；外圈 1px 外框由 ClipFrame* 叠在最上层）
 ;   - 不加 WS_EX_NOACTIVATE：编辑态需要真实焦点接收键盘
 ;   - 不用 -DPIScale：行高按像素算，缩放会让行高在不同 DPI 下错位
 ;     （代价：Gui.Move 收的是逻辑像素，而光标/工作区是物理像素，落位必须先换算，
@@ -19,7 +19,7 @@
 ;   现在靠「几何不重叠」从结构上根除，不再依赖 z 序语义（工具栏的装饰性外框之所以没事，
 ;   是因为它没注册 Click → 没有 SS_NOTIFY → 命中测试透明，消息会穿到下层控件）
 ; 行三态（必须整行同色，否则选中行像「色带中间挖了三个洞」）：
-;   常态 UI_SURFACE / 悬停 UI_SURFACE_HOVER / 键盘选中 UI_ACCENT_WASH + UI_ACCENT_TEXT
+;   常态 surface / 悬停 surface_hover / 键盘选中 accent_wash + accent_text
 ; 操作模型：
 ;   鼠标——单击行 = 原样粘贴；行内三个按钮 = 置顶 / 纯文本粘贴 / 编辑；
 ;         编辑态 = 顶部标题条（第几条 + 实时字数）+ 输入卡片 + 底部「返回 / 粘贴」按钮。
@@ -55,30 +55,52 @@
 ; ==================================================================
 
 ; ----- 浮窗几何与样式 -----
-CLIP_ROW_H        := 30      ; 行高（像素）
+; 间距一律取 4px 基线栅格的倍数（参考 IBM Carbon 间距标度：2/4/8/12/16/24/32…，不随意离格）
+CLIP_ROW_H        := 32      ; 行高（像素；4 的倍数）
 CLIP_WIN_W        := 320     ; 浮窗宽度（像素，逻辑；125% 屏上约 400 物理像素）
 CLIP_VISIBLE_ROWS := 10      ; 最多显示几行，超出滚动
-CLIP_BTN_W        := 26      ; 行内按钮宽度（像素）
+CLIP_BTN_W        := 28      ; 行内按钮宽度（像素；4 的倍数）
 CLIP_BG_W         := CLIP_WIN_W - CLIP_BTN_W * 3   ; 行背景宽度：止于按钮列左侧，与按钮不重叠（见 ClipListBuildControls 的说明）
-CLIP_INDEX_W      := 30      ; 行首序号区宽度（像素，含 " 1. " 与左留白）
+CLIP_INDEX_W      := 32      ; 行首序号区宽度（像素，含 " 1. " 与左留白）
+CLIP_FRAME        := 1       ; 1px 外框厚度（见 ClipFrameBuild/ClipFrameLayout：浅色下全靠它把面板与背景分开）
 ; ----- 编辑态几何（标题条 + 输入卡片 + 底部操作条，从上到下铺满整窗）-----
 CLIP_EDIT_HEAD_H  := 24      ; 标题条高度（像素）
 CLIP_EDIT_PAD     := 8       ; 输入卡片与窗口左右边的留白（像素）
-CLIP_EDIT_GAP     := 6       ; 输入卡片与底部操作条之间的留白（像素）
-CLIP_TIP_H        := 30      ; 底部操作条高度（像素；与行高同高——按钮是舒服的点击目标）
+CLIP_EDIT_GAP     := 8       ; 输入卡片与底部操作条之间的留白（像素；4 的倍数）
+CLIP_TIP_H        := 32      ; 底部操作条高度（像素；与行高同高——按钮是舒服的点击目标）
 CLIP_TIP_BTN_W    := 56      ; 「返回 / 粘贴」按钮宽度（像素，2 个汉字）
-CLIP_TIP_GAP      := 2       ; 操作条控件之间的缝隙（像素，防止物理像素换算后差出 1px 重叠）
+CLIP_TIP_GAP      := 4       ; 操作条控件之间的缝隙（像素；防止物理像素换算后差出 1px 重叠）
 CLIP_EDIT_BOX_H   := CLIP_VISIBLE_ROWS * CLIP_ROW_H - CLIP_EDIT_HEAD_H - CLIP_EDIT_GAP - CLIP_TIP_H
 CLIP_TEXT_PAD_X   := 12      ; 输入框内文本的左右留白（逻辑像素；贴边时首字紧挨边框，读起来憋）
 CLIP_TEXT_PAD_Y   := 12      ; 输入框内文本的上下留白（逻辑像素；EM_SETMARGINS 只管左右，上下要靠 EM_SETRECT）
 CLIP_COUNT_W      := 96      ; 标题条右侧「字数」区宽度（像素）
-CLIP_ACCENT_BTN_HOVER := "2A3A5E"   ; 主按钮（粘贴）的悬停底色：比 UI_ACCENT_WASH 亮一档
 CLIP_ICON_FONT    := "Segoe MDL2 Assets"   ; 图标字体（Win10/11 自带；其字形字宽/字面高度一致，混排天然对齐）
+CLIP_UI_FONT      := "Microsoft YaHei UI"  ; 正文/输入字体（Windows 对简体中文的官方推荐 UI 字体）
+CLIP_UI_FONT_PT   := 9       ; 正文字号（磅）：9pt ≈ 12px，对应 Windows 类型阶梯的 Caption 12/16
+CLIP_EDIT_FONT_PT := 10.5    ; 编辑输入字号（磅）：10.5pt ≈ 14px，对应 Windows 阶梯的 Body 14/20
+
+; ----- 主题取色 -----
+; 调色板与深浅色判定集中在 Common\Theme.ahk（全应用单一来源：剪贴板浮窗与截图工具栏同一套角色
+; 与同一套浅/深值）。本模块只做转发，从而仍可脱离 Config 单独 include（见文件头）。
+; 主题模式在 Theme.ahk：ThemeMode（"auto" 跟随系统，唯一面向用户的行为）。
+ClipPal() {
+    return ThemeClipPal()
+}
+
+; 取色器：未登记的 key 用洋红兜底（明显的调试色，别静默变黑）
+ClipColor(name) {
+    pal := ClipPal()
+    return pal.Has(name) ? pal[name] : "FF00FF"
+}
 
 ; ----- 进出编辑态的过渡（窗口形变补间 + 新态淡入，见 ClipTransitionStart）-----
 CLIP_TRANS_FRAMES := 8       ; 补间帧数
 CLIP_TRANS_MS     := 16      ; 每帧间隔（毫秒）：8 × 16 ≈ 130ms
 CLIP_TRANS_ALPHA  := 128     ; 过渡起始透明度（0~255）：先把新态压暗再涨回不透明，掩掉内容硬切
+
+; ----- 置顶 / 取消置顶的重排滑动（见 ClipPinToggleAnimated）-----
+CLIP_REORDER_FRAMES := 12    ; 补间帧数（帧多则每帧位移小，观感更连续）
+CLIP_REORDER_MS     := 15    ; 每帧间隔（毫秒）：12 × 15 ≈ 180ms
 
 ; ----- 空闲自动关闭（防假死兜底，见文件头部说明）-----
 ; 连续这么多毫秒没有任何交互就自动关掉浮窗。编辑态**同样**按空闲关闭：内容实时落库，
@@ -86,8 +108,8 @@ CLIP_TRANS_ALPHA  := 128     ; 过渡起始透明度（0~255）：先把新态�
 ; ⚠️ ≤0 表示关闭该功能（回归测试长跑期间用它，避免中途被自动关闭而随机失败）
 CLIP_IDLE_MS      := 30000   ; 空闲多久自动关闭（毫秒）
 ; MDL2 图标码位（已用 GetGlyphIndicesW(GGI_MARK_NONEXISTING_GLYPHS) 逐一核实确有字形）
-CLIP_ICON_STAR      := Chr(0xE734)   ; 未置顶（空心星）
-CLIP_ICON_STAR_FILL := Chr(0xE735)   ; 已置顶（实心星）
+CLIP_ICON_PIN      := Chr(0xE840)   ; 未置顶（空心图钉）
+CLIP_ICON_PIN_FILL := Chr(0xE842)   ; 已置顶（实心图钉）
 CLIP_ICON_PLAIN     := Chr(0xE8A5)   ; 纯文本粘贴
 CLIP_ICON_EDIT      := Chr(0xE70F)   ; 编辑
 ; 行内图标按钮与编辑态操作条按钮的悬停提示文本（图标没有文字，靠提示说明用途）。
@@ -100,11 +122,18 @@ CLIP_TOOLTIP_PLAIN := "纯文本粘贴（去掉首尾空白）"
 CLIP_TOOLTIP_EDIT  := "编辑这条（输入即保存；清空后离开即删除）"
 CLIP_TOOLTIP_BACK  := "回到列表（Esc）；内容已实时保存"
 CLIP_TOOLTIP_PASTE := "把内容粘回原来的窗口（Ctrl+Enter）"
+; 悬停提示改为「延迟显示」：光标在按钮上停住这么久才弹出，中途移动就收起（标准 Windows 提示行为）。
+; 见 ClipTooltipSync / ClipTipShow。
+CLIP_TOOLTIP_DELAY_MS := 1000
+; 「移动」判定阈值（像素）：光标在**同一个控件**内挪动不超过这么多，仍算「停着」，不重置计时。
+; 为什么需要：高灵敏度鼠标 / 触控板手放着不动也会持续发 WM_MOUSEMOVE，若把每一条都当「移动」，
+;   就永远凑不满那一段「完全静止」，提示根本弹不出来（实测反馈：悬停半天什么也没有）。
+CLIP_TOOLTIP_MOVE_PX := 3
 
 ; 行底色三态（常态 / 悬停 / 键盘选中）直接引用设计语言 token，且只在函数里读：
 ; ⚠️ 不能写成顶层常量 —— 本模块必须能脱离 Config.ahk 单独 include（单测就只 include
 ;   Clipboard 链），顶层执行时 UI_* 尚未定义，会直接抛「unset variable」。
-;   常态 UI_SURFACE ／ 悬停 UI_SURFACE_HOVER ／ 选中 UI_ACCENT_WASH + UI_ACCENT_TEXT
+;   常态 surface ／ 悬停 surface_hover ／ 选中 accent_wash + accent_text
 
 ; 行内预览可用像素宽（ClipPreviewByPx 按此截断；行背景宽 - 行首序号区）
 CLIP_PREVIEW_PX  := CLIP_BG_W - CLIP_INDEX_W
@@ -128,6 +157,10 @@ ClipEditRow   := 0            ; 编辑中的显示行号（进编辑态时定住
 ClipEditItem  := 0            ; 编辑中的条目对象（写库按引用定位——行号会漂移，见 ClipSetTextByItem）
 ClipHit       := Map()        ; 控件 hwnd -> 行槽位下标（把任意行内控件反查成整行）
 ClipTooltips  := Map()        ; 控件 hwnd -> 悬停提示文本（三个行内工具按钮 + 编辑态操作条按钮）
+ClipTipHwnd   := 0            ; 悬停提示当前「待显示 / 已显示」的控件 hwnd（0 = 无；见 ClipTooltipSync）
+ClipTipShown  := false        ; 该控件的提示是否已经弹出（延迟到点后才为 true）
+ClipTipAnchorX := 0           ; 当前待显示计时的起点光标位置（判断「有没有真的移动」，见 ClipTooltipSync）
+ClipTipAnchorY := 0
 ClipSel       := 1            ; 键盘选中的显示行号（1 起；↑↓ 移动，Enter 粘贴它）
 ClipHoverRow  := 0            ; 鼠标悬停的显示行号（0 = 无；整行高亮用）
 ClipAnchorX   := 0            ; 打开浮窗时的光标位置（物理像素）：落点只按它算（见 ClipListPosition）
@@ -136,6 +169,8 @@ ClipIdleSince := 0            ; 最后一次交互的时刻（A_TickCount；空�
 ClipLastRect  := 0            ; 最近一次定位的窗口矩形（逻辑像素，与 Gui.Move 同一套）：过渡补间的起点
 ClipTweenFrom := 0            ; 非 0 = 下一次定位要从这个矩形补间过去（进 / 退编辑态时置上）
 ClipTrans     := 0            ; 正在跑的过渡状态（0 = 没有；见 ClipTransitionStart）
+ClipReorder   := 0            ; 正在跑的置顶重排滑动（0 = 没有；见 ClipReorderStart）
+ClipBackColor := ""           ; 当前窗口底色名（列表态 surface / 编辑态 bg）：避免重复设置触发整窗重画
 
 ; ------------------------------------------------------------------
 ; 打开 / 关闭
@@ -149,11 +184,13 @@ ClipboardListToggle() {
 
 ClipListOpen() {
     global ClipGui, ClipScroll, ClipPrevHwnd, ClipEditing, ClipEditRow, ClipSel, ClipHoverRow
-    global ClipAnchorX, ClipAnchorY, ClipEditItem
+    global ClipAnchorX, ClipAnchorY, ClipEditItem, ClipBackColor, ClipTipHwnd, ClipTipShown
+    global ClipTipAnchorX, ClipTipAnchorY
     if ClipGui
         return
     ; 过渡状态不跨会话残留（关窗时已撤，这里再兜一次）：定时器若对着已失效的窗口跑会反复报错
     ClipTransitionAbort()
+    ClipReorderAbort()
     ; 打开前按保留时间清理过期项：保证展示与后续操作都基于过滤后的列表（置顶项不受影响）。
     ; 放在记录锚点/读状态之前，后面的渲染与选中夹取自然只看剩下的条目
     ClipExpireNow()
@@ -166,16 +203,21 @@ ClipListOpen() {
     ClipScroll := 1
     ClipSel := 1                  ; 打开时默认选中最新一条
     ClipHoverRow := 0
+    ClipBackColor := ""           ; 丢弃上会话缓存的窗口底色名，让本次渲染重新按状态设一次
+    ClipTipHwnd := 0              ; 悬停提示状态不跨会话残留
+    ClipTipShown := false
+    ClipTipAnchorX := 0
+    ClipTipAnchorY := 0
     ClipEditing := false
     ClipEditRow := 0
     ClipEditItem := 0
     ClipIdleTouch()               ; 空闲计时从打开这一刻起算
 
     g := Gui("+AlwaysOnTop -Caption +ToolWindow")
-    g.BackColor := UI_BG
+    g.BackColor := ClipColor("bg")
     g.MarginX := 0
     g.MarginY := 0
-    g.SetFont("s9", "Microsoft YaHei")
+    g.SetFont("s" CLIP_UI_FONT_PT, CLIP_UI_FONT)
     g.OnEvent("Escape", (*) => ClipListClose())
     ClipGui := g
 
@@ -209,7 +251,7 @@ ClipListOpen() {
 ClipListClose() {
     global ClipGui, ClipEditing, ClipEditBox, ClipEditTip, ClipEditRow, ClipHit, ClipHoverRow, ClipRows, ClipSel
     global ClipEditBtnBack, ClipEditBtnPaste, ClipEditHead, ClipEditCount, ClipHoverTip
-    global ClipIdleSince, ClipEditItem, ClipBuilt, ClipTooltips
+    global ClipIdleSince, ClipEditItem, ClipBuilt, ClipTooltips, ClipFrame, ClipBackColor
     if !ClipGui
         return
     ; 先撤掉空闲计时器：下面几步（注销钩子 / 销毁窗口）万一抛异常，它不能再对着已失效的会话状态触发
@@ -231,6 +273,7 @@ ClipListClose() {
     ; 撤掉过渡补间（含上面 ClipEditLeave 可能刚置上的待启动补间）：窗口马上销毁，
     ;   别再对着失效的控件跑帧；这里不动窗口本身，免得销毁前还闪一下
     ClipTransitionAbort()
+    ClipReorderAbort()
     ; 提示是全局 ToolTip 窗口，与浮窗生命周期无关，必须显式清掉，否则会残留在屏幕上
     ClipTooltipClear()
     try ClipGui.Destroy()
@@ -238,6 +281,7 @@ ClipListClose() {
     ClipGui := 0
     ClipBuilt := false
     ClipRows := []
+    ClipFrame := []
     ClipEditBox := 0
     ClipEditHead := 0
     ClipEditCount := 0
@@ -253,6 +297,7 @@ ClipListClose() {
     ClipSel := 1
     ClipHoverRow := 0
     ClipIdleSince := 0
+    ClipBackColor := ""
 }
 
 ; 空闲计时：每次真实交互都刷新一次时间戳（调用点见 ClipListOnKey / OnWheel / OnMouseMove /
@@ -297,6 +342,36 @@ ClipListRefreshIfOpen() {
 ; ------------------------------------------------------------------
 ; 建控件：一次性把可见行与编辑态控件全部建好，之后只做显隐与改字
 ; ------------------------------------------------------------------
+; ------------------------------------------------------------------
+; 1px 外框：四根 1px 的 Text，**最先创建**（AHK v2 先建的子控件在上层）叠在内容最上层，
+;   只压住内容最外圈 1px，视觉上就是一圈外框；不注册 Click → 无 SS_NOTIFY → 命中测试透明，
+;   点击照常穿到下面的行/按钮。浅色下整块面板与浅背景靠它分开（见文件头）。
+;   窗口尺寸随条目数/状态变化，故每次定位与补间都要 ClipFrameLayout 重铺一遍。
+; ------------------------------------------------------------------
+ClipFrameBuild() {
+    global ClipGui, ClipFrame, CLIP_WIN_W, CLIP_FRAME, CLIP_ROW_H
+    fg := ClipColor("border")
+    ClipFrame := [
+        ClipGui.Add("Text", "x0 y0 w" CLIP_WIN_W " h" CLIP_FRAME " Background" fg, ""),                     ; 上
+        ClipGui.Add("Text", "x0 y0 w" CLIP_FRAME " h" CLIP_ROW_H " Background" fg, ""),                    ; 左
+        ClipGui.Add("Text", "x0 y0 w" CLIP_WIN_W " h" CLIP_FRAME " Background" fg, ""),                     ; 下
+        ClipGui.Add("Text", "x" (CLIP_WIN_W - CLIP_FRAME) " y0 w" CLIP_FRAME " h" CLIP_ROW_H " Background" fg, ""),  ; 右
+    ]
+}
+
+; 把四根外框线铺到「当前窗口客户区」四边（w/h = 逻辑像素窗口尺寸）
+ClipFrameLayout(w, h) {
+    global ClipFrame, CLIP_FRAME
+    if !IsObject(ClipFrame) || ClipFrame.Length < 4
+        return
+    try {
+        ClipFrame[1].Move(0, 0, w, CLIP_FRAME)
+        ClipFrame[2].Move(0, 0, CLIP_FRAME, h)
+        ClipFrame[3].Move(0, h - CLIP_FRAME, w, CLIP_FRAME)
+        ClipFrame[4].Move(w - CLIP_FRAME, 0, CLIP_FRAME, h)
+    }
+}
+
 ClipListBuildControls() {
     global ClipGui, ClipRows, ClipEmpty, ClipEditBox, ClipEditTip, ClipHit, ClipTooltips
     global ClipEditBtnBack, ClipEditBtnPaste
@@ -304,6 +379,7 @@ ClipListBuildControls() {
     ClipRows := []
     ClipHit := Map()
     ClipTooltips := Map()
+    ClipFrameBuild()
     y := 0
     ; 用 Loop 计数而非 for i in <数字>：AHK v2 数字不可枚举（无 Range() 内置函数）
     Loop CLIP_VISIBLE_ROWS {
@@ -318,24 +394,24 @@ ClipListBuildControls() {
         ;   默认把 `&` 当助记符 —— 实测（截图对照）不写时 `q?a=1&b=2` 显示成 `q?a=1b=2`
         ;   （`&` 消失、后一个字符加下划线，URL 的查询参数看着少了一个），`a & b` 显示成 `a_b`。
         bg := ClipGui.Add("Text", "x0 y" y " w" CLIP_BG_W " h" CLIP_ROW_H
-            " Left 0x200 +0x80 Background" UI_SURFACE " c" UI_TEXT, "")
+            " Left 0x200 +0x80 Background" ClipColor("surface") " c" ClipColor("text"), "")
         bg.OnEvent("Click", ClipRowClick)
         ; 三个行内按钮：铺满行高（与行背景同高，右侧列无缝隙），彼此与行背景都不重叠
-        ; 置顶按钮：已置顶用实心星 + 强调色，一眼区分收藏项
+        ; 置顶按钮：已置顶用实心图钉 + 强调色，一眼区分收藏项
         pin := ClipGui.Add("Text", "x" bx " y" y " w" CLIP_BTN_W " h" CLIP_ROW_H
-            " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, CLIP_ICON_STAR)
+            " Center 0x200 Background" ClipColor("surface") " c" ClipColor("text_dim"), CLIP_ICON_PIN)
         pin.SetFont("s9", CLIP_ICON_FONT)
         pin.OnEvent("Click", ClipPinClick)
         ClipTooltips[pin.Hwnd] := CLIP_TOOLTIP_PIN
         ; 纯文本粘贴按钮
         plain := ClipGui.Add("Text", "x" (bx + CLIP_BTN_W) " y" y " w" CLIP_BTN_W " h" CLIP_ROW_H
-            " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, CLIP_ICON_PLAIN)
+            " Center 0x200 Background" ClipColor("surface") " c" ClipColor("text_dim"), CLIP_ICON_PLAIN)
         plain.SetFont("s9", CLIP_ICON_FONT)
         plain.OnEvent("Click", ClipPlainClick)
         ClipTooltips[plain.Hwnd] := CLIP_TOOLTIP_PLAIN
         ; 编辑按钮
         btnEdit := ClipGui.Add("Text", "x" (bx + CLIP_BTN_W * 2) " y" y " w" CLIP_BTN_W " h" CLIP_ROW_H
-            " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, CLIP_ICON_EDIT)
+            " Center 0x200 Background" ClipColor("surface") " c" ClipColor("text_dim"), CLIP_ICON_EDIT)
         btnEdit.SetFont("s9", CLIP_ICON_FONT)
         btnEdit.OnEvent("Click", ClipEditClick)
         ClipTooltips[btnEdit.Hwnd] := CLIP_TOOLTIP_EDIT
@@ -351,7 +427,7 @@ ClipListBuildControls() {
     }
     ; 空历史占位（居中一行）
     ClipEmpty := ClipGui.Add("Text", "x0 y0 w" CLIP_WIN_W " h" CLIP_ROW_H
-        " Background" UI_SURFACE " c" UI_TEXT_DIM " Center", "剪贴板历史为空")
+        " Background" ClipColor("surface") " c" ClipColor("text_dim") " Center", "剪贴板历史为空")
     ; 编辑态：标题条（这是什么 / 正在改第几条 / 实时字数）+ 输入卡片 + 底部操作条，
     ;   同样一次建好，切换只改 Visible。
     ; ⚠️ 早期这里只放了一行 dim 文字「Ctrl+Enter 保存」，没有任何可点的入口 —— 用户拿鼠标操作时
@@ -363,10 +439,10 @@ ClipListBuildControls() {
     ; 标题条左右两块同底色相邻（左块与字数之间留 4px 缝，避免物理像素换算后差出 1px 重叠）
     headW := barRight - CLIP_EDIT_PAD - CLIP_COUNT_W - 4
     ClipEditHead := ClipGui.Add("Text", "x" CLIP_EDIT_PAD " y0 w" headW " h" CLIP_EDIT_HEAD_H
-        " Left 0x200 Background" UI_BG " c" UI_TEXT_DIM, "编辑 · 第 1 条")
+        " Left 0x200 Background" ClipColor("bg") " c" ClipColor("text_dim"), "编辑 · 第 1 条")
     ; 右侧字数实时显示：长文本要粘进表单时，顺手能看到长度
     ClipEditCount := ClipGui.Add("Text", "x" (CLIP_EDIT_PAD + headW + 4) " y0 w" CLIP_COUNT_W
-        " h" CLIP_EDIT_HEAD_H " Right 0x200 Background" UI_BG " c" UI_TEXT_DIM, "")
+        " h" CLIP_EDIT_HEAD_H " Right 0x200 Background" ClipColor("bg") " c" ClipColor("text_dim"), "")
     ; 输入卡片：左右各留 CLIP_EDIT_PAD，与标题条、操作条之间靠底色自然分段
     ; ⚠️ 多行靠 Multi 声明，高度只给 H —— 不要用 R（行数）：AHK 的 Edit 里 **R 会覆盖 H**，
     ;   控件高度只按「N 行文字」算（实测 r8 ≈ 150 物理像素），而窗口高度是按整块算的，
@@ -378,8 +454,8 @@ ClipListBuildControls() {
     ;   滚动条由 ShowScrollBar 开关（它连带增删 WS_VSCROLL 样式位），显示与否都不影响判定。
     box := ClipGui.Add("Edit", "x" CLIP_EDIT_PAD " y" CLIP_EDIT_HEAD_H
         " w" (CLIP_WIN_W - CLIP_EDIT_PAD * 2) " h" CLIP_EDIT_BOX_H
-        " Multi +VScroll -E0x200 Background" UI_SURFACE " c" UI_TEXT, "")
-    box.SetFont("s9", "Microsoft YaHei")
+        " Multi +VScroll -E0x200 Background" ClipColor("surface") " c" ClipColor("text"), "")
+    box.SetFont("s" CLIP_EDIT_FONT_PT, CLIP_UI_FONT)
     ClipEditBox := box
     ; 建好就同步一次：此刻文本为空、不超出，滚动条会被收起；排版矩形也在这里设上
     ClipEditScrollbarSync()
@@ -394,16 +470,16 @@ ClipListBuildControls() {
     ; 提示文字只留界面上看不出来的两条语义：输入即保存（没有保存按钮）、清空后离开即删除。
     ; 宽度有限（宽 320 下没有放快捷键提示的余量），文案要短
     ClipEditTip := ClipGui.Add("Text", "x" CLIP_EDIT_PAD " y" barY " w" (hintW - CLIP_EDIT_PAD) " h" CLIP_TIP_H
-        " Left 0x200 Background" UI_BG " c" UI_TEXT_DIM, "输入即保存 · 清空后离开即删除")
+        " Left 0x200 Background" ClipColor("bg") " c" ClipColor("text_dim"), "输入即保存 · 清空后离开即删除")
     bx := hintW + CLIP_TIP_GAP
     ; 「返回」是次要动作：文字压暗一档，把注意力让给右侧的粘贴
     ClipEditBtnBack := ClipGui.Add("Text", "x" bx " y" barY " w" CLIP_TIP_BTN_W " h" CLIP_TIP_H
-        " Center 0x200 Background" UI_SURFACE " c" UI_TEXT_DIM, "返回")
+        " Center 0x200 Background" ClipColor("surface") " c" ClipColor("text_dim"), "返回")
     ClipEditBtnBack.OnEvent("Click", ClipEditBackClick)
     ClipTooltips[ClipEditBtnBack.Hwnd] := CLIP_TOOLTIP_BACK
     bx += CLIP_TIP_BTN_W + CLIP_TIP_GAP
     ClipEditBtnPaste := ClipGui.Add("Text", "x" bx " y" barY " w" CLIP_TIP_BTN_W " h" CLIP_TIP_H
-        " Center 0x200 Background" UI_ACCENT_WASH " c" UI_ACCENT_TEXT, "粘贴")
+        " Center 0x200 Background" ClipColor("accent_wash") " c" ClipColor("accent_text"), "粘贴")
     ClipEditBtnPaste.OnEvent("Click", ClipEditPasteClick)
     ClipTooltips[ClipEditBtnPaste.Hwnd] := CLIP_TOOLTIP_PASTE
     ; 控件全部就位：此后数据层的刷新回调才允许渲染（见 ClipListRender 的说明）
@@ -503,13 +579,16 @@ ClipEditHide() {
 ; 每行 4 个控件 = 行背景 + 置顶 + 纯文本 + 编辑
 ; ------------------------------------------------------------------
 ClipListRender() {
-    global ClipGui, ClipScroll, ClipEditing, ClipRows, ClipEmpty, ClipSel, ClipBuilt
+    global ClipGui, ClipScroll, ClipEditing, ClipRows, ClipEmpty, ClipSel, ClipBuilt, ClipReorder
     ; ⚠️ 必须连控件池一起判：ClipListOpen 是「先建 Gui、Show、再建控件」，而数据层改完历史会回调
     ;   ClipListRefreshIfOpen → 这里 —— 数据层的回调（浮窗自己写剪贴板 / 别的路径加条目）若正好落在
     ;   这个窗口期（ClipGui 已赋值、控件还没建），渲染会摸到一堆 0 控件，抛
     ;   「This value of type "Integer" has no property named "Visible"」把整个浮窗链路打断（实测复现）。
     if !ClipGui || !ClipBuilt
         return
+    ; 置顶滑动还没落定就重挂内容，控件会停在半路的 y 上、内容与位置对不上：先收尾再渲染
+    if ClipReorder
+        ClipReorderSettle()
     total := ClipItemCount()
     ; 置顶/删除后总行数会变，旧滚动偏移可能越界，先夹取
     maxScroll := Max(1, total - CLIP_VISIBLE_ROWS + 1)
@@ -528,6 +607,7 @@ ClipListRender() {
 
     if ClipEditing {
         ; 编辑态：只留标题条与输入卡片、底部操作条（行与占位全部隐藏）
+        ClipSetBackColor("bg")            ; 卡片之间的缝隙靠窗口底色区分，编辑态必须用 bg
         for slot in ClipRows {
             ClipHideRow(slot)
         }
@@ -538,6 +618,9 @@ ClipListRender() {
         return
     }
 
+    ; 列表态：窗口底色改成与行同色（surface）。行在静止时铺满整窗、看不出底色，但置顶重排滑动中
+    ;   行会短暂让位露底——底色若还是 bg 就会闪出一条不同色的缝；同色后这条缝与行连成一片，看不见。
+    ClipSetBackColor("surface")
     ClipEditBox.Visible := false
     ClipEditBarVisible(false)
     ClipEmpty.Visible := (total = 0)
@@ -551,6 +634,16 @@ ClipListRender() {
         ClipListBindRow(slot, row)
     }
     ClipListPosition()
+}
+
+; 设置窗口底色（只在真的变了才设：Gui.BackColor 赋值会触发整窗重画，渲染每帧都调就白闪）
+ClipSetBackColor(name) {
+    global ClipGui, ClipBackColor
+    c := ClipColor(name)
+    if (c = ClipBackColor)
+        return
+    ClipBackColor := c
+    try ClipGui.BackColor := c
 }
 
 ; 行内四个控件整体显隐（空行与编辑态共用）
@@ -574,9 +667,9 @@ ClipListBindRow(slot, row) {
     ; 行首序号 + 按「像素宽度」截断的预览（不是按字符数，见 ClipPreviewByPx 的说明）
     slot.bg.Text := ClipRowPrefix(row) ClipPreviewByPx(it.text, CLIP_PREVIEW_PX)
     slot.bg.Tag := row
-    ; 置顶态只看图标字形（实心/空心星）；具体颜色由 ClipApplyRowColors 按三态统一决定，
+    ; 置顶态只看图标字形（实心/空心图钉）；具体颜色由 ClipApplyRowColors 按三态统一决定，
     ; 否则「已置顶的选中行」会出现强调色落在靛墨底上看不清的问题
-    slot.pin.Text := it.pinned ? CLIP_ICON_STAR_FILL : CLIP_ICON_STAR
+    slot.pin.Text := it.pinned ? CLIP_ICON_PIN_FILL : CLIP_ICON_PIN
     slot.pin.Visible := true
     slot.pin.Tag := row
     slot.plain.Visible := true
@@ -602,17 +695,17 @@ ClipApplyRowColors(slot, row, pinned) {
     global ClipSel, ClipHoverRow
     selected := (row = ClipSel)
     hovered := (!selected && row = ClipHoverRow)
-    bg := UI_SURFACE            ; 常态
-    textFg := UI_TEXT
-    pinFg := pinned ? UI_ACCENT : UI_TEXT_DIM
-    btnFg := UI_TEXT_DIM
+    bg := ClipColor("surface")            ; 常态
+    textFg := ClipColor("text")
+    pinFg := pinned ? ClipColor("accent") : ClipColor("text_dim")
+    btnFg := ClipColor("text_dim")
     if selected {
-        bg := UI_ACCENT_WASH    ; 选中：深靛墨底 + 亮靛文字
-        textFg := UI_ACCENT_TEXT
-        pinFg := UI_ACCENT_TEXT
-        btnFg := UI_ACCENT_TEXT
+        bg := ClipColor("accent_wash")    ; 选中：强调色的浅底 + 强调文字（浅=浅蓝底/深蓝字，深=深靛底/亮靛字）
+        textFg := ClipColor("accent_text")
+        pinFg := ClipColor("accent_text")
+        btnFg := ClipColor("accent_text")
     } else if hovered {
-        bg := UI_SURFACE_HOVER  ; 悬停：比常态亮一档的灰
+        bg := ClipColor("surface_hover")  ; 悬停：比常态亮一档的灰
     }
     try slot.bg.Opt("Background" bg)
     try slot.bg.Opt("c" textFg)
@@ -641,21 +734,59 @@ ClipPaintRow(row) {
     ClipApplyRowColors(slot, row, it.pinned)
 }
 
-; 工具按钮的悬停提示：显示 / 隐藏。
+; 工具按钮的悬停提示：延迟显示 / 一移动就收起。
 ; ⚠️ 不能用 GuiControl 的 .ToolTip 属性：AHK v2 的 GuiControl **没有**这个属性，赋值既不报错也不
 ;   显示（实测 HasProp("ToolTip") 为真，其实是挂在对象上的自定义属性，屏幕上什么都没有）。
 ;   控件提示只能走全局 ToolTip() —— 与截图工具栏同一套。ToolTip() 是全局单例，两端共用
 ;   Common\UiKit.ahk 的 HoverTip* 做归属协调（否则被别的模块顶掉后，同一控件内移动就不再重新显示）。
 ;   hwnd 归一：只对登记过提示的控件显示，其余（行背景 / 输入框 / 窗口自身）一律视为「无提示」。
+;
+; 行为（对齐标准 Windows 提示，但对抖动留余量）：光标停住不动满 CLIP_TOOLTIP_DELAY_MS 才弹出提示；
+;   在**同一控件内**挪动不超过 CLIP_TOOLTIP_MOVE_PX 像素仍算「停着」，不重置计时（否则高灵敏度鼠标
+;   手放着不动也在发 WM_MOUSEMOVE，提示永远等不到那一段「完全静止」）；换控件 / 真的移动 /
+;   移出控件都会立刻收起并重新计时。于是「放着不动才出现、一动就没」，不会被划过时的一串提示闪到。
 ClipTooltipSync(hwnd) {
-    global ClipTooltips
+    global ClipTooltips, ClipTipHwnd, ClipTipAnchorX, ClipTipAnchorY
+    global CLIP_TOOLTIP_DELAY_MS, CLIP_TOOLTIP_MOVE_PX
     if !(hwnd && ClipTooltips.Has(hwnd))
         hwnd := 0
-    HoverTipShow("clipboard", hwnd, hwnd ? ClipTooltips[hwnd] : "")
+    mx := 0, my := 0
+    CursorPos(&mx, &my)              ; 取不到时按 (0,0) 兜底（与 ClipAnchor 同一策略），不抛未赋值错误
+    ; 同一控件内的小幅抖动：不算移动，保留现有计时（提示才弹得出来）
+    if (hwnd && hwnd = ClipTipHwnd
+        && Max(Abs(mx - ClipTipAnchorX), Abs(my - ClipTipAnchorY)) <= CLIP_TOOLTIP_MOVE_PX)
+        return
+    ClipTipHideNow()                 ; 换控件 / 真移动 / 落到无提示处：先收起
+    ClipTipHwnd := hwnd
+    ClipTipAnchorX := mx
+    ClipTipAnchorY := my
+    if !hwnd
+        return
+    SetTimer ClipTipShow, -CLIP_TOOLTIP_DELAY_MS    ; 负间隔 = 一次性计时；停够时间才弹
 }
 
 ClipTooltipClear() {
+    ClipTipHideNow()
+}
+
+; 立即收起提示并取消待显示计时（移出控件 / 鼠标移动 / 窗口关闭共用）
+ClipTipHideNow() {
+    global ClipTipHwnd, ClipTipShown
+    ClipTipHwnd := 0
+    ClipTipShown := false
+    SetTimer ClipTipShow, 0
     HoverTipHide("clipboard")
+}
+
+; 悬停计时到点：光标停住够久，弹出当前控件的提示（由 ClipTooltipSync 的 SetTimer 触发）
+ClipTipShow() {
+    global ClipTipHwnd, ClipTipShown, ClipTooltips, ClipGui
+    if !ClipGui || !ClipTipHwnd || !ClipTooltips.Has(ClipTipHwnd) {
+        ClipTipHideNow()
+        return
+    }
+    ClipTipShown := true
+    HoverTipShow("clipboard", ClipTipHwnd, ClipTooltips[ClipTipHwnd])
 }
 
 ; 编辑态操作条：控件 hwnd → 按钮名（"" = 光标不在按钮上）
@@ -671,8 +802,8 @@ ClipTipHitName(h) {
 ; 按 ClipHoverTip 重画操作条两个按钮的底色（悬停亮一档）；主按钮保持强调色系
 ClipPaintTips() {
     global ClipEditBtnBack, ClipEditBtnPaste, ClipHoverTip
-    try ClipEditBtnBack.Opt("Background" (ClipHoverTip = "back" ? UI_SURFACE_HOVER : UI_SURFACE))
-    try ClipEditBtnPaste.Opt("Background" (ClipHoverTip = "paste" ? CLIP_ACCENT_BTN_HOVER : UI_ACCENT_WASH))
+    try ClipEditBtnBack.Opt("Background" (ClipHoverTip = "back" ? ClipColor("surface_hover") : ClipColor("surface")))
+    try ClipEditBtnPaste.Opt("Background" (ClipHoverTip = "paste" ? ClipColor("accent_btn_hover") : ClipColor("accent_wash")))
 }
 
 ; ------------------------------------------------------------------
@@ -749,6 +880,7 @@ ClipListPosition(mx := "auto", my := "auto") {
         ClipTrans.tw := target.w, ClipTrans.th := target.h
     } else {
         ClipGui.Move(target.x, target.y, target.w, target.h)
+        ClipFrameLayout(target.w, target.h)
         ClipLastRect := target
     }
 }
@@ -811,6 +943,7 @@ ClipTransitionTick() {
     a := Round(CLIP_TRANS_ALPHA + (255 - CLIP_TRANS_ALPHA) * f)
     try {
         ClipGui.Move(x, y, w, h)
+        ClipFrameLayout(w, h)
         WinSetTransparent a, "ahk_id " ClipGui.Hwnd
     } catch {
         ClipTransitionFinish()                ; 窗口被别的路径销毁：静默收尾，别让定时器反复报错
@@ -834,6 +967,7 @@ ClipTransitionFinish() {
         return
     ; 两步都吞异常：收尾路径可能在窗口刚被销毁 / 正在销毁时走到
     try ClipGui.Move(t.tx, t.ty, t.tw, t.th)
+    try ClipFrameLayout(t.tw, t.th)
     try WinSetTransparent "Off", "ahk_id " ClipGui.Hwnd
 }
 
@@ -845,6 +979,165 @@ ClipTransitionAbort() {
     ClipTrans := 0
     ClipTweenFrom := 0
     SetTimer ClipTransitionTick, 0
+}
+
+; ------------------------------------------------------------------
+; 置顶 / 取消置顶的重排过渡（仅**鼠标点击**走这里；数据层 ClipTogglePinByDisplay 仍是纯翻转）
+; 为什么需要：点置顶后条目会从原行**瞬移**到最上面，硬切太突兀。这里让它滑过去，分两种情况：
+;   · 可见区内一次**纯置换**（重排前后可见的是同一批条目，只是顺序变了）→ 逐行从旧位补间到新位，
+;     内容（序号 / 图钉态 / 配色）等落定后再统一重挂，避免「滑到一半就换脸」；
+;   · 可见集变了（条目移出 / 移入可见区，例如浮窗已滚动）→ 退回「压暗换脸再淡入」，与进出编辑态同一套观感。
+; 不在这里做的情况：编辑态没有列表行、控件尚未建好（窗口期），都直接走数据层（其内部会渲染）。
+; ⚠️ 滑动期间任何一次普通渲染都会先 ClipReorderSettle 收尾（见 ClipListRender 开头），
+;   否则会把内容重挂到停在半路的控件上（位置与内容对不上）。
+; ------------------------------------------------------------------
+ClipPinToggleAnimated(row) {
+    global ClipGui, ClipBuilt, ClipEditing, ClipScroll, ClipReorder
+    if !ClipGui || !ClipBuilt || ClipEditing {
+        ClipTogglePinByDisplay(row)
+        return
+    }
+    ; 上一次滑动还没落定：先收尾，别把「半路的控件位置」当成重排前的基准
+    if ClipReorder
+        ClipReorderSettle()
+    ; 记下重排前的可见条目（按槽位顺序，对象引用）
+    before := []
+    Loop CLIP_VISIBLE_ROWS {
+        it := ClipItemByDisplay(ClipScroll + A_Index - 1)
+        if !it
+            break
+        before.Push(it)
+    }
+    ; 数据层翻转，但先不渲染（渲染交给下面的滑动 / 淡入收口）
+    if !ClipTogglePinByDisplay(row, false)
+        return
+    targets := ClipReorderTargets(before)
+    if !targets {
+        ClipFadeRelayout()               ; 可见集变了：淡入换脸
+        return
+    }
+    ClipReorderStart(targets)
+}
+
+; 重排后的可见条目应与重排前是同一批（只是顺序不同）。是则返回「每个槽位要滑到的目标槽位」，
+; 否则返回 0。条目是对象引用，用 ObjPtr 比身份（不能比值：同秒同文的两条内容一模一样）。
+ClipReorderTargets(before) {
+    global ClipScroll
+    after := []
+    Loop CLIP_VISIBLE_ROWS {
+        it := ClipItemByDisplay(ClipScroll + A_Index - 1)
+        if !it
+            break
+        after.Push(it)
+    }
+    if after.Length != before.Length
+        return 0
+    idx := Map()
+    Loop after.Length
+        idx[ObjPtr(after[A_Index])] := A_Index
+    targets := []
+    for b in before {
+        p := ObjPtr(b)
+        if !idx.Has(p)
+            return 0
+        targets.Push(idx[p])
+    }
+    return targets
+}
+
+; 起一段滑动补间：targets[i] = 第 i 个槽位的内容重排后应去的槽位（1 起始）
+ClipReorderStart(targets) {
+    global ClipReorder
+    global CLIP_REORDER_FRAMES, CLIP_REORDER_MS
+    moving := false
+    for i, tgt in targets
+        if (tgt != i) {
+            moving := true
+            break
+        }
+    if !moving {                          ; 顺序没变：不需要动画，直接渲染
+        ClipListRender()
+        return
+    }
+    ClipReorder := {targets: targets, step: 0, total: CLIP_REORDER_FRAMES}
+    SetTimer ClipReorderTick, CLIP_REORDER_MS
+}
+
+ClipReorderTick() {
+    global ClipReorder, ClipRows, CLIP_ROW_H
+    t := ClipReorder
+    if !t
+        return
+    t.step += 1
+    f := t.step / t.total
+    e := 1 - (1 - f) ** 2                 ; 缓出：起步快、收尾软（与窗口形变补间同一条曲线）
+    try {
+        for i, tgt in t.targets {
+            if (tgt = i)
+                continue
+            ; 起点 = 规范行位（i-1），终点 = 目标槽位（tgt-1）；Move 用的逻辑坐标与建控件时同一套
+            y := Round((i - 1) * CLIP_ROW_H + (tgt - i) * CLIP_ROW_H * e)
+            slot := ClipRows[i]
+            slot.bg.Move(, y)
+            slot.pin.Move(, y)
+            slot.plain.Move(, y)
+            slot.edit.Move(, y)
+        }
+    } catch {
+        ClipReorderSettle()               ; 窗口被别的路径销毁：静默收尾，别让定时器反复报错
+        return
+    }
+    if t.step >= t.total
+        ClipReorderSettle()
+}
+
+; 收尾：控件归回规范行位 + 按新顺序重挂内容。两步在同一执行步内完成（不返回消息循环），故不闪。
+; 归位后每个 y 上显示的仍是同一条（补间终点就是它该在的位置），所以「归位 + 重挂」看着是静止的。
+; 幂等（没有滑动时是空操作），故 ClipListRender / 滑动起点 / Tick 收尾都能直接调。
+ClipReorderSettle() {
+    global ClipReorder
+    if !ClipReorder
+        return
+    ClipReorder := 0
+    SetTimer ClipReorderTick, 0
+    ClipRestoreRowPositions()
+    ClipListRender()
+}
+
+; 关窗专用：只撤定时器与状态，**不动控件**（窗口马上销毁，此时移动只会闪一下）
+ClipReorderAbort() {
+    global ClipReorder
+    ClipReorder := 0
+    SetTimer ClipReorderTick, 0
+}
+
+; 把每个槽位的四个控件挪回规范行位（内容由随后的 ClipListRender 重挂）
+ClipRestoreRowPositions() {
+    global ClipRows, CLIP_ROW_H
+    Loop CLIP_VISIBLE_ROWS {
+        if (A_Index > ClipRows.Length)     ; 控件池已丢弃（关窗窗口期）：无可归位
+            break
+        slot := ClipRows[A_Index]
+        y := (A_Index - 1) * CLIP_ROW_H
+        try {
+            slot.bg.Move(, y)
+            slot.pin.Move(, y)
+            slot.plain.Move(, y)
+            slot.edit.Move(, y)
+        }
+    }
+}
+
+; 可见集变化（条目移出 / 移入可见区）时的兜底过渡：压暗 → 换内容 → 淡回，硬切发生在最暗的一帧。
+; 复用进出编辑态的补间，只是 from == to（窗口不改变形）；没有可用矩形时退化为直接渲染。
+ClipFadeRelayout() {
+    global ClipGui, ClipLastRect
+    if !ClipGui || !ClipLastRect {
+        ClipListRender()
+        return
+    }
+    ClipTransitionStart(ClipLastRect, ClipLastRect)
+    ClipListRender()
 }
 
 ; 物理像素 → AHK 逻辑像素的缩放比（本进程 DPI 感知，Gui.Move / 控件尺寸都会被 AHK 再缩放一次）
@@ -899,7 +1192,7 @@ ClipRowClick(ctrl, info) {
     ClipPasteRow(ctrl.Tag, false)
 }
 ClipPinClick(ctrl, info) {
-    ClipTogglePinByDisplay(ctrl.Tag)
+    ClipPinToggleAnimated(ctrl.Tag)
 }
 ClipPlainClick(ctrl, info) {
     ClipPasteRow(ctrl.Tag, true)
@@ -1240,12 +1533,13 @@ ClipListOnMouseMove(w, l, m, h) {
 ; ⚠️ 必须先确认「移出的是不是当前亮着的那一行」：两行之间移动时，旧行的 LEAVE 可能晚于新行的
 ;   MOUSEMOVE 到达（都是投递消息），无条件清除会把刚点亮的新行也灭掉，鼠标停在行上却没有高亮。
 ClipListOnMouseLeave(w, l, m, h) {
-    global ClipGui, ClipEditing, ClipHit, ClipRows, ClipHoverRow, ClipHoverTip
+    global ClipGui, ClipEditing, ClipHit, ClipRows, ClipHoverRow, ClipHoverTip, ClipTipHwnd
     if !ClipGui || !ClipIsOwnHwnd(h)
         return ""
-    ; 提示只在「移出的正是当前显示提示的那个控件」时清：两个按钮之间移动时，旧控件的 LEAVE
-    ;   可能晚于新控件的 MOUSEMOVE 到达（与行悬停同理），无条件清会让新按钮的提示闪一下
-    if (h = HoverTipKeyOf("clipboard"))
+    ; 提示只在「移出的正是待显示 / 已显示提示的那个控件」时清：两个按钮之间移动时，旧控件的 LEAVE
+    ;   可能晚于新控件的 MOUSEMOVE 到达（与行悬停同理），无条件清会让新按钮的提示闪一下。
+    ;   用 ClipTipHwnd（待显示或已显示的目标）而非 HoverTipKeyOf，才能把「还没弹出就移走」的计时也取消。
+    if (h = ClipTipHwnd)
         ClipTooltipClear()
     if ClipEditing {
         ; 编辑态点亮的不是行，而是操作条按钮（ClipHoverTip 存按钮名）
