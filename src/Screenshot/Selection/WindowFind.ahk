@@ -87,8 +87,36 @@ _EnumWinFn(h) {
     l := NumGet(r, 0, "Int"), t := NumGet(r, 4, "Int")
     rt := NumGet(r, 8, "Int"), b := NumGet(r, 12, "Int")
     if (_GFP_mx >= l && _GFP_mx < rt && _GFP_my >= t && _GFP_my < b) {
-        _GFP_found := h
-        return false  ; 停止枚举
+        ; GetWindowRect 含 Win10/11 不可见的调整边框与投影（比可见窗口外扩约 7~8px），
+        ; 命中后再按可见边界（DWM 扩展帧边界）确认，避免悬停在窗口外沿的不可见边框上误选中
+        if GetWindowVisibleRect(h, &vl, &vt, &vr, &vb)
+            && _GFP_mx >= vl && _GFP_mx < vr && _GFP_my >= vt && _GFP_my < vb {
+            _GFP_found := h
+            return false  ; 停止枚举
+        }
     }
     return true
+}
+
+; 取窗口的「可见边界」：优先 DWM 扩展帧边界（DWMWA_EXTENDED_FRAME_BOUNDS，排除 Win10/11
+; 不可见的调整边框与投影阴影，与 ShareX 取窗口区域的做法一致）；DWM 不可用、
+; 查询失败或返回空矩形时回退 GetWindowRect（含不可见边框，行为与旧实现一致）。
+; 返回 true=成功（l/t/r/b 为物理像素屏幕坐标，与截图线程 DPI 上下文一致）；false=窗口已失效。
+GetWindowVisibleRect(hwnd, &l, &t, &r, &b) {
+    static DWMWA_EXTENDED_FRAME_BOUNDS := 9
+    rect := Buffer(16)
+    hr := 0
+    try hr := DllCall("dwmapi\DwmGetWindowAttribute", "Ptr", hwnd
+        , "UInt", DWMWA_EXTENDED_FRAME_BOUNDS, "Ptr", rect.Ptr, "UInt", rect.Size, "Int")
+    if (hr = 0) {
+        l := NumGet(rect, 0, "Int"), t := NumGet(rect, 4, "Int")
+        r := NumGet(rect, 8, "Int"), b := NumGet(rect, 12, "Int")
+        if (r > l && b > t)
+            return true
+    }
+    if !DllCall("GetWindowRect", "Ptr", hwnd, "Ptr", rect.Ptr)
+        return false
+    l := NumGet(rect, 0, "Int"), t := NumGet(rect, 4, "Int")
+    r := NumGet(rect, 8, "Int"), b := NumGet(rect, 12, "Int")
+    return (r > l && b > t)
 }

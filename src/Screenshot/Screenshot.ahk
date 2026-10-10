@@ -105,23 +105,19 @@ class RegionSetting {
     check_win_id() {
         if (this.win_id = 0)
             return true
-        if !WinExist("ahk_id " this.win_id) {
+        ; 用可见边界（DWM 扩展帧边界，见 WindowFind.ahk GetWindowVisibleRect）替代 WinGetPos：
+        ; WinGetPos/GetWindowRect 在 Win10/11 会带上不可见的调整边框与投影，使窗口高亮与
+        ; 截图区域比可见窗口外扩约 7~8px（对齐 ShareX）。窗口已销毁或查询失败时回落自由矩形。
+        ; 本函数由悬停/拖动定时器与消息回调复用，DllCall 失败只返回 false、不抛异常，中断更安全。
+        if !GetWindowVisibleRect(this.win_id, &l, &t, &r, &b) {
             this.win_id := 0
             return false
         }
-        ; 窗口可能在 WinExist 与 WinGetPos 之间消失（AHK v2 对已销毁窗口抛 TargetError）。
-        ; 本函数由悬停/拖动定时器与消息回调复用，异常会顺着定时器线程中断整个截图会话（蒙版残留），
-        ; 故统一兜底为「窗口已失效」，回落自由矩形
-        try WinGetPos &x, &y, &w, &h, "ahk_id " this.win_id
-        catch {
-            this.win_id := 0
-            return false
-        }
-        this.left := x
-        this.top := y
-        this.right := x + w
-        this.bottom := y + h
-        return (w > 0 && h > 0)
+        this.left := l
+        this.top := t
+        this.right := r
+        this.bottom := b
+        return true
     }
 
     ; 输出 x/y/w/h（会先同步窗口坐标）
