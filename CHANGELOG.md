@@ -2,7 +2,7 @@
 
 本文件记录 ZestCaps 各版本的更新内容。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased]
+## [0.4.4] - 2026-10-12
 
 ### 新增
 
@@ -41,6 +41,10 @@
   「返回 / 粘贴」按钮本应用悬停提示说明用途，却用 `GuiControl.ToolTip` 设置 —— AHK v2 并没有
   这个属性，赋值既不报错也不显示（只是给对象挂了个自定义属性），鼠标悬停什么也看不到；现改用
   全局 `ToolTip()` 命令，在浮窗的鼠标移动 / 移出消息里按光标下的控件显隐提示。
+- **截图进入编辑态时立刻取消会偶发卡死**：选区→编辑的过渡动画播放期间（约 160 毫秒）按 `Esc`
+  退出，偶发整个界面僵住不再响应。原因是动画正把工具栏第二行设为「分层窗口」（`WinSetTransparent`），
+  分层窗口在动画途中被销毁会与窗口消息处理互锁。现在销毁工具栏前先中止过渡动画并撤掉整窗透明度，
+  动画期内取消不再死锁。
 
 ## [0.4.3] - 2026-10-08
 
@@ -589,7 +593,8 @@
 - 基于 AutoHotkey v2，绿色免安装；`build.bat` 可编译为独立 `zestcaps.exe`
 - 全局未捕获错误处理与调试日志，配备按键看门狗防假死
 
-[Unreleased]: https://github.com/tt22yui/zestcaps/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/tt22yui/zestcaps/compare/v0.4.4...HEAD
+[0.4.4]: https://github.com/tt22yui/zestcaps/releases/tag/v0.4.4
 [0.4.3]: https://github.com/tt22yui/zestcaps/releases/tag/v0.4.3
 [0.4.2]: https://github.com/tt22yui/zestcaps/releases/tag/v0.4.2
 [0.4.1]: https://github.com/tt22yui/zestcaps/releases/tag/v0.4.1
