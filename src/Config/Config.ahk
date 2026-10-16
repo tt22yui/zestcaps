@@ -159,6 +159,12 @@ EDIT_LINE_WIDTH_DEFAULT := 2                             ; 默认线宽档位（
 EDIT_MOSAIC_CELL        := 12                                    ; 马赛克格子尺寸（图片空间像素）：越大格子越粗，像素化越明显
 EDIT_MOSAIC_BRUSH_R     := [10, 15, 22]                  ; 马赛克笔头半径（图片空间像素），按线条粗细档位（细/中/粗）取：笔划扫过的格子被像素化
 EDIT_BRUSH_MIN_DIST := 3                                          ; 画笔抽稀最小间距（显示空间像素，缩放后视觉疏密一致）
+; 箭头（ShareX Modern 画法：圆头箭杆 + 实心宽翼箭头）各项尺寸均按线宽等比缩放
+EDIT_ARROW_SCALE          := 1.5                                   ; 箭头整体尺寸倍数（头长/翼宽/圆角/杆宽一起乘；比同档位线宽大一档）
+EDIT_ARROW_HEAD_LEN       := 5.0                                   ; 头长系数（× SCALE 后 = 7.5 × 线宽；ShareX 原值 7.5）
+EDIT_ARROW_HEAD_WING      := 2.1                                   ; 翼半宽系数（× SCALE 后 = 3.15 × 线宽；ShareX 原值 3.15）
+EDIT_ARROW_HEAD_MAX_RATIO := 0.65                                  ; 短箭头头部等比缩小的上限（头长 ≤ 杆长 × 该比例，避免头比杆长）
+EDIT_ARROW_HEAD_ROUND     := 1.0                                   ; 头部圆角半径系数（× SCALE 后 = 1.5 × 线宽；0 = 保持尖角）
 EDIT_TEXT_FONT_SIZE  := [22, 30, 42]                              ; 文本标注字号档位（图片空间像素），按线条粗细档位（细/中/粗）取
 EDIT_TEXT_FONT       := "Microsoft YaHei"                           ; 文本标注字体
 EDIT_TEXT_BG_ALPHA   := 0xB3                                          ; 文本底色块不透明度（~70%，Flameshot 式深色底块，复杂背景下保证可读性）

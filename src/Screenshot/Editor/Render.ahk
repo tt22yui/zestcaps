@@ -88,11 +88,14 @@ EditorRenderFull() {
 ; 线宽按标注创建时快照的档位（ann.penWidth），缩放后不小于 1px
 ; ------------------------------------------------------------------
 EditorDrawAnnotation(G, ann, s) {
+    global EDIT_ARROW_SCALE
     w := Max(1, ann.penWidth * s)
     switch ann.type {
         case "arrow":
-            pPen := Gdip_CreatePen(ann.color, w)
-            EditorDrawArrow(G, pPen, ann.x1 * s, ann.y1 * s, ann.x2 * s, ann.y2 * s, w)
+            ; 箭头整体尺寸比同档位线宽大一档（EDIT_ARROW_SCALE 倍，头与杆一起放大）
+            aw := w * EDIT_ARROW_SCALE
+            pPen := Gdip_CreatePen(ann.color, aw)
+            EditorDrawArrow(G, pPen, ann.x1 * s, ann.y1 * s, ann.x2 * s, ann.y2 * s, aw, ann.color)
             Gdip_DeletePen(pPen)
         case "rect":
             pPen := Gdip_CreatePen(ann.color, w)
@@ -183,28 +186,90 @@ EditorTextDraw(G, text, x, y, fontSize, color, fontFamily) {
     }
 }
 
-; 箭头：主线 + 两条箭头翼线（翼与主线约 30° 夹角）；首尾用圆形端点，
-; 头部两条翼线与主线在头尖交融成圆头，尾部收成圆头，避免尖角
-EditorDrawArrow(G, pPen, x1, y1, x2, y2, penW) {
+; 箭头：ShareX Modern 画法 —— 圆头箭杆 + 实心宽翼箭头（对照 ShareX.ImageEditor 的
+; ComputeArrowPoints / CreateModernArrowGeometry：headSize = 2×箭头线宽，头长 = headSize×2.5，
+; 翼半宽 = headSize×1.5×tan(π/5.14)）。头部是一块实心三角形、三个角按 EDIT_ARROW_HEAD_ROUND 圆化，
+; 不再用「描边翼线 + 尖端圆点」拼接，也就没有接缝鼓包。
+; 箭头线宽 penW = 线宽档位 × EDIT_ARROW_SCALE（见 EditorDrawAnnotation），头长/翼宽/圆角/杆宽都基于它等比缩放；
+; 短箭头按 EDIT_ARROW_HEAD_MAX_RATIO 等比缩小整个头部，避免头比杆长。
+EditorDrawArrow(G, pPen, x1, y1, x2, y2, penW, color) {
+    global EDIT_ARROW_HEAD_LEN, EDIT_ARROW_HEAD_WING, EDIT_ARROW_HEAD_MAX_RATIO, EDIT_ARROW_HEAD_ROUND
     DllCall("gdiplus\GdipSetPenStartCap", "ptr", pPen, "int", 2)  ; LineCapRound 圆头
     DllCall("gdiplus\GdipSetPenEndCap", "ptr", pPen, "int", 2)
-    Gdip_DrawLine(G, pPen, x1, y1, x2, y2)
     dx := x2 - x1, dy := y2 - y1
     len := Sqrt(dx * dx + dy * dy)
     if (len < 1)
         return
     ux := dx / len, uy := dy / len
-    al := Max(12, penW * 3)  ; 翼长：与线宽相关，保证可见
-    Gdip_DrawLine(G, pPen, x2, y2, x2 - ux * al + uy * al * 0.5, y2 - uy * al - ux * al * 0.5)
-    Gdip_DrawLine(G, pPen, x2, y2, x2 - ux * al - uy * al * 0.5, y2 - uy * al + ux * al * 0.5)
-    ; 头尖再叠一个同色实心圆：两条翼线与主线在头尖交融，视觉上进一步圆润
-    argb := Buffer(4)
-    DllCall("gdiplus\GdipGetPenColor", "ptr", pPen, "ptr", argb)
-    c := NumGet(argb, 0, "uint")
-    r := penW * 0.75                    ; 圆润半径（略大于半线宽，使其明显）
-    pBrush := Gdip_BrushCreateSolid(c)
-    Gdip_FillEllipse(G, pBrush, x2 - r, y2 - r, r * 2, r * 2)
+    hh := penW * EDIT_ARROW_HEAD_LEN        ; 头长
+    wing := penW * EDIT_ARROW_HEAD_WING     ; 翼半宽（翼到杆轴的垂直距离）
+    r := penW * EDIT_ARROW_HEAD_ROUND       ; 头部三个角的圆角半径
+    if (hh > len * EDIT_ARROW_HEAD_MAX_RATIO) {   ; 短箭头：整个头部（含圆角）等比缩小
+        k := len * EDIT_ARROW_HEAD_MAX_RATIO / hh
+        hh *= k, wing *= k, r *= k
+    }
+    ; 头尖顶点：圆角会在尖端内侧"吃掉"一小段（二次贝塞尔中点内缩 = 0.5 × 半径 × cos(头尖半角)），
+    ; 把顶点沿杆向前推等量，保证圆角后的箭头尖端仍正好落在拖拽终点上
+    tLift := 0.5 * r * (hh / Sqrt(hh * hh + wing * wing))
+    tx := x2 + ux * tLift, ty := y2 + uy * tLift
+    ; 箭杆在头部内部收笔（圆头端帽被实心头部盖住，不会从尖端冒出来）
+    Gdip_DrawLine(G, pPen, x1, y1, tx - ux * hh * 0.6, ty - uy * hh * 0.6)
+    ; 头部实心三角形：两翼底角 → 尖端（底边垂直于杆，箭杆从中线接入）；
+    ; 三个角按半径 r 圆化，避免尖角发"戳"
+    px := -uy, py := ux
+    bx := tx - ux * hh, by := ty - uy * hh
+    xs := [bx + px * wing, tx, bx - px * wing]
+    ys := [by + py * wing, ty, by - py * wing]
+    head := EditorRoundPolygon(xs, ys, r)
+    pBrush := Gdip_BrushCreateSolid(color)
+    EditorFillPolygon(G, pBrush, head.xs, head.ys)
     Gdip_DeleteBrush(pBrush)
+}
+
+; 把凸多边形的每个角按半径 r 圆化，返回 {xs, ys}
+; 做法：在该角的两条邻边上各退让 c 取两点，用二次贝塞尔（控制点 = 原顶点）近似圆弧，再采样成折线；
+; c 不超过相邻边长的一半，保证圆角不会互相吃掉（尖角多边形也能安全退化）
+EditorRoundPolygon(inXs, inYs, r) {
+    n := inXs.Length
+    xs := [], ys := []
+    loop n {
+        i := A_Index
+        p := (i = 1) ? n : i - 1
+        q := (i = n) ? 1 : i + 1
+        vx := inXs[i], vy := inYs[i]
+        d1x := inXs[p] - vx, d1y := inYs[p] - vy      ; 指向前一顶点的边向量
+        d2x := inXs[q] - vx, d2y := inYs[q] - vy      ; 指向后一顶点的边向量
+        l1 := Sqrt(d1x * d1x + d1y * d1y), l2 := Sqrt(d2x * d2x + d2y * d2y)
+        if (l1 < 0.001 || l2 < 0.001) {
+            xs.Push(vx), ys.Push(vy)
+            continue
+        }
+        c := Min(r, l1 * 0.45, l2 * 0.45)
+        ax := vx + d1x / l1 * c, ay := vy + d1y / l1 * c   ; 入边退让点
+        ex := vx + d2x / l2 * c, ey := vy + d2y / l2 * c   ; 出边退让点
+        xs.Push(ax), ys.Push(ay)
+        loop 5 {                                            ; 二次贝塞尔 A →（控制 V）→ E 采样
+            t := A_Index / 6
+            mt := 1 - t
+            xs.Push(mt * mt * ax + 2 * mt * t * vx + t * t * ex)
+            ys.Push(mt * mt * ay + 2 * mt * t * vy + t * t * ey)
+        }
+        xs.Push(ex), ys.Push(ey)
+    }
+    return { xs: xs, ys: ys }
+}
+
+; 填充实心多边形（xs/ys = 顶点坐标数组，按顺序连成闭合区域）
+; 直接 DllCall GdipFillPolygon：库封装的 Gdip_FillPolygon 在 AHK v2 下用 `A_AhkVersion < "2"`
+; 比较字符串会抛「Expected a Number but got a String」（与 Gdip_DrawLines 同款问题），故自建 PointF 缓冲直调
+EditorFillPolygon(G, pBrush, xs, ys) {
+    n := xs.Length
+    ptBuf := Buffer(8 * n)
+    loop n {
+        i := A_Index
+        NumPut("float", xs[i], "float", ys[i], ptBuf, 8 * (i - 1))
+    }
+    DllCall("gdiplus\GdipFillPolygon", "Ptr", G, "Ptr", pBrush, "Ptr", ptBuf, "int", n, "int", 0)
 }
 
 ; 画笔：圆角折线（逐点连线，线帽 Round + 线连接 Round，平滑无尖角）
