@@ -181,21 +181,42 @@ EditorRButtonDown(wParam, lParam, msg, hwnd) {
 }
 
 ; ------------------------------------------------------------------
-; 光标：画笔/马赛克工具用小圆圈（WM_SETCURSOR 拦截，按当前工具切换）
-; 其他工具走默认（箭头）；未选工具拖动也走默认，避免编辑区拖动时光标怪异
+; 光标：按当前工具切换（WM_SETCURSOR 拦截）
+;  矩形/椭圆/箭头/画笔 → 系统十字光标（IDC_CROSS）；文本 → 系统文本光标（IDC_IBEAM）；
+;  马赛克 → 动态小圆圈（圆环大小对应马赛克笔头半径，见 EditorCreateCircleCursor）；
+;  未选工具 → 默认箭头（拖动移动编辑窗），避免编辑区拖动时光标怪异
 ; ------------------------------------------------------------------
 EditorSetCursor(wParam, lParam, msg, hwnd) {
     global EditorTool
     if (hwnd != EditorHwnd)
         return
-    if (EditorTool = "brush" || EditorTool = "mosaic") {
-        ; 小圆圈光标已设置：返回 true 接管本消息；生成失败则落到下方裸 return 交系统默认
-        if EditorApplyCircleCursor()
-            return true
-    }
+    ; 已映射专属光标并设置成功：返回 true 接管本消息；未映射 / 圆环生成失败则落到下方裸 return 交系统默认
+    if EditorApplyToolCursor(EditorTool)
+        return true
     ; 其它工具默认箭头 / 光标生成失败：裸 return。切勿写 return false——AHK v2 中返回整数
     ; （含 0/false）会被当作消息应答并终止 WM_SETCURSOR 默认处理，导致编辑窗默认光标无法恢复
     ; （与 Select.ahk:558 记录的同款陷阱一致）
+}
+
+; 工具 → 系统标准光标 ID（LoadCursor 的 IDC_* 常量）；0 = 该工具不用系统光标（马赛克走自绘圆环）
+EditorToolCursorId(tool) {
+    switch tool {
+        case "rect", "ellipse", "arrow", "brush": return 32515  ; IDC_CROSS 十字
+        case "text":                              return 32513  ; IDC_IBEAM 文本工字形
+        default:                                  return 0
+    }
+}
+
+; 应用工具对应光标：已设置返回 true；未映射或自绘光标生成失败返回 false（交系统默认箭头）
+EditorApplyToolCursor(tool) {
+    if (tool = "mosaic")
+        return EditorApplyCircleCursor()
+    id := EditorToolCursorId(tool)
+    if id {
+        DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", id))
+        return true
+    }
+    return false
 }
 
 ; 应用小圆圈光标（画笔/马赛克）；返回 true 表示已设置，false 表示生成失败走默认
@@ -257,12 +278,11 @@ EditorCreateCircleCursor() {
     return hcur
 }
 
-; 刷新当前工具对应光标：画笔/马赛克用小圆圈，其余用标准箭头
-; （文本输入框等临时窗口销毁后系统可能不自动复位光标，需主动重设）
+; 刷新当前工具对应光标：已选工具应用其专属光标（十字/文本/圆环），未选工具显式复位系统箭头
+; （鼠标静止时 WM_SETCURSOR 不触发；文本输入框等临时窗口销毁后系统也可能不自动复位光标）
 EditorRefreshCursor() {
     global EditorTool
-    if (EditorTool = "brush" || EditorTool = "mosaic")
-        EditorApplyCircleCursor()
-    else
-        DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", 32512))  ; IDC_ARROW=32512 标准箭头
+    if EditorApplyToolCursor(EditorTool)
+        return
+    DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", 32512))  ; IDC_ARROW=32512 标准箭头
 }

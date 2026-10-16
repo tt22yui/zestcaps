@@ -287,12 +287,10 @@ ToolbarToolClick(name, *) {
         EditorTextCommit()
     EditorTool := name
     EditorToolbarRefresh()
-    ; 切到画笔/马赛克立刻应用圆环光标；其他工具恢复标准箭头（鼠标静止时 WM_SETCURSOR 不触发，需主动刷新；
-    ; 注意不可用 SetCursor(NULL)——NULL 会把光标隐藏直到下次 WM_SETCURSOR，表现为「鼠标偶发被遮挡」）
-    if (name = "brush" || name = "mosaic")
-        EditorApplyCircleCursor()
-    else
-        DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", 32512))  ; IDC_ARROW=32512 标准箭头
+    ; 鼠标静止时 WM_SETCURSOR 不触发，切工具后需主动刷新光标：
+    ; 矩形/椭圆/箭头/画笔=系统十字、文本=系统工字形、马赛克=圆环、其余=标准箭头
+    ; （注意不可用 SetCursor(NULL)——NULL 会把光标隐藏直到下次 WM_SETCURSOR，表现为「鼠标偶发被遮挡」）
+    EditorRefreshCursor()
 }
 
 ; 输出按钮：选区阶段 = 写结果给选区调度；编辑阶段 = 转发编辑器动作

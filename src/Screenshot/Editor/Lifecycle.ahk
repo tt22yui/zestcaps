@@ -111,6 +111,9 @@ EditorCleanup() {
         Gdip_DisposeImage(EditorBgBase)
         EditorBgBase := 0
     }
+    ; 光标收尾：先复位系统箭头再释放句柄 —— 一是避免工具遗留的十字（矩形/椭圆/箭头）/工字形（文本）
+    ; 指针悬停在桌面上直到下次移动，二是避免销毁「当前正在生效」的动态光标句柄（与 EditorPinInPlace 同一手法）
+    DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", 32512))  ; IDC_ARROW 标准箭头
     if EditorCircleCursor {   ; 释放动态光标（CreateCursor 句柄）
         DllCall("DestroyCursor", "Ptr", EditorCircleCursor)
         EditorCircleCursor := 0
@@ -202,10 +205,11 @@ EditorPinInPlace() {
 
     ; 就地钉屏不经过 EditorCleanup，这里补做两件只属于「编辑会话」的收尾：
     ;   1) 圆圈光标句柄只在 EditorCleanup 中释放，本路径必须自己释放，否则每次就地钉屏泄漏一个 USER 句柄；
-    ;      先切回系统箭头再销毁，避免销毁正在生效的光标（否则指针可能瞬间异常）
+    ;      先无条件切回系统箭头再销毁动态光标，避免销毁正在生效的光标（否则指针可能瞬间异常），
+    ;      同时复位矩形/椭圆/箭头（十字）、文本（工字形）留下的系统光标，避免钉屏画面残留十字/工字形指针
     ;   2) EditorResult 复位，避免上一会话的结果残留到下一次编辑
+    DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", 32512))  ; IDC_ARROW 标准箭头
     if EditorCircleCursor {
-        DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", 32512))  ; IDC_ARROW 标准箭头
         DllCall("DestroyCursor", "Ptr", EditorCircleCursor)
         EditorCircleCursor := 0
     }
