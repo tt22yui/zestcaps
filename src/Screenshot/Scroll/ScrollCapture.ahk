@@ -1,8 +1,8 @@
 ; ==================================================================
-; 滚动截图（手动滚动 + 自动抓帧拼接）
+; 滚动截图（自动滚动 + 自动抓帧拼接）
 ; 入口：RunScrollCapture(region) —— 由 F1 选区工具栏「滚动截图」动作调用
-; 交互：用户自己向下滚动目标内容；本模块轮询区域画面，检测到变化且稳定后
-;       自动抓帧并用「垂直重叠匹配」拼接到长图；Esc / 右键结束，返回长图 bitmap。
+; 交互：进入后向选区中心的窗口自动投递滚轮消息（光标保持不动），每滚一步抓一帧，
+;       用「垂直重叠匹配」拼接到长图；滚到底自动结束，Esc / 右键可提前结束。
 ; 算法（ShareX 思路重写，非拷贝，无 GPL 代码）：
 ;   1) 逐行 memcmp 在「累计结果底部」与「新帧各行」之间找最长连续匹配（重叠高度）；
 ;   2) 忽略左右边距（滚动条 / 边缘噪点）；自动识别并剔除固定底栏（吸底区）；
@@ -56,6 +56,56 @@ ScrollImagesIdentical(a, b) {
     Gdip_UnlockBits(a, &bdA)
     Gdip_UnlockBits(b, &bdB)
     return same
+}
+
+; ------------------------------------------------------------------
+; 取屏幕坐标处最深的子窗口（不移动光标）
+; ------------------------------------------------------------------
+ScrollWindowFromPoint(x, y) {
+    ; POINT 按值传入：x86/x64 下都可用两个 32 位分量拼成一个 Int64
+    packed := ((y & 0xFFFFFFFF) << 32) | (x & 0xFFFFFFFF)
+    return DllCall("WindowFromPoint", "Int64", packed, "Ptr")
+}
+
+; ------------------------------------------------------------------
+; 向指定窗口投递一次垂直滚轮（WM_MOUSEWHEEL）
+; 不移动光标、也不切换前台窗口；amount 为滚轮格数（正数向下）
+; ------------------------------------------------------------------
+ScrollWheelAt(target, x, y, amount) {
+    if !target || !DllCall("IsWindow", "Ptr", target)
+        return false
+    delta := -120 * amount                    ; 向下为负，一格 120
+    wp := ((delta & 0xFFFF) << 16)            ; 高 16 位为带符号 delta
+    lp := ((y & 0xFFFF) << 16) | (x & 0xFFFF) ; 低 16 位 x、高 16 位 y（屏幕坐标）
+    try PostMessage(0x020A, wp, lp, , "ahk_id " target)
+    catch
+        return false
+    return true
+}
+
+; ------------------------------------------------------------------
+; 滚动后等待画面稳定：连续两次抓帧一致即返回该帧；超时返回最后一帧
+; 调用方负责释放返回值；抓帧一直失败返回 0
+; ------------------------------------------------------------------
+ScrollWaitStable(region, timeoutMs) {
+    global SCROLL_POLL_MS
+    prev := 0
+    deadline := A_TickCount + timeoutMs
+    loop {
+        Sleep SCROLL_POLL_MS
+        cur := CaptureRegionLive(region)
+        if !cur
+            continue
+        if prev && ScrollImagesIdentical(cur, prev) {
+            Gdip_DisposeImage(prev)
+            return cur
+        }
+        if prev
+            Gdip_DisposeImage(prev)
+        prev := cur
+        if A_TickCount >= deadline
+            return prev
+    }
 }
 
 ; ------------------------------------------------------------------
@@ -183,18 +233,31 @@ ScrollStitchFrame(result, current, autoIgnoreBottom, best, &status) {
 }
 
 ; ------------------------------------------------------------------
-; 滚动截图主流程：阻塞直到用户结束（Esc / 右键 / 超时）
+; 滚动截图主流程：自动滚到底，或用户 Esc / 右键 / 超时结束
 ; region：选区（RegionSetting）；调用方需已拆掉选区内拦截层/工具栏，
 ;         并保留蒙版/边框作区域指示（本函数不接管覆盖层）
 ; 返回：拼接好的长图 bitmap（调用方接管，编辑窗负责释放）；取消/失败返回 0
 ; ------------------------------------------------------------------
 RunScrollCapture(region) {
-    global SCROLL_POLL_MS, SCROLL_TIMEOUT_MS
+    global SCROLL_WHEEL_AMOUNT, SCROLL_STEP_DELAY_MS, SCROLL_SETTLE_MS, SCROLL_TIMEOUT_MS
     global ScreenshotEscCancel
 
     region.GetRegionRect(&rx, &ry, &rw, &rh)
+    cx := rx + rw // 2
+    cy := ry + rh // 2
+
     SuppressIndicator(true)   ; 先抑制指示器，保证首帧不含指示器
     tip := ScrollTipCreate({l: rx, t: ry, r: rx + rw, b: ry + rh})
+
+    ; 自动滚动目标：选区中心下的控件。光标保持不动，直接向它投递滚轮消息；
+    ; 不激活窗口、不移动光标，避免悬停高亮 / tooltip 进入抓帧画面。
+    target := ScrollWindowFromPoint(cx, cy)
+    if !target {
+        ScrollTipDestroy(tip)
+        SuppressIndicator(false)
+        DebugLog("滚动截图: 选区中心没有可投递滚轮消息的窗口")
+        return 0
+    }
 
     f0 := CaptureRegionLive(region)  ; 滚动截图必须抓实时内容，不能用冻结尾图
     if !f0 {
@@ -214,9 +277,9 @@ RunScrollCapture(region) {
         return 0
     }
     base := f0            ; 已并入 result 的最近一帧（与 result 引用不同，均可独立释放）
-    staged := 0           ; 已检测到变化、等待稳定的候选帧
     frameCount := 1
     ScrollTipUpdate(tip, frameCount, Gdip_GetImageHeight(result))
+    DebugLog("滚动截图: 自动滚动 " SCROLL_WHEEL_AMOUNT " 格 / " SCROLL_STEP_DELAY_MS "ms")
 
     stopped := {v: false}
     Hotkey "*RButton", (*) => (stopped.v := true), "On"
@@ -227,43 +290,38 @@ RunScrollCapture(region) {
         while !stopped.v {
             if A_TickCount > deadline
                 break
-            Sleep SCROLL_POLL_MS
-            cur := CaptureRegionLive(region)  ; 逐帧抓实时内容（用户滚动后画面才会变化）
+            ; 每步投递滚轮，等页面滚起来并稳定后再抓帧；到底后画面不再变化
+            if !ScrollWheelAt(target, cx, cy, SCROLL_WHEEL_AMOUNT) {
+                DebugLog("滚动截图: 目标窗口已失效，停止")
+                break
+            }
+            Sleep SCROLL_STEP_DELAY_MS
+            cur := ScrollWaitStable(region, SCROLL_SETTLE_MS)
             if !cur
                 continue
+            if stopped.v {
+                ; Esc / 右键在等待期间触发：不再拼接这一帧
+                Gdip_DisposeImage(cur)
+                break
+            }
             if ScrollImagesIdentical(cur, base) {
-                ; 与已并入帧相同：无新内容，丢弃候选项
-                if staged {
-                    Gdip_DisposeImage(staged)
-                    staged := 0
-                }
+                ; 画面没有变化：已到底（或目标不响应滚轮），结束
                 Gdip_DisposeImage(cur)
-                continue
+                break
             }
-            if staged && ScrollImagesIdentical(cur, staged) {
-                ; 连续两帧相同 → 画面稳定，拼接本帧
-                newResult := ScrollStitchFrame(result, staged, true, best, &st)
-                if newResult {
-                    Gdip_DisposeImage(result)
-                    result := newResult
-                    Gdip_DisposeImage(base)
-                    base := cur            ; cur 与 staged 内容一致，接管为已并入帧
-                    Gdip_DisposeImage(staged)
-                    staged := 0
-                    frameCount++
-                    ScrollTipUpdate(tip, frameCount, Gdip_GetImageHeight(result))
-                    continue               ; cur 已被 base 接管，跳过尾部释放
-                }
-                ; 拼接失败（无法匹配）：放弃本帧，保持原结果
-                Gdip_DisposeImage(staged)
-                staged := 0
+            newResult := ScrollStitchFrame(result, cur, true, best, &st)
+            if !newResult {
+                ; 拼接失败：继续滚只会让重叠更少，保留已拼结果并结束
                 Gdip_DisposeImage(cur)
-                continue
+                DebugLog("滚动截图: 拼接失败，停止（已捕获 " frameCount " 帧）")
+                break
             }
-            ; 画面仍在变化：暂存本帧等待稳定
-            if staged
-                Gdip_DisposeImage(staged)
-            staged := cur
+            Gdip_DisposeImage(result)
+            result := newResult
+            Gdip_DisposeImage(base)
+            base := cur
+            frameCount++
+            ScrollTipUpdate(tip, frameCount, Gdip_GetImageHeight(result))
         }
     } finally {
         Hotkey "*RButton", "Off"
@@ -272,8 +330,6 @@ RunScrollCapture(region) {
         ScrollTipDestroy(tip)
         SuppressIndicator(false)   ; 恢复指示器（成功/取消/超时/异常均走这里）
     }
-    if staged
-        Gdip_DisposeImage(staged)
     if base
         Gdip_DisposeImage(base)
     DebugLog("滚动截图: 完成，帧数 " frameCount "，高度 " Gdip_GetImageHeight(result))
@@ -287,7 +343,8 @@ ScrollTipCreate(rect) {
     global SCROLL_TIP_BG, SCROLL_TIP_TEXT, SCROLL_TIP_HINT
     ; 按当前系统主题刷新提示条配色（「打开即定」：切系统主题后下次进入才变）
     ThemeApplyScreenshotTokens()
-    g := Gui("-Caption +AlwaysOnTop -DPIScale ToolWindow +E0x08000000")
+    ; +E0x20(WS_EX_TRANSPARENT)：提示条点击穿透，避免它恰好盖住选区时被当成滚轮目标
+    g := Gui("-Caption +AlwaysOnTop -DPIScale ToolWindow +E0x08000020")
     g.BackColor := SCROLL_TIP_BG
     g.SetFont("s10", "Microsoft YaHei")
     g.MarginX := 12
@@ -303,7 +360,7 @@ ScrollTipCreate(rect) {
 
 ScrollTipUpdate(tip, frames, height) {
     if tip && IsObject(tip.status)
-        try tip.status.Text := Format("已捕获 {} 帧 · 高度 {} px", frames, height)
+        try tip.status.Text := Format("自动滚动中 · 已捕获 {} 帧 · 高度 {} px", frames, height)
 }
 
 ScrollTipDestroy(tip) {

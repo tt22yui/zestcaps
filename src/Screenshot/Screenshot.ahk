@@ -25,7 +25,7 @@
 #Include "Common\FreezeFrame.ahk" ; 冻结帧（按下热键先抓整屏快照，选区期间画面定格）
 #Include "Common\ToolbarUI.ahk"  ; 工具栏通用组件（色块/扁平按钮/悬停），Editor 与选区工具栏共用
 #Include "Editor.ahk"
-#Include "Scroll\ScrollCapture.ahk"  ; 滚动截图（手动滚动 + 自动抓帧拼接），依赖 Editor/Pin 的 Esc 分发
+#Include "Scroll\ScrollCapture.ahk"  ; 滚动截图（自动滚轮 + 自动抓帧拼接），依赖 Editor/Pin 的 Esc 分发
 #Include "Selection\WindowFind.ahk"
 #Include "Selection\Select.ahk"
 
@@ -245,7 +245,7 @@ CaptureRegion(region) {
 }
 
 ; ------------------------------------------------------------------
-; 实时抓屏（忽略冻结快照）：滚动截图必须在用户滚动过程中持续抓取实时内容
+; 实时抓屏（忽略冻结快照）：滚动截图必须在自动滚动过程中持续抓取实时内容
 ; ------------------------------------------------------------------
 CaptureRegionLive(region) {
     pBitmap := Gdip_BitmapFromScreen(region.ScreenString(), 0x40CC0020)
@@ -332,8 +332,9 @@ SelectRegionToCapture() {
                 FinishSelectionOverlays(false, true)
                 DebugLog("Screenshot: 已钉屏")
             case "scroll":
-                ; 滚动截图：拆掉选区内透明拦截层与动作工具栏（用户需透过区域操作目标窗口滚动），
-                ; 保留蒙版/边框作区域指示；RunScrollCapture 阻塞直到用户 Esc/右键结束并返回长图；
+                ; 滚动截图：拆掉选区内透明拦截层与动作工具栏（自动滚动由 RunScrollCapture 投递
+                ; 滚轮消息，光标保持不动，不会挡住目标窗口），保留蒙版/边框作区域指示；
+                ; RunScrollCapture 阻塞直到自动到底或用户 Esc/右键结束并返回长图；
                 ; 完成后销毁覆盖层，交给标注编辑窗（独立路径：覆盖层新建，不走继承）
                 ovs := ScreenshotSelOverlays
                 ScreenshotSelOverlays := 0

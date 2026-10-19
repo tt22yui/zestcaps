@@ -61,11 +61,11 @@ macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大�
 
 ### 5. 滚动截图（长截图）
 
-- 在区域截图的动作工具栏点击「滚动截图」（`↕`）进入手动滚动模式
-- 用户自行向下滚动目标内容，工具轮询选区画面，检测到变化并稳定后**自动抓帧拼接**成长图
+- 在区域截图的动作工具栏点击「滚动截图」（`↕`）进入自动滚动模式
+- 工具向选区中心的窗口自动投递滚轮，**无需手动滚动**；每滚一步等待画面稳定后自动抓帧
 - 逐帧采用「垂直重叠匹配」拼接（并自动忽略滚动条与固定底栏），提示条实时显示已捕获帧数与高度
-- `Esc` 或右键结束，完成后自动打开**标注编辑窗**，可继续标注/复制/保存/钉屏
-- 适用于网页、聊天记录、文档等可滚动内容的整页抓取；仅支持向下滚动
+- 滚到底自动结束；`Esc` 或右键可提前结束，完成后自动打开**标注编辑窗**，可继续标注/复制/保存/钉屏
+- 滚动过程中光标保持不动，不会把悬停高亮/提示框带进画面；适用于网页、聊天记录、文档等可滚动内容，仅支持向下滚动
 
 ### 6. 启动闪屏动画
 
@@ -165,7 +165,7 @@ src\
 │   │   └── WindowFind.ahk  鼠标下真实窗口查找（跳过覆盖层）
 │   ├── Pin.ahk         截图钉屏（置顶/拖动/右键关闭）
 │   ├── Scroll\
-│   │   └── ScrollCapture.ahk  滚动截图（手动滚动 + 自动抓帧重叠拼接成长图）
+│   │   └── ScrollCapture.ahk  滚动截图（自动滚轮 + 自动抓帧重叠拼接成长图）
 │   └── Common\
 │       ├── Overlay.ahk     覆盖层共享组件（蒙版挖洞 + 4 条边框）
 │       ├── FreezeFrame.ahk 冻结帧（按下热键抓整屏快照，选区期间画面定格）
@@ -201,7 +201,7 @@ build.bat                编译脚本（输出 output\zestcaps_v<版本>.exe）
   - 剪贴板历史上限范围 / 保留时间档位与落盘路径（`CLIP_LIMIT_*`、`CLIP_KEEP_DAYS_*`、`CLIP_MAX_ITEM_CHARS`、`CLIP_STORE_*`、`ClipListLimit`、`ClipKeepDays`）
   - 启动闪屏尺寸/时长/配色（`SPLASH_*`）
   - 截图/选区/标注编辑窗参数（`SCREENSHOT_FILENAME`、`SEL_*`、`EDIT_*`、`SCREENSHOT_TIMEOUT_MS` 等）
-  - 滚动截图参数（`SCROLL_POLL_MS`、`SCROLL_TIMEOUT_MS`、`SCROLL_TIP_*` 等）
+  - 滚动截图参数（`SCROLL_WHEEL_AMOUNT`、`SCROLL_STEP_DELAY_MS`、`SCROLL_SETTLE_MS`、`SCROLL_POLL_MS`、`SCROLL_TIMEOUT_MS`、`SCROLL_TIP_*` 等）
 
 修改后需重启脚本生效。
 

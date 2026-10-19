@@ -52,11 +52,11 @@ The CapsLock-based input method switching on macOS has always been a great exper
 
 ### 5. Scrolling Screenshot (Long Screenshot)
 
-- Click "Scrolling Screenshot" (`↕`) in the region-screenshot action toolbar to enter manual-scroll mode
-- Scroll the target content yourself; the tool polls the selection and, once a change is detected and stabilized, **auto-captures and stitches frames** into a long image
+- Click "Scrolling Screenshot" (`↕`) in the region-screenshot action toolbar to enter auto-scroll mode
+- The tool posts wheel messages to the window at the selection center, so **no manual scrolling is needed**; after each step it waits for the content to settle and then captures a frame
 - Frames are stitched with **vertical overlap matching** (scrollbars and fixed footers are ignored automatically); a tip shows the captured frame count and height in real time
-- `Esc` or right-click to finish; the **annotation editor** then opens as usual for annotating/copying/saving/pinning
-- Suits full-page capture of scrollable content such as web pages, chat logs, and documents; downward scrolling only
+- Stops automatically at the bottom; `Esc` or right-click ends early, then the **annotation editor** opens as usual for annotating/copying/saving/pinning
+- The cursor stays put, so hover highlights/tooltips are not dragged into the capture; suits full-page capture of scrollable content such as web pages, chat logs, and documents; downward scrolling only
 
 ### 6. Startup Splash Animation
 
@@ -155,7 +155,7 @@ src\
 │   │   └── WindowFind.ahk  Real window under the cursor (skips the overlay)
 │   ├── Pin.ahk         Screenshot pinning (always-on-top / drag / right-click close)
 │   ├── Scroll\
-│   │   └── ScrollCapture.ahk  Scrolling screenshot (manual scroll + auto frame capture & overlap stitch)
+│   │   └── ScrollCapture.ahk  Scrolling screenshot (auto wheel scroll + frame capture & overlap stitch)
 │   └── Common\
 │       ├── Overlay.ahk     Shared overlay component (mask cut-out + 4 borders)
 │       ├── FreezeFrame.ahk Freeze frame (full-desktop snapshot on hotkey, static selection canvas)
@@ -191,7 +191,7 @@ build.bat               Build script (outputs output\zestcaps_v<version>.exe)
   - Clipboard history limit range / retention tiers / store path (`CLIP_LIMIT_*`, `CLIP_KEEP_DAYS_*`, `CLIP_MAX_ITEM_CHARS`, `CLIP_STORE_*`, `ClipListLimit`, `ClipKeepDays`)
   - Splash size/duration/colors (`SPLASH_*`)
   - Screenshot / selection / annotation-editor parameters (`SCREENSHOT_FILENAME`, `SEL_*`, `EDIT_*`, `SCREENSHOT_TIMEOUT_MS`, etc.)
-  - Scrolling-screenshot parameters (`SCROLL_POLL_MS`, `SCROLL_TIMEOUT_MS`, `SCROLL_TIP_*`, etc.)
+  - Scrolling-screenshot parameters (`SCROLL_WHEEL_AMOUNT`, `SCROLL_STEP_DELAY_MS`, `SCROLL_SETTLE_MS`, `SCROLL_POLL_MS`, `SCROLL_TIMEOUT_MS`, `SCROLL_TIP_*`, etc.)
 
 Restart the script after modifying.
 
