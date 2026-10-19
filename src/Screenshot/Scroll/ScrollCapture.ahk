@@ -196,7 +196,7 @@ RunScrollCapture(region) {
     SuppressIndicator(true)   ; 先抑制指示器，保证首帧不含指示器
     tip := ScrollTipCreate({l: rx, t: ry, r: rx + rw, b: ry + rh})
 
-    f0 := CaptureRegion(region)
+    f0 := CaptureRegionLive(region)  ; 滚动截图必须抓实时内容，不能用冻结尾图
     if !f0 {
         ScrollTipDestroy(tip)
         SuppressIndicator(false)
@@ -228,7 +228,7 @@ RunScrollCapture(region) {
             if A_TickCount > deadline
                 break
             Sleep SCROLL_POLL_MS
-            cur := CaptureRegion(region)
+            cur := CaptureRegionLive(region)  ; 逐帧抓实时内容（用户滚动后画面才会变化）
             if !cur
                 continue
             if ScrollImagesIdentical(cur, base) {

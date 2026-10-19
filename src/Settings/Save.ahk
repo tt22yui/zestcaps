@@ -37,7 +37,8 @@ ReadRBTime(hourEdit, minEdit) {
 ; autoResetOn / ddlReset：指示器页「空闲自动复位到英文」开关与空闲时间固定档下拉
 ; editClipLimit：剪贴板页「普通历史条数」可编辑下拉（置顶项属收藏，不计入该上限）
 ; ddlClipKeep：剪贴板页「保留时间」固定档下拉；按选中索引从 CLIP_KEEP_DAYS_OPTIONS 取回天数
-SaveSettings(GuiObj, IndicatorOn, PasteOn, ScreenshotOn, StartupOn, SplashOn, DesktopShortcutOn, AutoUpdateOn, editPasteKey, editShotKey, rbOn, editKeepDays, editTimeHour, editTimeMin, autoResetOn, ddlReset, editClipLimit, ddlClipKeep) {
+; FreezeOn：截图页「冻结屏幕画面」开关（写入 [Screenshot] FreezeScreen）
+SaveSettings(GuiObj, IndicatorOn, PasteOn, ScreenshotOn, FreezeOn, StartupOn, SplashOn, DesktopShortcutOn, AutoUpdateOn, editPasteKey, editShotKey, rbOn, editKeepDays, editTimeHour, editTimeMin, autoResetOn, ddlReset, editClipLimit, ddlClipKeep) {
     global CONFIG_FILE
     global CLIP_LIMIT_MIN, CLIP_LIMIT_MAX, CLIP_KEEP_DAYS_OPTIONS, AUTO_RESET_SECONDS_OPTIONS
     ; 快捷键冲突校验（非法 / CapsLock / 两功能相同均在此拦截）
@@ -84,6 +85,7 @@ SaveSettings(GuiObj, IndicatorOn, PasteOn, ScreenshotOn, StartupOn, SplashOn, De
         IniWrite (IndicatorOn ? 1 : 0), CONFIG_FILE, "Indicator", "IndicatorEnabled"
         IniWrite (PasteOn ? 1 : 0), CONFIG_FILE, "Features", "ClipboardListEnabled"
         IniWrite (ScreenshotOn ? 1 : 0), CONFIG_FILE, "Features", "ScreenshotEnabled"
+        IniWrite (FreezeOn ? 1 : 0), CONFIG_FILE, "Screenshot", "FreezeScreen"
         IniWrite (StartupOn ? 1 : 0), CONFIG_FILE, "Features", "StartupEnabled"
         IniWrite (DesktopShortcutOn ? 1 : 0), CONFIG_FILE, "Features", "DesktopShortcutEnabled"
         IniWrite (SplashOn ? 1 : 0), CONFIG_FILE, "Features", "SplashEnabled"

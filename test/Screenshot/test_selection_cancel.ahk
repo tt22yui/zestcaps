@@ -47,6 +47,7 @@ SetTimer(Watchdog, -15000)
 Watchdog() {
     global resultFile, ScreenshotMaskHwnds, ScreenshotSelHwnd, ScreenshotBorderHwnds
     try PinEscClose()
+    try FreezeFrameEnd()   ; 兜底销毁冻结层，避免全屏定格窗口残留
     for h in ScreenshotMaskHwnds {
         if WinExist("ahk_id " h)
             try WinClose("ahk_id " h)
@@ -76,10 +77,13 @@ Check(cond, label) {
 Visible(hwnd) => hwnd && DllCall("IsWindowVisible", "Ptr", hwnd) ? 1 : 0
 
 ScreenshotEnabled := true   ; 明确开启截图功能，避免配置差异让入口提前返回
+SCREENSHOT_FREEZE := true   ; 明确开启冻结画面，验证取消路径能同时清掉定格窗口
 Rec := {}
 DriveCancel() {
-    global Rec, ScreenshotMaskHwnds, ScreenshotBorderHwnds, ScreenshotSelHwnd, ScreenshotEscCancel, EscNeed
+    global Rec, ScreenshotMaskHwnds, ScreenshotBorderHwnds, ScreenshotSelHwnd, ScreenshotEscCancel, EscNeed, ScreenshotFreeze
     ; 取消前记录"建立阶段"的现场（这些值取消后都必须归零）
+    Rec.freezeHwnd := IsObject(ScreenshotFreeze) ? ScreenshotFreeze.hwnd : 0
+    Rec.freezeVisible := Visible(Rec.freezeHwnd)
     Rec.maskCount := ScreenshotMaskHwnds.Length
     Rec.maskHwnd := ScreenshotMaskHwnds.Length ? ScreenshotMaskHwnds[1] : 0
     Rec.maskVisible := Rec.maskHwnd && DllCall("IsWindowVisible", "Ptr", Rec.maskHwnd) ? 1 : 0
@@ -113,6 +117,8 @@ Check(Rec.borderCount = 4, "建立阶段：4 条边框已登记（实际 " Rec.b
 Check(Rec.bordersVisible = 4, "建立阶段：4 条边框全部可见（实际 " Rec.bordersVisible "/4）")
 Check(Rec.selVisible = 1, "建立阶段：选区透明拦截层可见")
 Check(Rec.escNeedDuring >= 1, "建立阶段：Esc 需求计数已 +1（实际 " Rec.escNeedDuring "）")
+Check(Rec.freezeHwnd != 0, "建立阶段：冻结层已创建")
+Check(Rec.freezeVisible = 1, "建立阶段：冻结层可见")
 
 ; ---- 取消后的清理 ----
 Check(ScreenshotMaskHwnds.Length = 0, "取消后蒙版登记表已清空")
@@ -124,6 +130,8 @@ Check(EscNeed = 0, "取消后 Esc 需求计数归零（实际 " EscNeed "）")
 Check(!WinExist("ahk_id " Rec.maskHwnd), "取消后蒙版窗口已销毁")
 Check(!WinExist("ahk_id " Rec.borderHwnd), "取消后边框窗口已销毁")
 Check(!WinExist("ahk_id " Rec.selHwnd), "取消后拦截层窗口已销毁")
+Check(!WinExist("ahk_id " Rec.freezeHwnd), "取消后冻结层窗口已销毁")
+Check(!IsObject(ScreenshotFreeze), "取消后冻结会话已清空")
 ; 上述三者只能由 _DestroyOverlays 完成，而该函数第一步即 Hotkey "*RButton", "Off"，
 ; 故"取消后右键不再被吞掉"由这组断言间接验证（AHK 无热键启用状态查询，直接探测会改状态）
 

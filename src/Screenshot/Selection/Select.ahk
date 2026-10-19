@@ -277,6 +277,7 @@ _DestroyOverlays(maskOv, borders, selGui, toolbar := 0, keepToolbar := false) {
     ScreenshotMaskHwnds := []
     ScreenshotSelHwnd := 0
     ScreenshotBorderHwnds := []
+    FreezeFrameEnd()  ; 覆盖层拆除即恢复实时桌面（确认后裁图/取消/进入滚动截图前都会走到）
 }
 
 ; 销毁遗留的选区覆盖层（编辑器环境就绪后由 ShowEditor 回调 / 独立输出动作后调用；异常时兜底，幂等）

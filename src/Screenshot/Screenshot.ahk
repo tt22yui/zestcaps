@@ -7,6 +7,8 @@
 ;   来源：mmikeww/AHKv2-Gdip（已适配 AHK v2），仅用于屏幕截图与剪贴板
 ;
 ; 交互流程：
+;   0) 冻结画面（默认开，可在设置「截图」页关闭）：按下热键先抓整个虚拟桌面快照铺满屏幕，
+;      选区期间用户看到的是定格画面；确认后从快照裁剪并立即恢复实时桌面
 ;   1) 单窗口灰度蒙版（全屏挖洞）：非选区区域灰色半透明并拦截所有点击，选区透明露出下层内容
 ;   2) 蓝色边框 + 透明内部拦截层：悬停高亮窗口，拖动选择自定义矩形（选区可见下层内容且点击不穿透）
 ;   3) 拖出矩形后展示动作工具栏并进入微调阶段（选区保持未固定）：
@@ -20,6 +22,7 @@
 #Include "..\Common\Gdip_All_v2.ahk"
 #Include "..\Common\Anim.ahk"       ; 补间与缓动（工具栏「选区→编辑」过渡；与剪贴板浮窗形变 / 重排同一来源）
 #Include "Common\Overlay.ahk"    ; 覆盖层共享组件（全屏挖洞蒙版 + 4 条边框），选区/编辑器/钉屏三阶段复用
+#Include "Common\FreezeFrame.ahk" ; 冻结帧（按下热键先抓整屏快照，选区期间画面定格）
 #Include "Common\ToolbarUI.ahk"  ; 工具栏通用组件（色块/扁平按钮/悬停），Editor 与选区工具栏共用
 #Include "Editor.ahk"
 #Include "Scroll\ScrollCapture.ahk"  ; 滚动截图（手动滚动 + 自动抓帧拼接），依赖 Editor/Pin 的 Esc 分发
@@ -35,6 +38,7 @@
 ; ------------------------------------------------------------------
 ; 引用的全局配置（值在 Config.ahk 中赋值，此处显式声明供静态分析识别，避免 IDE 误报未赋值）
 global SCREENSHOT_FILENAME
+global SCREENSHOT_FREEZE
 global GdipToken := 0
 global ScreenshotMaskHwnds := []    ; 截图蒙版窗口 hwnd 数组（单窗口挖洞，供窗口悬停检测跳过）
 global ScreenshotSelHwnd := 0       ; 选区透明拦截层 hwnd（供窗口悬停检测跳过）
@@ -197,6 +201,7 @@ ConfirmSelectionSave(region, maskOv, borders, selGui, toolbar) {
             b.Hide()
     if IsObject(toolbar) && toolbar.Hwnd
         toolbar.Hide()
+    FreezeFrameHide()  ; 保存对话框期间恢复实时桌面，避免对话框悬浮在定格画面上
     saved := false
     filename := ""
     try {
@@ -217,6 +222,8 @@ ConfirmSelectionSave(region, maskOv, borders, selGui, toolbar) {
                 selGui.Show("NA")
             if IsObject(toolbar) && toolbar.Hwnd
                 toolbar.Show("NA")
+            ; 冻结层压回蒙版之下（Show 会把置顶窗口提到最前，不压回会盖住蒙版挖洞）
+            FreezeFrameShow(IsObject(maskOv) ? maskOv.hwnd : 0)
         }
     }
     if saved {
@@ -228,8 +235,19 @@ ConfirmSelectionSave(region, maskOv, borders, selGui, toolbar) {
 
 ; ------------------------------------------------------------------
 ; 截图：截取指定区域，返回 GDI+ bitmap（调用方负责释放）；失败返回 0
+; 冻结模式下从按下热键时的快照裁剪（所见即所得）；否则实时抓屏
 ; ------------------------------------------------------------------
 CaptureRegion(region) {
+    global ScreenshotFreeze
+    if IsObject(ScreenshotFreeze)
+        return FreezeFrameCrop(region)
+    return CaptureRegionLive(region)
+}
+
+; ------------------------------------------------------------------
+; 实时抓屏（忽略冻结快照）：滚动截图必须在用户滚动过程中持续抓取实时内容
+; ------------------------------------------------------------------
+CaptureRegionLive(region) {
     pBitmap := Gdip_BitmapFromScreen(region.ScreenString(), 0x40CC0020)
     if (!pBitmap || pBitmap = -1)
         return 0
@@ -253,6 +271,9 @@ SelectRegionToCapture() {
     prevCtx := DllCall("SetThreadDpiAwarenessContext", "Ptr", -3, "Ptr")
     try {
         region := RegionSetting()
+        ; 冻结画面：按下热键的瞬间先抓整屏快照，选区期间用户看到的是定格画面
+        ; （功能关闭或抓取失败时自动退回实时画面，不阻断截图）
+        FreezeFrameBegin()
         action := SelectRegion(region, &initialTool, &initialColor)
         if action = "cancel" {
             DebugLog("Screenshot: 已取消")
@@ -274,6 +295,7 @@ SelectRegionToCapture() {
                 FinishSelectionOverlays()  ; 兜底销毁遗留覆盖层，避免蒙版残留卡屏
                 return
             }
+            FreezeFrameEnd()  ; 选区已确认并裁好位图：立即恢复实时桌面
         }
         ; 按工具栏动作分发：标注 → 编辑窗；复制/保存/钉屏 → 直接输出后关闭截图
         switch action {
@@ -353,6 +375,7 @@ SelectRegionToCapture() {
                 DebugLog("Screenshot: 编辑结束 -> " result)
         }
     } finally {
+        FreezeFrameEnd()  ; 兜底：任何异常/提前返回路径都不留下定格窗口
         DllCall("SetThreadDpiAwarenessContext", "Ptr", prevCtx, "Ptr")
     }
 }

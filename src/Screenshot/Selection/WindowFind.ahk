@@ -4,7 +4,7 @@
 
 ; 获取鼠标下的窗口区域（跳过蒙版/边框/拦截层；桌面则返回整个显示器）
 GetWindowRegionFromMouse(region) {
-    global ScreenshotMaskHwnds, ScreenshotSelHwnd, ScreenshotBorderHwnds
+    global ScreenshotMaskHwnds, ScreenshotSelHwnd, ScreenshotBorderHwnds, ScreenshotFreeze
     MouseGetPos &mx, &my, &overWin, , 2
     ; 蒙版/边框/拦截层置顶会挡住鼠标检测，命中它们时改为取 z-order 下层的真实窗口
     if (overWin = ScreenshotSelHwnd) {
@@ -25,6 +25,10 @@ GetWindowRegionFromMouse(region) {
             }
         }
     }
+    ; 冻结层理论上被蒙版/拦截层完全遮住，不会成为光标下的窗口；仍统一跳过，
+    ; 避免以后调整覆盖层层级后把快照窗口当成「目标窗口」
+    if (overWin && IsObject(ScreenshotFreeze) && overWin = ScreenshotFreeze.hwnd)
+        overWin := GetWindowBelowPoint(mx, my, _BuildOverlaySkipSet())
     if overWin {
         ; overWin 来自刚枚举的窗口，仍可能在枚举与查询之间消失（AHK v2 抛 TargetError，
         ; 而本函数跑在 10ms 悬停定时器里）→ 兜底按「非桌面」处理，不中断截图会话
@@ -42,15 +46,17 @@ GetWindowRegionFromMouse(region) {
     }
 }
 
-; 构造本次截图覆盖层（蒙版 + 边框 4 条 + 拦截层）的 hwnd 跳过集合
+; 构造本次截图覆盖层（冻结层 + 蒙版 + 边框 4 条 + 拦截层）的 hwnd 跳过集合
 _BuildOverlaySkipSet() {
-    global ScreenshotMaskHwnds, ScreenshotSelHwnd, ScreenshotBorderHwnds
+    global ScreenshotMaskHwnds, ScreenshotSelHwnd, ScreenshotBorderHwnds, ScreenshotFreeze
     skip := Map()
     for h in ScreenshotMaskHwnds
         skip[h] := true
     for h in ScreenshotBorderHwnds
         skip[h] := true
     skip[ScreenshotSelHwnd] := true
+    if IsObject(ScreenshotFreeze)
+        skip[ScreenshotFreeze.hwnd] := true
     return skip
 }
 

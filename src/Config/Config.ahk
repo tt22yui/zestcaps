@@ -135,6 +135,13 @@ RBTime                  := RecycleBinTime
 ; ==================================================================
 
 ; ==================================================================
+; 区域截图：冻结画面（设置窗口「截图」页可开关，写入 config.ini）
+; ==================================================================
+; 按下截图热键先抓整屏快照铺满屏幕（ShareX 同款），选区期间画面定格；1=开 0=关（默认开）
+SCREENSHOT_FREEZE       := IniReadText(CONFIG_FILE, "Screenshot", "FreezeScreen", 1) = "1"
+; ==================================================================
+
+; ==================================================================
 ; 区域截图参数（硬编码）
 ; ==================================================================
 SCREENSHOT_FILENAME     := "Screen yyyyMMdd-HHmmss.png"   ; 截图默认文件名模板（FormatTime 格式，保存对话框的默认文件名）
@@ -410,6 +417,8 @@ if !FileExist(CONFIG_FILE) {
         IniWrite 0, CONFIG_FILE, "Features", "AutoUpdateEnabled"
         IniWrite 0, CONFIG_FILE, "Features", "AutoResetEnglishEnabled"
         IniWrite 0, CONFIG_FILE, "Features", "ClipboardListEnabled"
+        ; 截图子选项：冻结画面（属于已默认关闭的截图功能，自身默认开启）
+        IniWrite 1, CONFIG_FILE, "Screenshot", "FreezeScreen"
         IniWrite CLIP_LIMIT_DEFAULT, CONFIG_FILE, "Clipboard", "Limit"
         IniWrite CLIP_KEEP_DAYS_DEFAULT, CONFIG_FILE, "Clipboard", "KeepDays"
     } catch as configErr {

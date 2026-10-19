@@ -44,6 +44,7 @@ The CapsLock-based input method switching on macOS has always been a great exper
 ### 4. Region Screenshot (F1)
 
 - Gray translucent mask with a cut-out highlight on the selection + sky-blue border; hover to snap to windows, drag to select any rectangular region
+- **Freeze frame**: the whole desktop (all monitors) is frozen the moment F1 is pressed; selection happens on the frozen image and the live view resumes immediately after confirming (can be disabled in settings)
 - Double-click the selection to copy it to the clipboard and close, or annotate/save/pin/copy via the toolbar; `Esc` or right-click to cancel, auto-cancel on timeout
 - After confirming, an **annotation editor** opens automatically: rectangle / arrow / ellipse / mosaic, with clear, and supports copy/save/pin
 - One-key **pin** (always-on-top, draggable, right-click to close), copy, or save as PNG
@@ -157,6 +158,7 @@ src\
 │   │   └── ScrollCapture.ahk  Scrolling screenshot (manual scroll + auto frame capture & overlap stitch)
 │   └── Common\
 │       ├── Overlay.ahk     Shared overlay component (mask cut-out + 4 borders)
+│       ├── FreezeFrame.ahk Freeze frame (full-desktop snapshot on hotkey, static selection canvas)
 │       └── ToolbarUI.ahk   Shared toolbar component (color swatches / flat buttons / hover)
 ├── Common\
 │   ├── Gdip_All_v2.ahk Gdip library (screenshot/splash; the only third-party dependency)
@@ -178,6 +180,7 @@ build.bat               Build script (outputs output\zestcaps_v<version>.exe)
     - `[Clipboard]`: `Limit` (clipboard history item limit, 10–500, applies to regular history only), `KeepDays` (retention time, `0` = unlimited, cleans regular history only)
     - `[RecycleBin]`: `KeepDays` (retention days), `Time` (daily execution time `HH:mm`)
     - `[AutoReset]`: `IdleSeconds` (idle-reset seconds; only the 10/30/60-minute tiers 600/1800/3600 are accepted, and other values are normalized to the nearest tier)
+    - `[Screenshot]`: `FreezeScreen` (freeze-frame toggle, `1` = on, `0` = off, on by default)
   - Configurable hotkeys (`[Hotkeys]` section: `ClipList`, `Screenshot`), fill in AHK-native format directly in the settings window "hotkeys" text boxes (e.g. `^v`, `F1`); effective after save & restart
 - `src\Config\Config.ahk`: remaining hardcoded parameters
   - Menu text (`MENU_TITLE`, `MENU_SETTINGS`, `MENU_RESTART`, `MENU_EXIT`)
