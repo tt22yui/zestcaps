@@ -53,7 +53,7 @@ macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大�
 ### 4. 区域截图（F1）
 
 - 灰色半透明蒙版挖洞高亮选区 + 天蓝边框，悬停自动吸附窗口，拖动选择任意矩形区域
-- **冻结画面**：按下 F1 的瞬间定格整个桌面（含所有显示器），选区在定格画面上进行，确认后立即恢复实时画面（设置窗口可关闭）
+- **冻结画面**：按下 F1 的瞬间定格整个桌面（含所有显示器），选区在定格画面上进行，确认后立即恢复实时画面（内置开启）
 - 双击选区快速复制到剪贴板并关闭，或经工具栏标注/保存/钉屏/复制；`Esc` 或右键取消，超时自动取消
 - 确认后自动打开**标注编辑窗**：矩形/箭头/椭圆/马赛克，支持清除，也可复制/保存/钉屏
 - 支持一键**钉屏**（置顶显示、可拖动、右键关闭）、复制或保存为 PNG
@@ -190,7 +190,6 @@ build.bat                编译脚本（输出 output\zestcaps_v<版本>.exe）
     - `[Clipboard]` 段：`Limit`（剪贴板历史条数上限，10-500，只限制普通历史）、`KeepDays`（保留时间，`0` = 不限，只清理普通历史）
     - `[RecycleBin]` 段：`KeepDays`（保留天数）、`Time`（每日执行时刻 `HH:mm`）
     - `[AutoReset]` 段：`IdleSeconds`（空闲复位秒数，仅接受 10/30/60 分钟档位即 600/1800/3600，非档位取值归一到最接近的档位）
-    - `[Screenshot]` 段：`FreezeScreen`（冻结画面开关，`1` = 开、`0` = 关，默认开）
   - 可配置快捷键（`[Hotkeys]` 段：`ClipList`、`Screenshot`），在设置窗口「快捷键」文本框直接填写 AHK 原生格式（如 `^v`、`F1`），保存后重启生效
 - `src\Config\Config.ahk`：其余参数硬编码
   - 菜单文字（`MENU_TITLE`、`MENU_SETTINGS`、`MENU_RESTART`、`MENU_EXIT`）
@@ -200,7 +199,7 @@ build.bat                编译脚本（输出 output\zestcaps_v<版本>.exe）
   - 回收站保留天数/执行时刻（`RB_*`、`RecycleBinKeepDays`、`RecycleBinTime`）
   - 剪贴板历史上限范围 / 保留时间档位与落盘路径（`CLIP_LIMIT_*`、`CLIP_KEEP_DAYS_*`、`CLIP_MAX_ITEM_CHARS`、`CLIP_STORE_*`、`ClipListLimit`、`ClipKeepDays`）
   - 启动闪屏尺寸/时长/配色（`SPLASH_*`）
-  - 截图/选区/标注编辑窗参数（`SCREENSHOT_FILENAME`、`SEL_*`、`EDIT_*`、`SCREENSHOT_TIMEOUT_MS` 等）
+  - 截图/选区/标注编辑窗参数（`SCREENSHOT_FREEZE`、`SCREENSHOT_FILENAME`、`SEL_*`、`EDIT_*`、`SCREENSHOT_TIMEOUT_MS` 等）
   - 滚动截图参数（`SCROLL_WHEEL_AMOUNT`、`SCROLL_STEP_DELAY_MS`、`SCROLL_SETTLE_MS`、`SCROLL_POLL_MS`、`SCROLL_TIMEOUT_MS`、`SCROLL_TIP_*` 等）
 
 修改后需重启脚本生效。

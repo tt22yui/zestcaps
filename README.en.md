@@ -44,7 +44,7 @@ The CapsLock-based input method switching on macOS has always been a great exper
 ### 4. Region Screenshot (F1)
 
 - Gray translucent mask with a cut-out highlight on the selection + sky-blue border; hover to snap to windows, drag to select any rectangular region
-- **Freeze frame**: the whole desktop (all monitors) is frozen the moment F1 is pressed; selection happens on the frozen image and the live view resumes immediately after confirming (can be disabled in settings)
+- **Freeze frame**: the whole desktop (all monitors) is frozen the moment F1 is pressed; selection happens on the frozen image and the live view resumes immediately after confirming (built in and on by default)
 - Double-click the selection to copy it to the clipboard and close, or annotate/save/pin/copy via the toolbar; `Esc` or right-click to cancel, auto-cancel on timeout
 - After confirming, an **annotation editor** opens automatically: rectangle / arrow / ellipse / mosaic, with clear, and supports copy/save/pin
 - One-key **pin** (always-on-top, draggable, right-click to close), copy, or save as PNG
@@ -180,7 +180,6 @@ build.bat               Build script (outputs output\zestcaps_v<version>.exe)
     - `[Clipboard]`: `Limit` (clipboard history item limit, 10–500, applies to regular history only), `KeepDays` (retention time, `0` = unlimited, cleans regular history only)
     - `[RecycleBin]`: `KeepDays` (retention days), `Time` (daily execution time `HH:mm`)
     - `[AutoReset]`: `IdleSeconds` (idle-reset seconds; only the 10/30/60-minute tiers 600/1800/3600 are accepted, and other values are normalized to the nearest tier)
-    - `[Screenshot]`: `FreezeScreen` (freeze-frame toggle, `1` = on, `0` = off, on by default)
   - Configurable hotkeys (`[Hotkeys]` section: `ClipList`, `Screenshot`), fill in AHK-native format directly in the settings window "hotkeys" text boxes (e.g. `^v`, `F1`); effective after save & restart
 - `src\Config\Config.ahk`: remaining hardcoded parameters
   - Menu text (`MENU_TITLE`, `MENU_SETTINGS`, `MENU_RESTART`, `MENU_EXIT`)
@@ -190,7 +189,7 @@ build.bat               Build script (outputs output\zestcaps_v<version>.exe)
   - Recycle bin retention days / execution time (`RB_*`, `RecycleBinKeepDays`, `RecycleBinTime`)
   - Clipboard history limit range / retention tiers / store path (`CLIP_LIMIT_*`, `CLIP_KEEP_DAYS_*`, `CLIP_MAX_ITEM_CHARS`, `CLIP_STORE_*`, `ClipListLimit`, `ClipKeepDays`)
   - Splash size/duration/colors (`SPLASH_*`)
-  - Screenshot / selection / annotation-editor parameters (`SCREENSHOT_FILENAME`, `SEL_*`, `EDIT_*`, `SCREENSHOT_TIMEOUT_MS`, etc.)
+  - Screenshot / selection / annotation-editor parameters (`SCREENSHOT_FREEZE`, `SCREENSHOT_FILENAME`, `SEL_*`, `EDIT_*`, `SCREENSHOT_TIMEOUT_MS`, etc.)
   - Scrolling-screenshot parameters (`SCROLL_WHEEL_AMOUNT`, `SCROLL_STEP_DELAY_MS`, `SCROLL_SETTLE_MS`, `SCROLL_POLL_MS`, `SCROLL_TIMEOUT_MS`, `SCROLL_TIP_*`, etc.)
 
 Restart the script after modifying.

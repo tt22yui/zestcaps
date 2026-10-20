@@ -39,7 +39,12 @@ class ConfigUnitTest {
         Yunit.Assert(MIN_SEL_SIZE > 0, "MIN_SEL_SIZE 应 > 0")
         Yunit.Assert(SCREENSHOT_TIMEOUT_MS >= 1000, "截图超时应 >= 1000ms")
         Yunit.Assert(EDIT_LINE_WIDTHS.Length > 0, "线宽档位数组不应为空")
-        Yunit.Assert(SCREENSHOT_FREEZE = 0 || SCREENSHOT_FREEZE = 1, "SCREENSHOT_FREEZE 应为 0/1")
+    }
+
+    test_截图冻结为内置配置() {
+        Yunit.Assert(SCREENSHOT_FREEZE = true, "冻结画面内置开关应默认开启")
+        if FileExist(CONFIG_FILE)
+            Yunit.Assert(IniReadText(CONFIG_FILE, "Screenshot", "FreezeScreen", "") = "", "config.ini 不应再包含 FreezeScreen")
     }
 
     test_功能开关为0或1() {

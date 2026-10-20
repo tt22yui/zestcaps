@@ -81,10 +81,9 @@ expectReset := AUTO_RESET_SECONDS_LABELS[AutoResetSecondsIndex(AutoResetIdleSeco
 resetCtrl := FindCtrlByText(winHwnd, expectReset)
 Check(IsObject(resetCtrl), "指示器页存在「空闲时间」下拉且回显 [" expectReset "]")
 
-; ---- 截图页「冻结屏幕画面」开关：存在且回显当前配置 ----
+; ---- 截图页冻结画面：已改为内置配置，不再提供开关或说明文字 ----
 freezeCtrl := FindCtrlByText(winHwnd, "冻结屏幕画面（按下热键即定格）")
-Check(IsObject(freezeCtrl), "截图页存在「冻结屏幕画面」开关")
-Check(IsObject(freezeCtrl) && freezeCtrl.Value = SCREENSHOT_FREEZE, "冻结开关回显当前配置")
+Check(!IsObject(freezeCtrl), "截图页不再提供「冻结屏幕画面」开关")
 
 ; ---- 默认态：无待下载更新时按钮为「检查更新」----
 ; 注意：本文件顶层变量都是脚本级全局（与 src 内所有模块同处一个作用域），

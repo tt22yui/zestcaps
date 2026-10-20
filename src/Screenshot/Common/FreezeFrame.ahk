@@ -14,7 +14,7 @@
 ;   → FreezeFrameEnd（确认/取消后立即恢复实时画面）
 ;   保存对话框期间由 ConfirmSelectionSave 暂时隐藏，取消保存再恢复。
 ;
-; 依赖：Config.ahk（SCREENSHOT_FREEZE）、Gdip 库、Overlay.ahk（GetAllMonitorsBounds /
+; 依赖：Config.ahk（内置开关 SCREENSHOT_FREEZE）、Gdip 库、Overlay.ahk（GetAllMonitorsBounds /
 ;       LayeredWindowFromBitmap）
 ; ==================================================================
 

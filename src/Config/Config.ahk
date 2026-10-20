@@ -135,15 +135,11 @@ RBTime                  := RecycleBinTime
 ; ==================================================================
 
 ; ==================================================================
-; 区域截图：冻结画面（设置窗口「截图」页可开关，写入 config.ini）
-; ==================================================================
-; 按下截图热键先抓整屏快照铺满屏幕（ShareX 同款），选区期间画面定格；1=开 0=关（默认开）
-SCREENSHOT_FREEZE       := IniReadText(CONFIG_FILE, "Screenshot", "FreezeScreen", 1) = "1"
-; ==================================================================
-
-; ==================================================================
 ; 区域截图参数（硬编码）
 ; ==================================================================
+; 冻结画面：按下截图热键先抓整屏快照铺满屏幕（ShareX 同款），选区期间画面定格。
+; 内置开关，不写入 config.ini；需要关闭时改这里并重新加载脚本。
+SCREENSHOT_FREEZE       := true
 SCREENSHOT_FILENAME     := "Screen yyyyMMdd-HHmmss.png"   ; 截图默认文件名模板（FormatTime 格式，保存对话框的默认文件名）
 SCREENSHOT_TIMEOUT_MS   := 30000                          ; 截图流程超时（毫秒）：按 F1 后超时未完成自动取消并恢复屏幕，防止蒙版卡住
 MASK_COLOR              := 0x1F1F1F                     ; 截图蒙版颜色（PixPin 风格：深灰近黑，选区外内容明显变暗突出选区）
@@ -420,8 +416,6 @@ if !FileExist(CONFIG_FILE) {
         IniWrite 0, CONFIG_FILE, "Features", "AutoUpdateEnabled"
         IniWrite 0, CONFIG_FILE, "Features", "AutoResetEnglishEnabled"
         IniWrite 0, CONFIG_FILE, "Features", "ClipboardListEnabled"
-        ; 截图子选项：冻结画面（属于已默认关闭的截图功能，自身默认开启）
-        IniWrite 1, CONFIG_FILE, "Screenshot", "FreezeScreen"
         IniWrite CLIP_LIMIT_DEFAULT, CONFIG_FILE, "Clipboard", "Limit"
         IniWrite CLIP_KEEP_DAYS_DEFAULT, CONFIG_FILE, "Clipboard", "KeepDays"
     } catch as configErr {
@@ -430,4 +424,9 @@ if !FileExist(CONFIG_FILE) {
         DebugLog("配置: 创建 config.ini 失败（本次使用内置默认值运行）- " configErr.Message)
     }
 }
+
+; 旧版本曾把冻结画面持久化到 [Screenshot] FreezeScreen；现改为 Config.ahk 内置常量。
+; 只在发现遗留键时删除，避免每次启动都改写 config.ini；段头保留，供以后新增截图配置。
+if FileExist(CONFIG_FILE) && IniReadText(CONFIG_FILE, "Screenshot", "FreezeScreen", "") != ""
+    try IniDelete CONFIG_FILE, "Screenshot", "FreezeScreen"
 ; ==================================================================

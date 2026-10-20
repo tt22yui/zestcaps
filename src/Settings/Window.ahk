@@ -35,7 +35,7 @@ OpenSettings() {
     ; ---- 页签外：底部按钮 ----
     tabCtl.UseTab()    ; 回到页签外，底部按钮不受页签切换影响
     btnSave := settingsGui.Add("Button", "x210 y264 w116 h28", "保存并重启")
-    btnSave.OnEvent("Click", (*) => SaveSettings(settingsGui, c.cbIndicator.Value, c.cbPaste.Value, c.cbScreenshot.Value, c.cbFreeze.Value, c.cbStartup.Value, c.cbSplash.Value, c.cbDesktopShortcut.Value, c.cbAutoUpdate.Value, c.editPasteKey, c.editShotKey, c.rbCheck.Value, c.editKeepDays, c.editTimeHour, c.editTimeMin, c.cbAutoReset.Value, c.ddlReset, c.editClipLimit, c.ddlClipKeep))
+    btnSave.OnEvent("Click", (*) => SaveSettings(settingsGui, c.cbIndicator.Value, c.cbPaste.Value, c.cbScreenshot.Value, c.cbStartup.Value, c.cbSplash.Value, c.cbDesktopShortcut.Value, c.cbAutoUpdate.Value, c.editPasteKey, c.editShotKey, c.rbCheck.Value, c.editKeepDays, c.editTimeHour, c.editTimeMin, c.cbAutoReset.Value, c.ddlReset, c.editClipLimit, c.ddlClipKeep))
     btnCancel := settingsGui.Add("Button", "x326 y264 w56 h28", "取消")
     btnCancel.OnEvent("Click", (*) => CloseSettings(settingsGui))
 
@@ -98,21 +98,16 @@ _SettingsBuildClipboard(gui, tabCtl, c) {
     c.ddlClipKeep.Value := ClipKeepDaysIndex(ClipKeepDays)
 }
 
-; ---- 截图页：区域截图（开关 + 冻结画面 + 跟随页签的快捷键文本框）----
+; ---- 截图页：区域截图（开关 + 跟随页签的快捷键文本框）----
 _SettingsBuildScreenshot(gui, tabCtl, c) {
-    global ScreenshotEnabled, ScreenshotKey, SCREENSHOT_FREEZE
+    global ScreenshotEnabled, ScreenshotKey
     tabCtl.UseTab(4)
-    gui.Add("GroupBox", "x28 y40 w332 h132", "截图开关")
+    gui.Add("GroupBox", "x28 y40 w332 h84", "截图开关")
     c.cbScreenshot := gui.Add("CheckBox", "x44 y62 w306", "区域截图")
     c.cbScreenshot.Value := ScreenshotEnabled
-    c.cbFreeze := gui.Add("CheckBox", "x44 y88 w306", "冻结屏幕画面（按下热键即定格）")
-    c.cbFreeze.Value := SCREENSHOT_FREEZE
-    c.cbFreeze.Enabled := ScreenshotEnabled   ; 截图功能关闭时子选项无意义
-    gui.Add("Text", "x44 y120 w64 h20", "快捷键")
-    c.editShotKey := gui.Add("Edit", "x110 y116 w208 h22", ScreenshotKey)
-    ; 说明文字：让用户明确「定格」只影响选区阶段，确认后立刻回到实时桌面
-    gui.Add("Text", "x44 y184 w300 h36", "冻结后选区在定格画面上进行；确认截图后立即恢复实时画面。")
-    c.cbScreenshot.OnEvent("Click", (*) => (c.cbFreeze.Enabled := c.cbScreenshot.Value))
+    gui.Add("Text", "x44 y92 w64 h20", "快捷键")
+    c.editShotKey := gui.Add("Edit", "x110 y88 w208 h22", ScreenshotKey)
+    ; 冻结画面为 Config.ahk 内置配置，设置页不展示开关或说明文字
 }
 
 ; ---- 回收站页：定时清空回收站（开关 + 保留天数 + 每日清空时刻）----
