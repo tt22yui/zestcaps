@@ -2,7 +2,7 @@
 
 > **简体中文 | [English](README.en.md)**
 
-> v0.4.0 — [AGPL-3.0](LICENSE)
+> v0.4.6 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -141,15 +141,26 @@ src\
 │   ├── Text.ahk        纯函数层（清洗/转义/记录编解码/预览/排序/上限）
 │   ├── Store.ahk       落盘层（明文持久化、防抖写盘、退出落盘）
 │   ├── History.ahk     数据层（采集/去重/置顶/编辑，不含 UI）
-│   └── ListUI.ahk      剪贴板历史浮窗（控件池 + 行内按钮 + 编辑态）
+│   ├── ListUI.ahk      剪贴板历史浮窗入口（常量 + 会话状态 + 开关/空闲兜底，include 下列子模块）
+│   └── ListUI\
+│       ├── Build.ahk   控件池装配（外框 / 行 / 按钮 / 编辑态控件）
+│       ├── Render.ahk  渲染映射（行三态配色 + 序号/文本/Tag）与悬停提示
+│       ├── Motion.ahk  落位 / DPI 换算 / 进出编辑态形变补间
+│       ├── Reorder.ahk 置顶重排滑动动画
+│       ├── Edit.ahk    编辑态进出 + 粘贴出口
+│       └── Events.ahk  点击回调 + 键盘 / 滚轮 / 鼠标 / 焦点事件
 ├── RecycleBin\
 │   └── RecycleBin.ahk  定时清空回收站（保留 N 天，每日固定时刻触发）
 ├── Hotkeys\
 │   └── Hotkeys.ahk     可配置快捷键（读取/注册/校验，存 [Hotkeys] 段）
 ├── Settings\
-│   └── Settings.ahk    设置窗口（功能开关 + 快捷键配置）
+│   ├── Settings.ahk    设置窗口入口（include 下列子模块；含重启/关闭小工具）
+│   ├── Window.ahk      窗口骨架与各页签控件构建
+│   ├── Save.ahk        保存配置、参数校验、时刻/秒数解析
+│   └── Update.ahk      「检查更新 / 下载并更新」按钮交互
 ├── Updater\
-│   └── Updater.ahk     GitHub 自动更新（仅编译版：检查/下载/SHA256 校验/自替换）
+│   ├── Updater.ahk     GitHub 自动更新（仅编译版：检查/版本比对/更新流程）
+│   └── Download.ahk    下载 + SHA256 校验 + cmd 延迟替换并重启
 ├── Screenshot\
 │   ├── Screenshot.ahk  区域截图主流程（选区 overlay/截图/标注编辑窗）
 │   ├── Editor.ahk      标注编辑窗入口（全局状态 + ShowEditor，含下列子模块）
@@ -173,10 +184,15 @@ src\
 ├── Common\
 │   ├── Gdip_All_v2.ahk  Gdip 库（截图/闪屏，唯一第三方依赖）
 │   ├── Monitor.ahk     显示器/工作区查询（截图与剪贴板浮窗共用）
+│   ├── Theme.ahk       深浅色判定 + 调色板（浮窗/工具栏/提示条共用的单一来源）
+│   ├── Anim.ahk        补间与缓动曲线（窗口形变、置顶滑动、工具栏过渡共用）
+│   ├── Shortcut.ahk    快捷方式维护（开机启动与桌面快捷方式共用）
 │   └── UiKit.ahk       窗口消息小工具（光标取点、WM_MOUSELEAVE 预约，截图工具栏与剪贴板浮窗共用）
 └── TrayMenu\
     └── TrayMenu.ahk     托盘菜单初始化（设置/重启/退出）
 build.bat                编译脚本（输出 output\zestcaps_v<版本>.exe）
+scripts\read-version.ps1 版本号解析（build.bat 与 CI 共用，避免解析规则漂移）
+test\                    测试：Yunit 单测 / GUI 回归 / 加载冒烟 / 沙箱运行器（见「测试」一节）
 ```
 
 > 约定：CapsLock 固定热键定义在 `src\Main.ahk`，其余快捷键在 `src\Hotkeys\Hotkeys.ahk` 动态注册（可配置）；各功能实现放在 `src\<模块名>\` 文件夹内，便于后续扩展与维护。
@@ -211,9 +227,39 @@ build.bat                编译脚本（输出 output\zestcaps_v<版本>.exe）
 3. 双击 `src\Main.ahk` 运行
 4. 托盘图标右键「设置...」或在设置窗口中控制各功能开关与快捷键
 
+## 测试
+
+测试脚本位于 `test\`，均以退出码判定（0 = 通过），用已安装的 AutoHotkey v2 解释器执行：
+
+| 套件 | 入口 | 说明 |
+|------|------|------|
+| 单元测试 | `test\run_all_tests.ahk` | Yunit 纯逻辑单测（无窗口），逐个运行 `test\<模块>\test_unit_<模块>.ahk`，并在各目录下输出 `junit_unit_*.xml` |
+| GUI 回归 | `test\run_gui_tests.ahk` | 会创建真实窗口的交互回归（工具栏/选区/编辑窗/钉屏/设置窗/剪贴板浮窗），**需要可交互桌面**；CI 中该步非阻塞，**发布前须本地跑一次** |
+| 加载冒烟 | `test\Load\test_*_load.ahk` | 执行各模块顶层代码，抓 `-validate` 抓不到的运行期加载错误（Gdip 初始化、托盘、热键注册等） |
+
+```bat
+AutoHotkey64.exe test\run_all_tests.ahk
+AutoHotkey64.exe test\run_gui_tests.ahk
+```
+
+> 解释器不在 PATH 中时用完整路径，如 `C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe`。
+
+- 单跑用例：直接运行对应的 `test_*.ahk`（stdout 有重定向时可见逐条 `PASS` / `FAIL`）。
+- 不想占用当前桌面跑 GUI 套件时用 Windows 沙箱隔离（需已启用「Windows 沙盒」功能）：
+
+  ```bat
+  powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1
+  ```
+
+  仓库只读映射进沙箱、本机 AutoHotkey 只读映射，结果回传到 `%TEMP%\zestcaps_sandbox`，跑完自动关窗。
+- 新增单测：把脚本相对路径追加到对应聚合运行器的 `tests` 列表，否则不会被执行。
+- 聚合器只回显失败用例名，逐条明细在 `%TEMP%\_tmp_*.txt`（或单跑该用例查看）。
+
 ## 构建
 
 运行 `build.bat` 可将脚本编译为独立的 `output\zestcaps_v<版本>.exe`（需已安装 AutoHotkey v2 及编译器 Ahk2Exe）。
+
+推送 `v*` 标签会触发 GitHub Actions 自动编译并发布 Release，前置门禁依次为：全链路语法校验（`#Warn All` 零输出）、Yunit 单测、运行期加载冒烟；tag 与 `APP_VERSION` 不一致会直接失败。GUI 回归在 CI 中非阻塞，见上一节。
 
 ## License
 

@@ -2,7 +2,7 @@
 
 > **[简体中文](README.md) | English**
 
-> v0.4.0 — [AGPL-3.0](LICENSE)
+> v0.4.6 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -131,15 +131,26 @@ src\
 │   ├── Text.ahk        Pure-function layer (clean/escape/record codec/preview/order/limit)
 │   ├── Store.ahk       Persistence layer (plain-text store, debounced writes, flush on exit)
 │   ├── History.ahk     Data layer (capture/dedupe/pin/edit, no UI)
-│   └── ListUI.ahk      Clipboard history window (control pool + inline buttons + edit mode)
+│   ├── ListUI.ahk      Clipboard history window entry (constants + session state + open/close/idle)
+│   └── ListUI\
+│       ├── Build.ahk   Control pool assembly (frame / rows / buttons / edit-mode controls)
+│       ├── Render.ahk  Render mapping (row tri-state colors + index/text/tag) and hover tips
+│       ├── Motion.ahk  Placement / DPI scaling / edit-mode morph tween
+│       ├── Reorder.ahk Pin-reorder slide animation
+│       ├── Edit.ahk    Edit-mode enter/leave + paste exit
+│       └── Events.ahk  Click callbacks + keyboard / wheel / mouse / focus events
 ├── RecycleBin\
 │   └── RecycleBin.ahk  Scheduled recycle bin cleanup (keep N days, daily fixed time)
 ├── Hotkeys\
 │   └── Hotkeys.ahk     Configurable hotkeys (read/register/validate, stored in [Hotkeys])
 ├── Settings\
-│   └── Settings.ahk    Settings window (feature toggles + hotkey config)
+│   ├── Settings.ahk    Settings window entry (includes the submodules below; restart/close helpers)
+│   ├── Window.ahk      Window skeleton and tab builders
+│   ├── Save.ahk        Save + validation, time/seconds parsing
+│   └── Update.ahk      "Check for Updates / Download and update" button flow
 ├── Updater\
-│   └── Updater.ahk     GitHub auto-update (compiled only: check/download/SHA256 verify/self-replace)
+│   ├── Updater.ahk     GitHub auto-update (compiled only: check/version compare/flow)
+│   └── Download.ahk    Download + SHA256 verify + delayed cmd replace & restart
 ├── Screenshot\
 │   ├── Screenshot.ahk  Region screenshot main flow (selection overlay / capture / annotation editor)
 │   ├── Editor.ahk      Annotation editor entry (global state + ShowEditor; includes the submodules below)
@@ -163,10 +174,15 @@ src\
 ├── Common\
 │   ├── Gdip_All_v2.ahk Gdip library (screenshot/splash; the only third-party dependency)
 │   ├── Monitor.ahk     Monitor/work-area queries (shared by screenshot and the clipboard window)
+│   ├── Theme.ahk       Light/dark detection + palette (single source for window/toolbar/tip)
+│   ├── Anim.ahk        Tween & easing curves (window morph, pin reorder, toolbar transition)
+│   ├── Shortcut.ahk    Shortcut helpers (run-at-startup and desktop shortcut share these)
 │   └── UiKit.ahk       Window-message helpers (cursor pos / WM_MOUSELEAVE; shared by the screenshot toolbar and clipboard window)
 └── TrayMenu\
     └── TrayMenu.ahk    Tray menu initialization (settings / restart / exit)
 build.bat               Build script (outputs output\zestcaps_v<version>.exe)
+scripts\read-version.ps1 Version parsing (shared by build.bat and CI, so rules never drift)
+test\                   Tests: Yunit unit tests / GUI regression / load smoke / sandbox runner
 ```
 
 > Convention: the fixed CapsLock hotkey is defined in `src\Main.ahk`; other hotkeys are dynamically registered (configurable) in `src\Hotkeys\Hotkeys.ahk`; each feature lives in `src\<module-name>\` for easy extension and maintenance.
@@ -201,9 +217,39 @@ Restart the script after modifying.
 3. Double-click `src\Main.ahk` to run
 4. Right-click the tray icon → "Settings..." or control any feature toggle and hotkey in the settings window
 
+## Testing
+
+Tests live in `test\`; every suite signals success through its exit code (0 = pass). Run them with any installed AutoHotkey v2 interpreter:
+
+| Suite | Entry | Notes |
+|-------|-------|-------|
+| Unit tests | `test\run_all_tests.ahk` | Yunit pure-logic tests (no windows); runs each `test\<module>\test_unit_<module>.ahk` and emits `junit_unit_*.xml` |
+| GUI regression | `test\run_gui_tests.ahk` | Interaction tests that create real windows (toolbar / selection / editor / pin / settings / clipboard window) and **need an interactive desktop**; non-blocking in CI, so **run it locally before a release** |
+| Load smoke | `test\Load\test_*_load.ahk` | Executes each module's top-level code to catch runtime load errors that `-validate` cannot (Gdip startup, tray, hotkey registration) |
+
+```bat
+AutoHotkey64.exe test\run_all_tests.ahk
+AutoHotkey64.exe test\run_gui_tests.ahk
+```
+
+> If the interpreter is not on your PATH, use the full path, e.g. `C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe`.
+
+- Run a single case by executing its `test_*.ahk` directly (per-case `PASS` / `FAIL` shows up when stdout is redirected).
+- To run the GUI suite without disturbing the current desktop, use the isolated Windows Sandbox runner (requires the "Windows Sandbox" feature):
+
+  ```bat
+  powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1
+  ```
+
+  The repo is mapped read-only into the guest and results are copied back to `%TEMP%\zestcaps_sandbox`; the window closes automatically.
+- New tests must be appended to the `tests` list of the corresponding aggregator, otherwise they never run.
+- The aggregator only echoes failing case names; per-case detail is in `%TEMP%\_tmp_*.txt` (or run that case alone).
+
 ## Build
 
 Run `build.bat` to compile the script into a standalone `output\zestcaps_v<version>.exe` (requires AutoHotkey v2 and the Ahk2Exe compiler).
+
+Pushing a `v*` tag triggers GitHub Actions to build and publish a Release. Gates, in order: full `#Include`-chain syntax validation (`#Warn All`, must be output-silent), Yunit unit tests, and runtime load smoke; a tag that disagrees with `APP_VERSION` fails the build. GUI regression is non-blocking in CI — see the previous section.
 
 ## License
 
