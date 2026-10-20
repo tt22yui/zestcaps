@@ -109,7 +109,7 @@ EnsureOpen() {
 ; 「失焦即关」有三条路，测试里要成对摘除 / 接回：
 ;   · 0x0008 WM_KILLFOCUS（焦点在浮窗窗口本身时）
 ;   · 0x0006 WM_ACTIVATE(WA_INACTIVE)（顶层窗口一律收到，与焦点在哪个子控件无关）
-;   · Edit 控件的 LoseFocus 事件（编辑态焦点在子 Edit 上时的**真实**失焦路径，见 ListUI.ahk ClipEditOnLoseFocus）
+;   · Edit 控件的 LoseFocus 事件（编辑态焦点在子 Edit 上时的**真实**失焦路径，见 ListUI\Events.ahk ClipEditOnLoseFocus）
 ; 只摘前两条的话，环境里焦点偶发漂移仍会让第三条把浮窗关掉 —— 编辑态断言跑到一半
 ;   ClipEditBtnBack 变 0、浮窗消失，表现为随机假失败（沙箱里真机光标/桌面更容易触发）。
 ;   ⚠️ 第三条挂在**每次 ClipListOpen 新建的 Edit 控件**上，摘掉后任何一次 ClipListOpen 都会重新登记，

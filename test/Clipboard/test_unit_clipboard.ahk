@@ -7,7 +7,7 @@
 ;               / ClipNewItem / ClipDisplayOrder / ClipDisplayIndex / ClipApplyLimit
 ;               / ClipApplyKeepDays / ClipTsExpired
 ;               / ClipItemIndex（按对象引用定位，供编辑态实时保存的收尾用）
-;   ListUI.ahk  ClipPlacement（浮窗落位纯几何：指示器位置 + 翻上 / 夹取）
+;   ListUI\Motion.ahk  ClipPlacement（浮窗落位纯几何：指示器位置 + 翻上 / 夹取）
 ; 主题（深浅色判定 / 调色板）见 Common\Theme.ahk，单测在 test\Common\test_unit_theme.ahk
 ; 单跑：AutoHotkey64 test\Clipboard\test_unit_clipboard.ahk
 ; 聚合：AutoHotkey64 test\run_all_tests.ahk

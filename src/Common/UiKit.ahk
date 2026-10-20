@@ -6,7 +6,7 @@
 ; 为什么只共享这两层消息手法、而不共享「悬停」整体：
 ;   两边的悬停**机制**本就不同 —— 截图工具栏按缓存矩形做命中测试、只改单个控件的底色
 ;   （ToolbarUI.ahk ToolbarHoverState.HitTestAndRefresh），剪贴板浮窗按消息自带的控件 hwnd
-;   反查行槽位、整行重绘（ListUI.ahk ClipListOnMouseMove），且窗口生命周期也不同（工具栏
+;   反查行槽位、整行重绘（ListUI\Events.ahk ClipListOnMouseMove），且窗口生命周期也不同（工具栏
 ;   常驻注册 OnMessage，浮窗按会话装卸）。硬抽一个通用悬停框架只会把两边都改成四不像；
 ;   真正逐字相同、又与本模块无关的只有下面这两个消息层手法。
 ;   另有 ToolTip() 这个**全局单例资源**必须跨模块协调归属（否则 A 显示的提示会被 B 悄悄顶掉，

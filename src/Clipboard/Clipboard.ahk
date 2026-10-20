@@ -7,6 +7,7 @@
 ;   Store.ahk   落盘：整份读写 + 防抖写盘 + 退出落盘
 ;   History.ahk 数据：采集 / 去重 / 置顶 / 编辑（不含 UI）
 ;   ListUI.ahk  浮窗：原生控件深色列表（行 = 点行原样粘贴 + 置顶 / 纯文本 / 编辑）
+;               子模块（控件装配 / 渲染 / 落位 / 重排 / 编辑 / 事件）在 ListUI\ 下，由它 include
 ;
 ; 跨模块依赖：Common\Monitor.ahk（显示器命中 / 工作区）、Common\UiKit.ahk（光标取点、WM_MOUSELEAVE 预约）、
 ;             Common\Theme.ahk（深浅色判定 + 调色板；与截图工具栏共用同一来源）、
