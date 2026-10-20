@@ -4,6 +4,16 @@
 ; ==================================================================
 #Include "..\Common\Theme.ahk"   ; 主题判定 + 调色板（深浅色单一来源；本模块不依赖 Config，可反向 include）
 
+; ==================================================================
+; 运行期数据目录迁移（必须早于下面的 CONFIG_FILE 读取）
+; 入口 Main.ahk 已从 src\ 移到仓库根目录，A_ScriptDir 随之由 src\ 变成仓库根，
+; 而旧版本把 config.ini / Data\（剪贴板历史）/ Log\ 都写在 src\ 下。
+; 此处做一次性搬迁，否则老用户的开关配置与置顶历史会凭空消失。
+; 目标位置已有同名项时一律跳过，绝不覆盖新数据；搬迁后再次启动是空操作。
+; ==================================================================
+if !A_IsCompiled
+    MigrateLegacyDataDir(A_ScriptDir "\src")
+
 CONFIG_FILE := A_ScriptDir "\config.ini"
 
 ; 启动计时起点：进程已启动，记录此刻用于统计各模块加载耗时（见 Main.ahk 的 DebugLog 打点）
@@ -296,6 +306,29 @@ DEBUG_LOG_MAX_SIZE_KB := 800
 ; IniRead 在文件不可读时、Integer() 在值非数字时都会抛异常，
 ; 一旦抛出即弹模态错误框并中断整个脚本启动（托盘/热键全部失效），必须在此层拦截
 ; ==================================================================
+
+; 把旧版散落在 src\ 下的运行期数据搬到脚本目录（一次性，可重复执行）
+; 用 FileExist 的返回值区分文件与目录（目录返回含 "D" 的属性串），避免逐一断言类型；
+; 单测 include 本文件时 A_ScriptDir 是测试目录，其下没有 src\，故不会误搬。
+MigrateLegacyDataDir(legacyDir) {
+    if !DirExist(legacyDir)
+        return
+    for name in ["config.ini", "Data", "Log"] {
+        srcPath := legacyDir "\" name
+        dstPath := A_ScriptDir "\" name
+        attrs := FileExist(srcPath)
+        if !attrs || FileExist(dstPath)   ; 源不存在，或目标已存在（迁移过的机器再跑即空操作）
+            continue
+        ; 裸 try：搬迁失败只可能是文件被占用等临时状况，放弃即可（启动继续用默认值/新目录），
+        ; 绝不能中断启动；下次启动还会再试
+        try {
+            if InStr(attrs, "D")
+                DirMove srcPath, dstPath
+            else
+                FileMove srcPath, dstPath
+        }
+    }
+}
 
 ; 判断文本是否为整数写法（可选负号 + 数字），纯正则实现
 ; 为何不直接用内置 IsNumber()/IsInteger()：它们接受 "0x1A"、"1.5"、"1e3" 等非十进制整数写法，

@@ -7,7 +7,7 @@
 ;
 ; 为什么单独做入口：
 ;   - /validate 只做加载期校验，不注册热键/托盘/定时器，无窗口无副作用（已实测不执行脚本体）；
-;   - 直接校验 src\Main.ahk 也可，但缺少统一出口；执行型加载检查（test_compile_load.ahk）
+;   - 直接校验 Main.ahk 也可，但缺少统一出口；执行型加载检查（test_compile_load.ahk）
 ;     虽覆盖同类范围，却会真的把模块跑起来（注册托盘菜单等），且无条件 ExitApp 0 会掩盖失败；
 ;   - 本入口覆盖 Main.ahk 的完整 #Include 链，能拦住「某个模块有语法错但单测没引用到」的情况。
 ;
@@ -21,4 +21,4 @@
 #Warn All, StdOut
 #ErrorStdOut
 
-#Include "..\..\src\Main.ahk"
+#Include "..\..\Main.ahk"

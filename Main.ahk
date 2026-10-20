@@ -5,27 +5,27 @@
 OnExit ReleaseAllModifiers ; 退出时强制释放所有修饰键，防止按键卡死
 
 ; ==================================================================
-; 加载模块（各功能实现位于 src\<模块名>\ 文件夹中）
+; 加载模块（各功能实现位于 src\<模块名>\ 文件夹中；本入口文件位于仓库根目录）
 ; ==================================================================
-#Include "Config\Config.ahk"          ; 所有可调参数
-#Include "DebugLog\DebugLog.ahk"      ; 调试日志
-#Include "DebugLog\GlobalError.ahk"   ; 全局未捕获错误处理（依赖 DebugLog）
-#Include "Splash\Splash.ahk"          ; 启动闪屏动画（尽早加载，覆盖后续模块加载过程）
+#Include "src\Config\Config.ahk"          ; 所有可调参数
+#Include "src\DebugLog\DebugLog.ahk"      ; 调试日志
+#Include "src\DebugLog\GlobalError.ahk"   ; 全局未捕获错误处理（依赖 DebugLog）
+#Include "src\Splash\Splash.ahk"          ; 启动闪屏动画（尽早加载，覆盖后续模块加载过程）
 DebugLog("启动耗时: Splash 加载完成 " (A_TickCount - SCRIPT_LOAD_START) " ms")
-#Include "Startup\Startup.ahk"        ; 开机启动
-#Include "DesktopShortcut\DesktopShortcut.ahk"  ; 桌面快捷方式
-#Include "Indicator\IME.ahk"            ; 输入法状态检测
-#Include "Indicator\Indicator.ahk"    ; 输入状态指示器
-#Include "InputSwitch\CapsLock.ahk"    ; CapsLock 键行为
-#Include "InputSwitch\AutoResetEnglish.ahk"  ; 空闲自动复位到英文（依赖指示器）
-#Include "Clipboard\Clipboard.ahk"            ; 剪贴板模块（历史列表）
-#Include "Screenshot\Screenshot.ahk"  ; 简单截图
+#Include "src\Startup\Startup.ahk"        ; 开机启动
+#Include "src\DesktopShortcut\DesktopShortcut.ahk"  ; 桌面快捷方式
+#Include "src\Indicator\IME.ahk"            ; 输入法状态检测
+#Include "src\Indicator\Indicator.ahk"    ; 输入状态指示器
+#Include "src\InputSwitch\CapsLock.ahk"    ; CapsLock 键行为
+#Include "src\InputSwitch\AutoResetEnglish.ahk"  ; 空闲自动复位到英文（依赖指示器）
+#Include "src\Clipboard\Clipboard.ahk"            ; 剪贴板模块（历史列表）
+#Include "src\Screenshot\Screenshot.ahk"  ; 简单截图
 DebugLog("启动耗时: Screenshot 加载完成 " (A_TickCount - SCRIPT_LOAD_START) " ms")
-#Include "RecycleBin\RecycleBin.ahk"      ; 定时清空回收站
-#Include "Hotkeys\Hotkeys.ahk"        ; 可配置快捷键（读取/注册/校验）
-#Include "Settings\Settings.ahk"      ; 设置窗口
-#Include "Updater\Updater.ahk"        ; GitHub 自动更新（仅编译 exe 生效）
-#Include "TrayMenu\TrayMenu.ahk"      ; 托盘菜单
+#Include "src\RecycleBin\RecycleBin.ahk"      ; 定时清空回收站
+#Include "src\Hotkeys\Hotkeys.ahk"        ; 可配置快捷键（读取/注册/校验）
+#Include "src\Settings\Settings.ahk"      ; 设置窗口
+#Include "src\Updater\Updater.ahk"        ; GitHub 自动更新（仅编译 exe 生效）
+#Include "src\TrayMenu\TrayMenu.ahk"      ; 托盘菜单
 ; ==================================================================
 DebugLog("=== 脚本启动 v" APP_VERSION "（总加载耗时 " (A_TickCount - SCRIPT_LOAD_START) " ms）===")
 ; ==================================================================

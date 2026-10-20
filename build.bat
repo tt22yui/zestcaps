@@ -2,13 +2,13 @@
 
 REM ==================================================================
 REM One-click build: zestcaps_v<version>.exe
-REM Entry script: src\Main.ahk   Icon: resources\capslock.ico
+REM Entry script: Main.ahk (repo root)   Icon: resources\capslock.ico
 REM Version: read from src\Config\Config.ahk (APP_VERSION)
 REM ==================================================================
 
 setlocal enabledelayedexpansion
 set "ROOT=%~dp0"
-set "SRC=%ROOT%src\Main.ahk"
+set "SRC=%ROOT%Main.ahk"
 set "ICON=%ROOT%resources\capslock.ico"
 
 REM ---------- Read version from Config.ahk ----------
