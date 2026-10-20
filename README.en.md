@@ -106,9 +106,9 @@ Keyboard layout fallback (non-Chinese layout → English)
 ## File Structure
 
 ```text
+Main.ahk              Main entry: loads modules (fixed CapsLock hotkey + configurable hotkey registration)
+config.ini            Feature toggles and configurable hotkeys (created on first run, written back on settings save)
 src\
-├── Main.ahk            Main entry: loads modules (fixed CapsLock hotkey + configurable hotkey registration)
-├── config.ini          Feature toggles and configurable hotkeys (written back on settings save)
 ├── Config\
 │   └── Config.ahk      Configuration (params & toggles, read from config.ini)
 ├── DebugLog\
@@ -185,7 +185,9 @@ scripts\read-version.ps1 Version parsing (shared by build.bat and CI, so rules n
 test\                   Tests: Yunit unit tests / GUI regression / load smoke / sandbox runner
 ```
 
-> Convention: the fixed CapsLock hotkey is defined in `src\Main.ahk`; other hotkeys are dynamically registered (configurable) in `src\Hotkeys\Hotkeys.ahk`; each feature lives in `src\<module-name>\` for easy extension and maintenance.
+> Convention: the entry `Main.ahk` lives in the repository root, and that is where the fixed CapsLock hotkey is defined; other hotkeys are dynamically registered (configurable) in `src\Hotkeys\Hotkeys.ahk`; each feature lives in `src\<module-name>\` for easy extension and maintenance.
+>
+> Runtime data sits next to the entry and is never committed: `config.ini` (toggles & hotkeys), `Data\` (clipboard history, plain text), `Log\` (debug log). Older versions kept them under `src\`; they are migrated to the root automatically on first start.
 
 ## Configuration
 
@@ -214,7 +216,7 @@ Restart the script after modifying.
 
 1. Install [AutoHotkey v2.0](https://www.autohotkey.com/) or later
 2. Clone or download this repository
-3. Double-click `src\Main.ahk` to run
+3. Double-click `Main.ahk` in the repository root to run
 4. Right-click the tray icon → "Settings..." or control any feature toggle and hotkey in the settings window
 
 ## Testing

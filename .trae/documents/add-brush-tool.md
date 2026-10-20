@@ -110,7 +110,7 @@ EditorBrushAppendPoint(pend, x, y) {
 
 ## 验证
 
-1. **编译加载检查**：命令行加载 src\Main.ahk（`2>&1` 合并 stdout/stderr），确认无 `Error`/`Warning`。
+1. **编译加载检查**：命令行加载 Main.ahk（仓库根，`2>&1` 合并 stdout/stderr），确认无 `Error`/`Warning`。
 2. **Headless 渲染脚本**（tmp\ 下 `_tmp_brushtest.ahk`，禁止弹框、try/catch 内写结果文件、无窗口故无需看门狗）：
    - include 顺序：`..\src\Config\Config.ahk` → `..\src\Common\Gdip_All_v2.ahk` → `..\src\Screenshot\Editor.ahk`（Editor 顶层仅全局声明/类定义，不触发 ShowEditor，include 安全）。
    - 构建多种 `EditorAnnotation`（`type="brush"`/color/points/penWidth），组合 `[2,3,6]` 三种线宽 × `[1.0,0.5]` 两种缩放 s，样本覆盖水平/垂直/45°斜线/Z 形急弯/近闭合环。

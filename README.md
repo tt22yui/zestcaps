@@ -116,9 +116,9 @@ macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大�
 ## 文件结构
 
 ```text
+Main.ahk              主入口：加载模块（CapsLock 固定热键 + 可配置热键注册）
+config.ini            功能开关与可配置快捷键（首次运行自动生成，设置窗口保存时写回）
 src\
-├── Main.ahk            主入口：加载模块（CapsLock 固定热键 + 可配置热键注册）
-├── config.ini          功能开关状态与可配置快捷键（设置窗口保存时自动写回）
 ├── Config\
 │   └── Config.ahk      配置（参数与功能开关，从 config.ini 读取）
 ├── DebugLog\
@@ -195,7 +195,9 @@ scripts\read-version.ps1 版本号解析（build.bat 与 CI 共用，避免解�
 test\                    测试：Yunit 单测 / GUI 回归 / 加载冒烟 / 沙箱运行器（见「测试」一节）
 ```
 
-> 约定：CapsLock 固定热键定义在 `src\Main.ahk`，其余快捷键在 `src\Hotkeys\Hotkeys.ahk` 动态注册（可配置）；各功能实现放在 `src\<模块名>\` 文件夹内，便于后续扩展与维护。
+> 约定：入口 `Main.ahk` 位于仓库根目录；CapsLock 固定热键即定义在其中，其余快捷键在 `src\Hotkeys\Hotkeys.ahk` 动态注册（可配置）；各功能实现放在 `src\<模块名>\` 文件夹内，便于后续扩展与维护。
+>
+> 运行期数据与入口同级，均不入库：`config.ini`（开关与快捷键）、`Data\`（剪贴板历史明文）、`Log\`（调试日志）。旧版本把它们放在 `src\` 下，首次启动会自动搬迁到根目录。
 
 ## 配置说明
 
@@ -224,7 +226,7 @@ test\                    测试：Yunit 单测 / GUI 回归 / 加载冒烟 / 沙
 
 1. 安装 [AutoHotkey v2.0](https://www.autohotkey.com/) 或更高版本
 2. 克隆或下载本仓库
-3. 双击 `src\Main.ahk` 运行
+3. 双击根目录的 `Main.ahk` 运行
 4. 托盘图标右键「设置...」或在设置窗口中控制各功能开关与快捷键
 
 ## 测试

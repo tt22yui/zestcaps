@@ -27,7 +27,7 @@ jobs:
         run: |
           $ProgressPreference = 'SilentlyContinue'
           # 从 GitHub Releases CDN 直接下载官方便携 ZIP（不走 autohotkey.com，避开 Cloudflare 拦截）。
-          # 版本升级时同步更新下方 URL 中的 2.0.26（须不低于 src\Main.ahk 的 #Requires）。
+          # 版本升级时同步更新下方 URL 中的 2.0.26（须不低于 Main.ahk 的 #Requires）。
           $url = "https://github.com/AutoHotkey/AutoHotkey/releases/download/v2.0.26/AutoHotkey_2.0.26.zip"
           $zip = Join-Path $env:RUNNER_TEMP "ahk.zip"
           Invoke-WebRequest -Uri $url -OutFile $zip
@@ -46,7 +46,7 @@ jobs:
         shell: pwsh
         run: |
           # /validate 只做加载期校验、不执行脚本（不注册热键/托盘/定时器，无副作用），
-          # 覆盖 src\Main.ahk 的完整 #Include 链：能拦住「某模块语法坏了但单测没引用到」的情况。
+          # 覆盖 Main.ahk 的完整 #Include 链：能拦住「某模块语法坏了但单测没引用到」的情况。
           # 入口按 #Warn All, StdOut 打开全量告警（实测当前全链路零告警），
           # 任何告警都会落到下方「有输出即失败」分支：拼错变量名、局部与全局同名、不可达代码等都能拦住。
           #
