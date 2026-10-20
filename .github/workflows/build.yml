@@ -176,6 +176,34 @@ jobs:
           "version=$v" | Out-File -Append $env:GITHUB_OUTPUT -Encoding utf8
           "tag=$tag"   | Out-File -Append $env:GITHUB_OUTPUT -Encoding utf8
 
+      - name: 校验 README 版本横幅与 APP_VERSION 一致
+        shell: pwsh
+        env:
+          VERS: ${{ steps.version.outputs.version }}
+        run: |
+          # README 顶部的 `> vX.Y.Z —` 是手工维护的，最容易随版本漂移（实测曾落后 6 个版本）。
+          # 展示层也必须与唯一真源一致：用户照着旧版本说明找功能，会误判「功能不存在」。
+          $expected = "$env:VERS".Trim()
+          $bad = @()
+          foreach ($f in @("README.md", "README.en.md")) {
+            if (-not (Test-Path -LiteralPath $f)) { $bad += "$f 不存在"; continue }
+            $line = Get-Content -LiteralPath $f -Encoding UTF8 |
+              Where-Object { $_ -match '^\s*>\s*v\d+\.\d+\.\d+\s*—' } | Select-Object -First 1
+            if (-not $line) { $bad += "$f 未找到版本横幅（期望形如 '> vX.Y.Z — [AGPL-3.0](LICENSE)'）"; continue }
+            $m = [regex]::Match($line, 'v(\d+\.\d+\.\d+)')
+            if (-not $m.Success) { $bad += "$f 版本横幅无法解析：$line"; continue }
+            if ($m.Groups[1].Value -ne $expected) {
+              $bad += "$f 横幅为 v$($m.Groups[1].Value)，与 APP_VERSION($expected) 不一致"
+            }
+            else {
+              Write-Host "$f 版本横幅 OK: v$expected"
+            }
+          }
+          if ($bad.Count -gt 0) {
+            $bad | ForEach-Object { Write-Host $_ }
+            throw "README 版本横幅与 APP_VERSION 不一致：请同步 README.md 与 README.en.md 顶部版本号"
+          }
+
       - name: 提取 CHANGELOG 发布日志（作为 Release 正文）
         shell: pwsh
         env:
