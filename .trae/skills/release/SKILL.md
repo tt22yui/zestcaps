@@ -1,6 +1,6 @@
 ---
 name: "release"
-description: "Executes a software release prep workflow: update the changelog, bump the patch version by one, commit to git, and create a local v* tag, without pushing by default. Invoke when the user asks to release, tag a version, bump a version number, or update the release log."
+description: "Executes a software release prep workflow: update the changelog, bump the patch version by one, sync the version shown in the READMEs, run the local unit + GUI regression suites, commit to git, and create a local v* tag, without pushing by default. Invoke when the user asks to release, tag a version, bump a version number, or update the release log."
 ---
 
 # Release 发布技能
@@ -56,8 +56,18 @@ description: "Executes a software release prep workflow: update the changelog, b
   - `0.3.2 → 0.3.3`、`1.0.0 → 1.0.1`（`semver` 规则，不足位自动补 `0`）。
 - **防冲突校验**：确认新版本对应的 tag `v<新版本>` 尚不存在（`git tag -l "v<新版本>"` 为空才继续）；若已存在，停下来询问用户（可能重复发布）。
 - **同步版本定义文件**：把版本号改为新版本，保证构建读取到新版本（产物命名、启动日志等自动跟随）。
+- **同步文档中的版本标识**：README 顶部的版本横幅（`README.md` 与 `README.en.md` 的 `> vX.Y.Z —`）一并改为新版本；顺带核对「文件结构」树与 `src/` 实际文件是否一致，新增模块补进去。这类手工维护的版本号最容易漂移（本项目曾落后 6 个版本），CI 已加一致性校验兜底。
 
-### 4. git 提交（本地）
+### 4. 发布前回归（硬性，未通过不得建 tag）
+
+- **单元测试**：`AutoHotkey64.exe test\run_all_tests.ahk`，退出码非 0 即中止。
+- **GUI 回归**：`AutoHotkey64.exe test\run_gui_tests.ahk`。该套件在 CI 中是 `continue-on-error`（CI 桌面环境不稳定），**只有本地这一步能真正卡住它**，所以发布前必须跑，失败即中止。
+- 不便占用当前桌面时用沙箱隔离：`powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1`（需已启用 Windows 沙盒；结果回传 `%TEMP%\zestcaps_sandbox`）。
+- 聚合器只回显失败用例名，逐条明细在 `%TEMP%\_tmp_*.txt`，必要时单跑该用例。
+- 回归过程中若改动了用户可感知的行为，回到第 2 步补记发布日志。
+- 向用户汇报时给出两个套件的实际通过数/失败数，不要只说「跑过了」。
+
+### 5. git 提交（本地）
 
 - 暂存本次改动（发布日志 + 版本号变更等相关文件）。
 - 提交前检查暂存内容不含隐私/密钥/个人路径。
@@ -67,7 +77,7 @@ description: "Executes a software release prep workflow: update the changelog, b
   git commit -m "chore(release): 发布 v<新版本>"
   ```
 
-### 5. 建本地 tag（不 push）
+### 6. 建本地 tag（不 push）
 
 - 在本地创建 tag，**不得 push**：
 
@@ -79,6 +89,8 @@ description: "Executes a software release prep workflow: update the changelog, b
 
 ## 硬性约束
 
+- **建 tag 前必须完成第 4 步回归**：GUI 套件在 CI 里是 `continue-on-error`，跳过即等于完全放弃这道门禁。
+- **README 版本横幅须与 `APP_VERSION` 一致**（CI 有校验）：发布时一并更新，不允许只改代码不改文档。
 - **不自动 `git push`**：除非用户在当前对话里明确要求推送，否则只提交、建本地 tag。
 - **「提交」不等于「推送」**：用户说「提交 / commit / 提交吧」只表示本地 `git commit`，不得据此推断为推送授权；只有明确出现「推送 / push / 推到远程 / 发到远程」等表述，才执行 `git push`。
 - 日志日期使用「今天」实际日期；若跨天，以执行当天为准。
