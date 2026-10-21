@@ -20,7 +20,10 @@ InitRecycleBinTimer() {
     global RecycleBinEnabled
     if !RecycleBinEnabled
         return
-    TryRecycleCatchUp()                            ; 启动补跑：错过执行时刻则立即补清（见下方说明）
+    ; 启动补清不在这里做：只派发一个独立进程（2s 后，避开启动高峰），主进程立刻继续。
+    ; 为什么必须进程隔离：Shell 枚举回收站是 COM 逐项 RPC，实测 ~70ms/项，
+    ; 上万项就是几十秒；放在主进程里无论同步调用还是延迟定时器，都会卡住托盘/热键/截屏。
+    SetTimer(RecycleBinDispatchCatchUp, -2000)
     ScheduleNextRecycle()
 }
 
@@ -28,18 +31,20 @@ InitRecycleBinTimer() {
 ; 背景：每日定时只在脚本运行期间生效；关机 / 休眠 / 未启动会整段漏过执行时刻，
 ;   而一次性定时器不会自动补跑（漏过就等第二天），导致清理长期不执行。
 ; 判定：读 config.ini 的 LastRun（上次执行时刻）与本机当前时刻比较——
-;   - 无记录 / 格式非法（首次运行，或升级前版本没有该字段）= 视为漏跑，立即补清；
+;   - 无记录 / 格式非法（首次运行，或升级前版本没有该字段）= 视为漏跑；
 ;   - 有记录：若「最近一次应执行时刻」晚于 LastRun，说明至少漏过一次，立即补清；
 ;   - 补跑只需一次：清理按「保留近 N 天」年龄判定，一次即可覆盖任意多天漏跑。
-; 收尾：无论删了几项（含 0）都写回 LastRun，避免每次启动重复补跑。
-TryRecycleCatchUp() {
+; 这里只做「毫秒级判断 + 派发」，真正的枚举与删除在 worker 进程里（见 RecycleCleanWorkerEntry）
+RecycleBinDispatchCatchUp() {
     global CONFIG_FILE, RBTime
-    lastRun := IniReadText(CONFIG_FILE, "RecycleBin", "LastRun", "")
-    if !RecycleBinShouldCatchUp(lastRun, RBTime, A_Now)
-        return
-    nDeleted := RecycleBinCleanup()
-    MarkRecycleRan()
-    DebugLog("回收站: 启动补跑（错过 " RBTime " 的执行时刻），本次清理删除 " nDeleted " 项")
+    try {
+        lastRun := IniReadText(CONFIG_FILE, "RecycleBin", "LastRun", "")
+        if !RecycleBinShouldCatchUp(lastRun, RBTime, A_Now)
+            return
+        RecycleBinSpawnWorker("启动补清，上次 " (lastRun = "" ? "无记录" : lastRun))
+    } catch as err {
+        DebugLog("回收站: 启动补清派发失败 - " err.Message)
+    }
 }
 
 ; 计算「最近一次应执行时刻」：不晚于 now 的最近一个每日 HH:mm 触发点（纯函数，便于单测）
@@ -80,17 +85,108 @@ ScheduleNextRecycle() {
     SetTimer(RecycleBinFire, Max(secs * 1000, 1000))
 }
 
-; 每日定时回调：先取消本次一次性定时，再清理并记录执行时刻，最后排下一轮
+; 每日定时回调：先取消本次一次性定时，再派发清理进程，最后排下一轮
+; （不在主进程里清理：见 InitRecycleBinTimer 的说明）
 RecycleBinFire() {
-    global RecycleBinEnabled, RBKeepDays
+    global RecycleBinEnabled
     SetTimer(RecycleBinFire, 0)                    ; 取消一次性定时（防止周期重复触发）
     if RecycleBinEnabled {
-        nDeleted := RecycleBinCleanup()
-        MarkRecycleRan()
-        DebugLog("回收站: 保留近 " RBKeepDays " 天，本次清理删除 " nDeleted " 项")
-    }
-    if RecycleBinEnabled
+        RecycleBinSpawnWorker("每日定时")
         ScheduleNextRecycle()                      ; 重新排程下一天
+    }
+}
+
+; ==================================================================
+; 清理进程派发
+;   - 发布版（编译 exe）：把自身复制到 %TEMP%\ZestCaps\zc-clean.exe 再以 --recycle-clean 拉起。
+;     必须用副本：`#SingleInstance Force` 按 exe 路径判定重复启动，直接拉起同一个 exe
+;     会被当成「第二个实例」，结果是**把正在运行的主程序杀掉**再跑清理。
+;     副本路径不同 → 与主程序互不影响；多个 worker 之间仍受单实例约束（新副本顶掉卡死的旧副本）。
+;   - 源码模式：没有可独立拉起的二进制（同样会被单实例干掉），退化为进程内执行。
+;     开发期启动慢一点可接受，发布版不受影响。
+; ==================================================================
+RecycleBinSpawnWorker(reason) {
+    try {
+        if !A_IsCompiled {
+            RecycleBinRunInProcess(reason)
+            return
+        }
+        dataDir := A_ScriptDir
+        tmpDir := A_Temp "\ZestCaps"
+        if !DirExist(tmpDir)
+            DirCreate(tmpDir)
+        tmpExe := tmpDir "\zc-clean.exe"
+        FileCopy(A_ScriptFullPath, tmpExe, 1)
+        ; 数据目录显式传给 worker：副本的 A_ScriptDir 是 %TEMP%，不能拿它找 config.ini / Log
+        Run '"' tmpExe '" --recycle-clean "' dataDir '"', dataDir, "Hide"
+        DebugLog("回收站: 已派发清理进程（" reason "）")
+    } catch as err {
+        DebugLog("回收站: 清理进程派发失败 - " err.Message)
+    }
+}
+
+; 源码模式的退化路径：进程内清理（会让当前实例停顿，仅开发期）
+RecycleBinRunInProcess(reason) {
+    global RBKeepDays
+    t0 := A_TickCount
+    nDeleted := RecycleBinCleanup(RBKeepDays)
+    MarkRecycleRan()
+    DebugLog("回收站: 进程内清理（" reason "），删除 " nDeleted " 项，用时 " (A_TickCount - t0) "ms")
+}
+
+; ==================================================================
+; 清理进程入口（Main.ahk 顶部按 --recycle-clean 分流后调用，跑完即退）
+;   注意：worker 里 Config.ahk 的顶层代码没有执行，所有参数自己从 config.ini 读，
+;   不能依赖 RBKeepDays / CONFIG_FILE 这些全局。
+; ==================================================================
+RecycleCleanWorkerEntry(dataDir) {
+    ini := dataDir "\config.ini"
+    try {
+        if (IniRead(ini, "Features", "RecycleBinEnabled", "0") != "1") {
+            RecycleWorkerLog(dataDir, "已禁用，直接退出")
+            return
+        }
+        keepDays := 0
+        try keepDays := Integer(IniRead(ini, "RecycleBin", "KeepDays", "0"))
+        if (keepDays <= 0) {
+            RecycleWorkerLog(dataDir, "保留天数非正数，不清理")
+            return
+        }
+        ; 空回收站直接退出：对齐 BleachBit 的做法（对空回收站再清会 catastrophic failure），
+        ; 顺带省掉一次全量枚举。查询失败返回 -1 → 照常清理，不因查询失败而漏清
+        total := RecycleBinTotalItems()
+        if (total = 0) {
+            RecycleWorkerLog(dataDir, "回收站为空，跳过")
+            return
+        }
+        t0 := A_TickCount
+        nDeleted := RecycleBinCleanup(keepDays)
+        try IniWrite(A_Now, ini, "RecycleBin", "LastRun")
+        RecycleWorkerLog(dataDir, "保留近 " keepDays " 天，"
+            (total < 0 ? "项数未知" : "共 " total " 项") "，删除 " nDeleted " 项，用时 " (A_TickCount - t0) "ms")
+    } catch as err {
+        RecycleWorkerLog(dataDir, "异常 - " err.Message)
+    }
+}
+
+; worker 自己的日志：不能复用 DebugLog（它依赖 Config 的全局），但写同一个文件便于排查
+RecycleWorkerLog(dataDir, msg) {
+    logDir := dataDir "\Log"
+    if !DirExist(logDir)
+        try DirCreate(logDir)
+    line := "[" FormatTime(, "yyyy-MM-dd HH:mm:ss") "." SubStr("000" A_MSec, -3) "] 回收站[worker]: " msg "`n"
+    try FileAppend(line, logDir "\capslock_debug.log", "UTF-8")
+}
+
+; 回收站总项数（SHQueryRecycleBinW，全驱动器）；失败返回 -1
+; SHQUERYRBINFO { DWORD cbSize; <pad>; LONGLONG i64Size; LONGLONG i64NumItems }
+RecycleBinTotalItems() {
+    info := Buffer(24, 0)
+    NumPut("UInt", 24, info, 0)
+    hr := DllCall("shell32\SHQueryRecycleBinW", "Ptr", 0, "Ptr", info, "Int")
+    if (hr != 0)
+        return -1
+    return NumGet(info, 16, "Int64")
 }
 
 ; ----- 判断某个回收站项是否应被清理（纯函数，便于单测）-----
@@ -110,11 +206,14 @@ RecycleBinShouldDelete(delTime, keepDays, now) {
 }
 
 ; ----- 清空回收站中超过保留天数的项，返回本次删除项数 -----
-; 实现：Shell.Application 枚举回收站 → 取每项物理 $R 路径构造 $I 元文件路径 →
-;     以 $I 元文件修改时间作为删除时间（RecycleBinShouldDelete 判定）→ 超期则物理删除 $R 与 $I
-RecycleBinCleanup() {
-    global RBKeepDays
-    if RBKeepDays <= 0
+; 实现：Shell.Application 枚举回收站（官方/文档路径，不碰 $RECYCLE.BIN 内部布局）→
+;      取每项物理 $R 路径构造 $I 元文件路径 → 以 $I 元文件修改时间作为删除时间
+;      （RecycleBinShouldDelete 判定）→ 超期则物理删除 $R 与 $I
+; ⚠ 本函数只应在 worker 进程里调用：COM 逐项取属性 ~70ms/项，上万项要几十秒，
+;   主进程调用会卡住 UI（见 RecycleBinSpawnWorker 的说明）。
+; keepDays：保留天数；<=0 直接返回 0
+RecycleBinCleanup(keepDays) {
+    if (keepDays <= 0)
         return 0
     try {
         shell := ComObject("Shell.Application")
@@ -133,7 +232,7 @@ RecycleBinCleanup() {
             ; 单个项的 $I 读取失败不应中断整轮清理（缺失/被占用时按"保留"跳过）
             delTime := ""
             try delTime := FileGetTime(iPath, "M")   ; 删除时间存于 $I 元文件修改时间（本地）
-            if !RecycleBinShouldDelete(delTime, RBKeepDays, A_Now)
+            if !RecycleBinShouldDelete(delTime, keepDays, A_Now)
                 continue
             if SafeRecycleDelete(rPath, iPath)
                 nDeleted++

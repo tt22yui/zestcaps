@@ -2,6 +2,19 @@
 ; 软件版本号见 src\Config\Config.ahk 的 APP_VERSION（模块化：快捷键集中定义，实现分散到 src）
 #SingleInstance Force      ; 确保脚本只能运行一个实例
 #UseHook False             ; 禁用钩子，避免与系统默认行为冲突
+
+; ==================================================================
+; 后台清理进程分流（必须先于下面的模块加载执行）
+; 回收站清理由主进程以 `--recycle-clean` 拉起一个独立进程完成：Shell 枚举回收站是
+; COM 逐项 RPC，项多时要几十秒，放主进程里必然卡住托盘/热键。这里一旦命中就只跑
+; 清理、写完日志立刻退出，不加载托盘/热键/截屏等任何主流程。
+; 函数体定义在 src\RecycleBin\RecycleBin.ahk（解析期已可用；worker 不依赖 Config 的全局）
+; ==================================================================
+if (A_Args.Length >= 2 && A_Args[1] = "--recycle-clean") {
+    RecycleCleanWorkerEntry(A_Args[2])
+    ExitApp
+}
+
 OnExit ReleaseAllModifiers ; 退出时强制释放所有修饰键，防止按键卡死
 
 ; ==================================================================
