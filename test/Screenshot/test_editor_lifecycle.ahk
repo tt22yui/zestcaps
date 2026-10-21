@@ -152,14 +152,17 @@ Check(DllCall("IsClipboardFormatAvailable", "uint", 2) || DllCall("IsClipboardFo
 A_Clipboard := savedClip              ; 还原用户剪贴板
 
 ; ==================================================================
-; 阶段 2：打开 → 切画笔（创建圆圈光标）→ 就地钉屏 → 交接与清理
+; 阶段 2：打开 → 切马赛克（创建圆圈光标）→ 就地钉屏 → 交接与清理
+; 为什么用马赛克而不是画笔：cd2829a 起「矩形/椭圆/箭头/画笔」一律用系统十字光标，
+; 只有马赛克用自绘圆环（圆环大小对应笔头半径）。本阶段的目的是守住
+; 「圆圈光标句柄在就地钉屏时被释放」这条泄漏回归，所以必须挑一个真正会创建句柄的工具。
 ; ==================================================================
 Rec2 := {}
 Drive2() {
     global Rec2
     global EditorHwnd, EditorCircleCursor, EditorTool
     Rec2.hwnd := EditorHwnd
-    ToolbarToolClick("brush")            ; 真实回调：切画笔并应用圆环光标
+    ToolbarToolClick("mosaic")           ; 真实回调：切马赛克并应用圆环光标
     Rec2.tool := EditorTool
     Rec2.cursorAfterBrush := EditorCircleCursor ? 1 : 0
     ToolbarOutputClick("pin")            ; 真实回调：钉屏 → 主循环退出
@@ -170,8 +173,8 @@ SetTimer(Drive2, -400)
 Ret2 := ShowEditor(src2)
 
 Check(Ret2 = "pin", "ShowEditor 返回 pin（实际 [" Ret2 "]）")
-Check(Rec2.tool = "brush", "工具已切到 brush（实际 [" Rec2.tool "]）")
-Check(Rec2.cursorAfterBrush = 1, "切画笔后已创建圆圈光标句柄")
+Check(Rec2.tool = "mosaic", "工具已切到 mosaic（实际 [" Rec2.tool "]）")
+Check(Rec2.cursorAfterBrush = 1, "切马赛克后已创建圆圈光标句柄")
 Check(IsObject(PinSessions) && PinSessions.Has(Rec2.hwnd), "就地钉屏已注册钉屏会话")
 Check(WinExist("ahk_id " Rec2.hwnd), "钉屏窗口仍在（画面原地保留）")
 Check(EditorCircleCursor = 0, "就地钉屏已释放圆圈光标句柄（回归）")
