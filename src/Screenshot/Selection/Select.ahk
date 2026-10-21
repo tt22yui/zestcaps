@@ -5,13 +5,14 @@
 ; ------------------------------------------------------------------
 ; 移动选区拦截层与 4 条边框到当前选区（蒙版挖洞由 MaskOverlayHole 单独处理）
 ; selLast：拦截层上次的 {x,y,w,h}，位置尺寸未变化时跳过操作（避免每帧移动导致边缘抖动）
+; thick：本帧边框宽度（0=标准宽度，SEL_PREVIEW_BORDER=悬停预览的细线）
 ; ------------------------------------------------------------------
-_MoveSelectLayers(borders, selGui, region, selLast) {
+_MoveSelectLayers(borders, selGui, region, selLast, thick := 0) {
     region.GetRegionRect(&x, &y, &w, &h)
     if (x = selLast.x && y = selLast.y && w = selLast.w && h = selLast.h)
         return  ; 选区未变化，跳过全部操作
     MoveWindowFast(selGui.Hwnd, x, y, w, h)
-    BorderStripsMove(borders, x, y, w, h)
+    BorderStripsMove(borders, x, y, w, h, thick)
     selLast.x := x, selLast.y := y, selLast.w := w, selLast.h := h
 }
 
@@ -76,13 +77,18 @@ SelectRegion(region, &initialTool := "", &initialColor := 0) {
 ; 创建选区覆盖层（蒙版 + 4 边框 + 拦截层）与取消热键，并登记 HWND 跳过表
 ; 返回覆盖层对象 {mask, borders, selGui, selLast}
 _SelectionCreate(region, state) {
-    global SEL_ALPHA
+    global SEL_ALPHA, SEL_PREVIEW_BORDER
     global ScreenshotMaskHwnds, ScreenshotBorderHwnds, ScreenshotSelHwnd, ScreenshotEscCancel
+    global SelectionHud, SelectionHandles
 
     ; 覆盖层（Common\Overlay.ahk 共享组件）：全屏灰度蒙版（单窗口挖洞）+ 4 条天蓝边框窗口
     maskOv := MaskOverlayCreate()
     MaskOverlayFadeIn(maskOv)   ; 启动过渡：蒙版由透明渐显（在首次 Show 前置 0，避免闪现）
     borders := BorderStripsCreate()
+
+    ; 选区 HUD 与四角角标（纯视觉，随选区移动；destroy 统一走 _DestroyOverlays）
+    SelectionHud := SelHudCreate()
+    SelectionHandles := BorderHandlesCreate()
 
     ; 选区透明拦截层（alpha 极小，几乎不可见，盖住选区防止点击穿透）
     ; +E0x08000000(WS_EX_NOACTIVATE)：点击不激活/不抬升 z-order，避免拖动选区后把自身顶到
@@ -98,14 +104,16 @@ _SelectionCreate(region, state) {
         ScreenshotBorderHwnds.Push(b.Hwnd)
     ScreenshotSelHwnd := selGui.Hwnd
 
-    ; 初始即高亮鼠标下的窗口（z-order 从底到顶：拦截层 → 蒙版 → 4 条边框）
+    ; 初始即高亮鼠标下的窗口（z-order 从底到顶：拦截层 → 蒙版 → 4 条边框 → 角标 → 徽标）
     GetWindowRegionFromMouse(region)
     selGui.Show(region.GuiString())
     region.GetRegionRect(&sx, &sy, &sw, &sh)
     MaskOverlayHole(maskOv, sx, sy, sw, sh)
     for b in borders
         b.Show("NA x" sx " y" sy " w1 h1")
-    BorderStripsMove(borders, sx, sy, sw, sh)
+    BorderStripsMove(borders, sx, sy, sw, sh, SEL_PREVIEW_BORDER)  ; 悬停预览：细线，未定稿
+    SelHudUpdate(SelectionHud, sx, sy, sw, sh)
+    SelHudHintShow(SelectionHud, sx + sw // 2, sy + sh // 2)
     selLast := {x: sx, y: sy, w: sw, h: sh}  ; 拦截层上次位置，用于跳过无变化操作
     MouseGetPos &tx, &ty
     state.hoverX := tx
@@ -153,6 +161,7 @@ _SelectionCrossCursor(wParam, lParam, msg, hwnd) {
 
 ; 等待左键按下（进入拖动阶段）：返回 true=已按下，false=取消/超时
 _SelectionWaitPress(state, region, ovl, deadline) {
+    global SelectionHud
     hoverFunc := 0
     try {
         ; 悬停更新：鼠标移动超过阈值时重新检测窗口（10ms 高频刷新，蒙版跟随更平滑减少跳帧闪烁）
@@ -164,6 +173,7 @@ _SelectionWaitPress(state, region, ovl, deadline) {
                 state.dragStartX := tx
                 state.dragStartY := ty
                 state.isDragging := false
+                SelHudHintHide(SelectionHud)  ; 已经按下了：提示条立刻收掉，别挡着拖框
                 return true
             }
             if A_TickCount > deadline {
@@ -181,6 +191,7 @@ _SelectionWaitPress(state, region, ovl, deadline) {
 
 ; 等待左键松开并落定最终选区：返回 true=正常松开，false=取消/超时
 _SelectionWaitDrag(state, region, ovl, deadline) {
+    global SEL_HANDLE_SIZE, SelectionHud, SelectionHandles
     dragFunc := 0
     try {
         ; 拖动更新：超过阈值即实时绘制矩形（10ms 高频刷新，蒙版/边框跟随更平滑）
@@ -194,6 +205,9 @@ _SelectionWaitDrag(state, region, ovl, deadline) {
                     _MoveSelectLayers(ovl.borders, ovl.selGui, region, ovl.selLast)
                     region.GetRegionRect(&rx, &ry, &rw, &rh)
                     MaskOverlayHole(ovl.mask, rx, ry, rw, rh)
+                    ; 松手即定稿：标准宽度边框 + 角标 + 徽标一起落到最终矩形
+                    BorderHandlesMove(SelectionHandles, rx, ry, rw, rh, HudDpi(SEL_HANDLE_SIZE))
+                    SelHudUpdate(SelectionHud, rx, ry, rw, rh)
                 }
                 return !state.canceled
             }
@@ -241,11 +255,17 @@ _SelectionAdjustLoop(state, region, ovl, deadline, toolbar) {
 
 ; 选区确认：注销取消热键、标记 confirmed，并把覆盖层交给后续流程（编辑器就地升级 / 钉屏）
 _SelectionConfirm(state, ovl, toolbar) {
-    global ScreenshotSelOverlays, ScreenshotEscCancel
+    global ScreenshotSelOverlays, ScreenshotEscCancel, SelectionHud, SelectionHandles
     Hotkey "*RButton", "Off"
     ScreenshotEscCancel := 0
     EscUnregister()
     state.confirmed := true
+    ; 选区专属视觉件（角标 / 尺寸徽标 / 提示条）到此退场：后面是编辑窗或钉屏，
+    ; 它们按「选区矩形」定位，留着会浮在编辑窗/钉屏上面变成鬼影
+    BorderHandlesDestroy(SelectionHandles)
+    SelectionHandles := 0
+    SelHudDestroy(SelectionHud)
+    SelectionHud := 0
     ScreenshotSelOverlays := {mask: ovl.mask, borders: ovl.borders, selGui: ovl.selGui, toolbar: toolbar}
 }
 
@@ -254,7 +274,7 @@ _SelectionConfirm(state, ovl, toolbar) {
 ; keepToolbar=true：选区工具栏交给编辑器接管（跨阶段持久，不销毁、不清 ToolbarHoverActive）
 _DestroyOverlays(maskOv, borders, selGui, toolbar := 0, keepToolbar := false) {
     global ScreenshotMaskHwnds, ScreenshotSelHwnd, ScreenshotBorderHwnds, ScreenshotEscCancel
-    global ToolbarHoverActive
+    global ToolbarHoverActive, SelectionHud, SelectionHandles
     try Hotkey "*RButton", "Off"
     OnMessage(0x20, _SelectionCrossCursor, 0)  ; 注销十字光标回调（未进入微调即取消/快速截图路径的兜底）
     if ScreenshotEscCancel {
@@ -262,6 +282,12 @@ _DestroyOverlays(maskOv, borders, selGui, toolbar := 0, keepToolbar := false) {
         EscUnregister()  ; 仅在截图阶段 Esc 仍注册时注销（防止与正常路径重复递减）
     }
     BorderStripsDestroy(borders)
+    ; 选区专属的视觉件（角标 / 尺寸徽标 / 提示条）随覆盖层一起销毁：
+    ; 编辑窗与钉屏阶段不再需要它们（那里有工具栏与拖动手柄）
+    BorderHandlesDestroy(SelectionHandles)
+    SelectionHandles := 0
+    SelHudDestroy(SelectionHud)
+    SelectionHud := 0
     if selGui
         try selGui.Destroy()
     MaskOverlayDestroy(maskOv)
@@ -293,26 +319,27 @@ FinishSelectionOverlays(keepMask := false, keepBorders := false, keepToolbar := 
     _DestroyOverlays(keepMask ? 0 : ovs.mask, keepBorders ? 0 : ovs.borders, ovs.selGui, ovs.toolbar, keepToolbar)
 }
 
-; 悬停更新回调
+; 悬停更新回调（还没按下鼠标：细线边框 + 无角标 = 「预览中」）
 _HoverUpdate(state, region, borders, selGui, maskOv, selLast) {
-    global SMALL_DELTA
+    global SMALL_DELTA, SEL_PREVIEW_BORDER, SelectionHud
     if state.canceled
         return
     MouseGetPos &tx, &ty
     if (Abs(tx - state.hoverX) + Abs(ty - state.hoverY) > SMALL_DELTA) {
         ; 直接用 Move 移动/缩放，避免 Hide/Show 造成的闪烁
         GetWindowRegionFromMouse(region)
-        _MoveSelectLayers(borders, selGui, region, selLast)
+        _MoveSelectLayers(borders, selGui, region, selLast, SEL_PREVIEW_BORDER)
         region.GetRegionRect(&rx, &ry, &rw, &rh)
         MaskOverlayHole(maskOv, rx, ry, rw, rh)
+        SelHudUpdate(SelectionHud, rx, ry, rw, rh)
         state.hoverX := tx
         state.hoverY := ty
     }
 }
 
-; 拖动更新回调
+; 拖动更新回调（已按下：标准宽度边框 + 四角角标 = 「正在定稿」）
 _DragUpdate(state, region, borders, selGui, maskOv, selLast) {
-    global DRAG_THRESHOLD
+    global DRAG_THRESHOLD, SEL_HANDLE_SIZE, SelectionHud, SelectionHandles
     if state.canceled
         return
     MouseGetPos &tx, &ty
@@ -322,6 +349,8 @@ _DragUpdate(state, region, borders, selGui, maskOv, selLast) {
         _MoveSelectLayers(borders, selGui, region, selLast)
         region.GetRegionRect(&rx, &ry, &rw, &rh)
         MaskOverlayHole(maskOv, rx, ry, rw, rh)
+        BorderHandlesMove(SelectionHandles, rx, ry, rw, rh, HudDpi(SEL_HANDLE_SIZE))
+        SelHudUpdate(SelectionHud, rx, ry, rw, rh)
     }
 }
 
@@ -492,6 +521,7 @@ AdjustDragTick() {
 ; 应用调整目标矩形：移动/缩放拦截层与 4 条边框、更新蒙版挖洞、跟随动作工具栏，并同步选区 region
 ; 目标未变化时跳过（去重，避免定时器高频触发冗余窗口移动/区域重设导致闪烁）
 _ApplyAdjustRect(ctx) {
+    global SEL_HANDLE_SIZE, SelectionHud, SelectionHandles
     d := ctx.drag
     if !d
         return
@@ -503,6 +533,9 @@ _ApplyAdjustRect(ctx) {
     BorderStripsMove(ctx.borders, l, t, w, h)
     MaskOverlayHole(ctx.mask, l, t, w, h)
     ctx.region.SetRegionRect(l, t, w, h)
+    ; HUD 与角标一起跟随（微调阶段角标常显：这是唯一能拖角的位置提示）
+    BorderHandlesMove(SelectionHandles, l, t, w, h, HudDpi(SEL_HANDLE_SIZE))
+    SelHudUpdate(SelectionHud, l, t, w, h)
     ; 工具栏跟随选区（与选区微调同步定位）
     if ctx.toolbar {
         SelToolbarsReposition(ctx.toolbar, ctx.region)
@@ -519,32 +552,42 @@ _RaiseAdjustToolbar(ctx) {
         DllCall("SetWindowPos", "Ptr", ctx.toolbar.Hwnd, "Ptr", -1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
 }
 
-; 判定点击点相对选区矩形的命中区："move"（内部平移）| "resize:lt/rt/lb/rb/l/r/t/b"（外侧边框带改大小）| "confirm"（空白，忽略）
+; 判定点击点相对选区矩形的命中区："move"（内部平移）| "resize:lt/rt/lb/rb/l/r/t/b"（边框带改大小）| "confirm"（空白，忽略）
+; 抓取带跨边框内外：外侧 RESIZE_GRAB、内侧 RESIZE_GRAB_INNER。
+; 为什么要有内侧：四角角标是画在边框上的（方块中心压在角上，一半在内一半在外），
+; 用户会直接抓角标本身；只认外侧那 8px 的话，抓角标朝内的那半会变成「平移选区」，手感完全不对。
+; 选区太小时不启用内侧带，否则整块都被边缘吃掉、没法平移。
 _AdjustHitTest(mx, my, l, t, r, b) {
-    global RESIZE_GRAB
+    global RESIZE_GRAB, RESIZE_GRAB_INNER
     g := RESIZE_GRAB
+    gi := (r - l > 3 * (g + RESIZE_GRAB_INNER) && b - t > 3 * (g + RESIZE_GRAB_INNER)) ? RESIZE_GRAB_INNER : 0
+    ; 先限定在「矩形四周外扩 g」的范围内，避免贴着某条边延长线上的远处也被判成缩放手柄
+    inX := (mx >= l - g && mx <= r + g)
+    inY := (my >= t - g && my <= b + g)
+    nearL := inY && (mx >= l - g && mx <= l + gi)
+    nearR := inY && (mx >= r - gi && mx <= r + g)
+    nearT := inX && (my >= t - g && my <= t + gi)
+    nearB := inX && (my >= b - gi && my <= b + g)
+    ; 四角优先于四边
+    if nearL && nearT
+        return "resize:lt"
+    if nearR && nearT
+        return "resize:rt"
+    if nearL && nearB
+        return "resize:lb"
+    if nearR && nearB
+        return "resize:rb"
+    if nearL
+        return "resize:l"
+    if nearR
+        return "resize:r"
+    if nearT
+        return "resize:t"
+    if nearB
+        return "resize:b"
+    ; 内部（且不在边缘带里）→ 平移
     if (mx >= l && mx <= r && my >= t && my <= b)
         return "move"
-    ; 外侧抓取带（选区外沿 g 像素）：四角优先于边
-    if (mx >= l - g && mx <= r + g && my >= t - g && my <= b + g) {
-        nearL := mx <= l + g, nearR := mx >= r - g
-        nearT := my <= t + g, nearB := my >= b - g
-        if nearL && nearT
-            return "resize:lt"
-        if nearR && nearT
-            return "resize:rt"
-        if nearL && nearB
-            return "resize:lb"
-        if nearR && nearB
-            return "resize:rb"
-        if nearL
-            return "resize:l"
-        if nearR
-            return "resize:r"
-        if nearT
-            return "resize:t"
-        return "resize:b"
-    }
     return "confirm"
 }
 

@@ -204,9 +204,11 @@ BorderStripsCreate() {
 ; 注意：Gui.Move 不会让隐藏窗口显现（实测：仅 Move 后 IsWindowVisible 仍为 0），
 ;       故对尚不可见的边框改用 Show("NA x/y/w/h") 一步到位「显示 + 定位」。
 ;       否则「新建边框后只 Move」的路径（编辑器直接进入、独立钉屏）边框会整场不可见。
-BorderStripsMove(borders, x, y, w, h) {
+; thick：本帧用的边框宽度（0 = 用 EDIT_BORDER_WIDTH）。仅悬停预览时传 SEL_PREVIEW_BORDER，
+;        用细线表达「还没定下来」；按下拖框后回到标准宽度，与已定选区一致。
+BorderStripsMove(borders, x, y, w, h, thick := 0) {
     global EDIT_BORDER_WIDTH
-    b := EDIT_BORDER_WIDTH
+    b := (thick > 0) ? thick : EDIT_BORDER_WIDTH
     rects := [
         [x - b, y - b, w + 2 * b, b],    ; 上（矩形外上沿）
         [x - b, y + h, w + 2 * b, b],    ; 下（矩形外下沿）
@@ -250,4 +252,55 @@ BorderStripsDestroy(borders) {
         return
     for b in borders
         try b.Destroy()
+}
+
+; ------------------------------------------------------------------
+; 四角角标（可选视觉件，仅选区阶段用）：4 个强调色小方块压在矩形四角
+;   解决的是「缩放入口不可见」：原实现的缩放手柄是选区**外侧** 8px 的隐形抓取带，
+;   只有光标形状变化，四角没有任何标记，新用户基本发现不了能拖角改大小。
+;   纯视觉：窗口带 +E0x20(WS_EX_TRANSPARENT) 点击穿透，不参与命中测试
+;   （命中仍走 Select.ahk 的 _AdjustHitTest 外侧抓取带，职责不重叠）。
+; size 由调用方按 DPI 换算后传入——本文件是 Common 层，不引入工具栏的 DPI 助手。
+; ------------------------------------------------------------------
+BorderHandlesCreate() {
+    global EDIT_BORDER_COLOR
+    rgb := Format("{:06X}", EDIT_BORDER_COLOR & 0xFFFFFF)
+    handles := []
+    loop 4 {
+        g := Gui("-Caption +ToolWindow +AlwaysOnTop -DPIScale +E0x20")
+        g.BackColor := rgb
+        handles.Push(g)
+    }
+    return handles
+}
+
+; 定位（并首次显示）四角角标：方块中心压在矩形四角上
+BorderHandlesMove(handles, x, y, w, h, size) {
+    if !IsObject(handles)
+        return
+    half := size // 2
+    xs := [x - half, x + w - half + 1, x - half, x + w - half + 1]   ; 左上 / 右上 / 左下 / 右下
+    ys := [y - half, y - half, y + h - half + 1, y + h - half + 1]
+    for i, g in handles {
+        if DllCall("IsWindowVisible", "Ptr", g.Hwnd)
+            g.Move(xs[i], ys[i], size, size)
+        else
+            g.Show("NA x" xs[i] " y" ys[i] " w" size " h" size)
+    }
+}
+
+; 隐藏四角角标（悬停预览态：还没按下，用细边框 + 无角标表示「预览中」）
+BorderHandlesHide(handles) {
+    if !IsObject(handles)
+        return
+    for g in handles
+        try g.Hide()
+}
+
+; 销毁四角角标（幂等）
+BorderHandlesDestroy(handles) {
+    if !IsObject(handles)
+        return
+    for g in handles
+        try g.Destroy()
 }

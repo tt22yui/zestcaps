@@ -49,6 +49,9 @@ EditorSave(*) {
     ; 这里直接 Off 而不走 EscUnregister：EscNeed 是编辑/钉屏共享的引用计数，
     ; 多张钉屏共存时计数不归零，靠 EscUnregister 关不掉热键
     Hotkey "Esc", "Off"
+    ; Ctrl+Z 同样临时关闭：保存框的文件名输入框里按 Ctrl+Z 应该是撤销打字，
+    ; 而不是去撤销画面上的标注（热键是全局注册的，会先被本进程截获）
+    try Hotkey "$^z", "Off"
     saved := false
     filename := ""
     try {
@@ -61,6 +64,8 @@ EditorSave(*) {
         ; 按引用计数恢复 Esc（本次只是临时关闭，不改变计数）
         if EscNeeded()
             Hotkey "Esc", EditorEscDispatch, "On"
+        ; Ctrl+Z 恢复（会话仍活着才恢复；会话已结束的路径由 ShowEditor 的 finally 统一 Off，此处幂等）
+        try Hotkey "$^z", EditorUndoHotkey, "On"
         ; 仅取消保存时恢复覆盖层（保持编辑状态继续编辑）；
         ; 保存成功时覆盖层保持隐藏，避免「恢复→随即销毁」的闪回与停留
         if !saved

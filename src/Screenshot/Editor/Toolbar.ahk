@@ -128,7 +128,7 @@ ScreenToolbarCreateRow2() {
     global EditorColorToolbar, EditorColorToolbarW, EditorColorToolbarH
     global EditorColorSwatches, EditorSwatchFrames, EditorPenWidthFrames
     global ToolbarHoverAux
-    global EDIT_COLORS, EDIT_TB_BG, EDIT_LINE_WIDTH_ICON
+    global EDIT_COLORS, EDIT_TB_BG, EDIT_LINE_WIDTH_DOT
     if EditorColorToolbar
         return EditorColorToolbar
     ; 按当前系统主题刷新配色（工具栏与颜色条同一套值；「打开即定」）
@@ -151,11 +151,10 @@ ScreenToolbarCreateRow2() {
     ; 颜色块组与笔触粗细组之间的分隔线（组间边界，与工具行/输出组节奏一致）
     ToolbarSeparator(ctb)
     ; 三档粗细图标（细/中/粗）：结构与色块一致（外框 24×24 + 内块 20×20 盖中心形成 2px 环），
-    ; 内块中央画一条横条表示相对粗细。横条厚度取 EDIT_LINE_WIDTH_ICON 而非真实线宽：
-    ; 粗档真实线宽 9px 塞进 20px 内块会变成一块实心方砖，图标只负责表达「相对粗细」的次序；
+    ; 内块中央 ● 圆点表示档位（字号 8/11/15 = 细/中/粗，取 EDIT_LINE_WIDTH_DOT，纯视觉）；
     ; 选中态外框白环（同色块），点击切换线宽档位
-    for i, w in EDIT_LINE_WIDTH_ICON {
-        pair := PenWidthIconCreate(ctb, w, EditorSetPenWidth.Bind(i))
+    for i, dotSize in EDIT_LINE_WIDTH_DOT {
+        pair := PenWidthIconCreate(ctb, dotSize, EditorSetPenWidth.Bind(i))
         EditorPenWidthFrames.Push(pair[1])
     }
     ; 分隔线 + 清除（ToolbarSeparator 前导留白含 y0，打断色块内块 yp+2 的 y 继承，保证按钮顶端对齐）
@@ -376,8 +375,10 @@ EditorHideScrollButton() {
         EditorScrollButton := 0
     }
     ; 槽位接替：撤销与原滚动按钮同坐标、同尺寸，布局零位移
-    if EditorUndoButton
+    if EditorUndoButton {
         try EditorUndoButton.Visible := true
+        EditorUndoRefresh()   ; 进入编辑先按当前标注数决定撤销是亮还是暗（通常为空 → 暗）
+    }
 }
 
 ; ------------------------------------------------------------------
@@ -507,10 +508,11 @@ EditorClear(*) {
     EditorAnnotations := []
     EditorBuildAnnotationLayer(EditorAnnotations)  ; 清空标注层（清除后画面立即干净，不残留旧标注）
     EditorRender()
+    EditorUndoRefresh()   ; 全清了 → 撤销按钮转禁用态
 }
 
 ; ------------------------------------------------------------------
-; 撤销最后一笔标注（工具栏第 7 槽位「撤销」按钮）
+; 撤销最后一笔标注（工具栏第 7 槽位「撤销」按钮 / Ctrl+Z）
 ; 语义：一笔一层 —— pop 出最后一笔后**整层重建**（Render.ahk 的 EditorBuildAnnotationLayer 全量重绘）。
 ; 截图场景标注量级很小（十几笔），全量重建远低于可感知耗时；不做逐笔增量撤销，
 ; 免得把图层差分复杂度引进渲染主路径。
@@ -525,4 +527,30 @@ EditorUndo(*) {
     EditorAnnotations.Pop()
     EditorBuildAnnotationLayer(EditorAnnotations)
     EditorRender()
+    EditorUndoRefresh()
+}
+
+; ------------------------------------------------------------------
+; 撤销按钮的可用态：没有标注时变暗
+; 为什么需要：点了没反应必须让用户「看出来」，否则会以为程序卡了/按钮坏了
+; ------------------------------------------------------------------
+EditorUndoRefresh() {
+    global EditorUndoButton, EditorAnnotations, EditorToolbar
+    if !EditorUndoButton || !IsObject(EditorToolbar) || !IsObject(EditorToolbar.HoverState)
+        return
+    EditorToolbar.HoverState.SetDisabled(EditorUndoButton, EditorAnnotations.Length = 0)
+}
+
+; ------------------------------------------------------------------
+; 会话内接管 Ctrl+Z（随 Esc 一起注册/注销，见 Editor.ahk 的 ShowEditor）
+; 编辑窗不是前台窗口（Show 用 NA），没法用 WinActive 做门禁，故与 Esc 同一套路：
+; 只在编辑会话期间注册，会话结束立刻 Off；保存对话框期间也临时 Off。
+; 文本标注正在输入时转交给输入框（让 Edit 自己撤销文字），不吞掉用户的 Ctrl+Z。
+; ------------------------------------------------------------------
+EditorUndoHotkey(*) {
+    if EditorTextSessionActive() {
+        Send "^z"      ; 热键注册用了 $ 前缀，不会被自己二次触发
+        return
+    }
+    EditorUndo()
 }

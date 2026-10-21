@@ -83,12 +83,12 @@ ThemeToolbarPal() {
             "bg", "F0F0F3", "btn_bg", "FFFFFF", "btn_hover", "DFE1E8",
             "btn_sel", "D5E2FF", "btn_sel_text", "3A5BC7", "btn_text", "1C2024",
             "sep", "D9D9E0", "ring", "CDCED6", "ring_sel", "1C2024",
-            "accent", "3A5BC7")
+            "accent", "3A5BC7", "text_dim", "60646C")
     return Map(
         "bg", "16171C", "btn_bg", "20222A", "btn_hover", "2E323C",
         "btn_sel", "2A4472", "btn_sel_text", "D3E2FF", "btn_text", "FFFFFF",
         "sep", "464C59", "ring", "4A515E", "ring_sel", "FFFFFF",
-        "accent", "5B8BFF")
+        "accent", "5B8BFF", "text_dim", "999FAD")
 }
 
 ; ------------------------------------------------------------------

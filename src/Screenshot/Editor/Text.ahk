@@ -130,6 +130,7 @@ EditorTextCommit() {
     EditorAnnotations.Push(pend)
     EditorAppendAnnotationToLayer(pend)
     EditorRender()
+    EditorUndoRefresh()   ; 有可撤销内容了 → 撤销按钮点亮
 }
 
 ; 取消当前文本输入（丢弃，不产生标注）

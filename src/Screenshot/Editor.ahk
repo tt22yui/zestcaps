@@ -182,6 +182,10 @@ ShowEditor(pBitmap, region := 0, leftoverCleanup := 0, initialTool := "", initia
         ; 等待用户操作（按钮回调 / Esc 设置 EditorResult）
         EditorResult := ""
         EscRegister()   ; Esc 统一分发：编辑优先（取消编辑），钉屏共存时按需切换
+        ; 会话内接管 Ctrl+Z（撤销最后一笔标注）：编辑窗不是前台窗口（Show 用 NA），
+        ; 无法用 WinActive 做门禁，故与 Esc 同一套路——只在会话期间注册，结束立刻注销。
+        ; $ 前缀：EditorUndoHotkey 在文本输入态会 Send "^z" 转交输入框，不能二次触发自己
+        try Hotkey "$^z", EditorUndoHotkey, "On"
         try {
             while EditorResult = "" {
                 ; 编辑窗被意外销毁（异常中断等）时按取消退出，避免工具栏残留
@@ -193,6 +197,7 @@ ShowEditor(pBitmap, region := 0, leftoverCleanup := 0, initialTool := "", initia
             }
         } finally {
             EscUnregister()   ; 若无其他钉屏会话（EscNeed 归零）则注销热键
+            try Hotkey "$^z", "Off"   ; 与注册对称：会话结束立刻交还系统的 Ctrl+Z
             OnMessage(0x201, EditorLButtonDown, 0)
             OnMessage(0x200, EditorMouseMove, 0)
             OnMessage(0x202, EditorLButtonUp, 0)

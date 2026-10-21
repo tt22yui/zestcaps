@@ -163,6 +163,7 @@ EditorLButtonUp(wParam, lParam, msg, hwnd) {
     if !tooSmall && (Abs(EditorPending.x2 - EditorPending.x1) > 2 || Abs(EditorPending.y2 - EditorPending.y1) > 2) {
         EditorAnnotations.Push(EditorPending)
         EditorAppendAnnotationToLayer(EditorPending)  ; 增量烘焙到标注层（只画新标注，避免整层重绘）
+        EditorUndoRefresh()   ; 有可撤销内容了 → 撤销按钮点亮
     }
     EditorPending := 0
     EditorRender()

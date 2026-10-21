@@ -109,30 +109,25 @@ RingRefresh(f, selected) {
 }
 
 ; ------------------------------------------------------------------
-; 创建粗细档位图标（外框 + 内块 + 居中横条），clickCb 为横条/内块 Click 回调
-; 返回 [f, b]：f 外框（选中态高亮用）、b 内块
+; 创建粗细档位图标（外框 + 内块 + 居中圆点），clickCb 为内块 Click 回调
+; 返回 [f, b]：f 外框（选中态高亮用）、b 内块（含 ● 圆点）
 ; 结构同 SwatchCreate：外框 24×24 实心，内块 20×20 盖中心形成 2px 环；
-; 内块中央画一条 14px 宽的**横条**，厚度由调用方给（工具栏传 EDIT_LINE_WIDTH_ICON，随 DPI 等比放大）——
-; 比原先「● 字号 8/11/15」直观：横条本身就是「线有多粗」的视觉预览。
-; 注意横条厚度**不等于**真实标注线宽：粗档 9px 塞进 20px 内块会变成实心方砖，
-; 故图标只表达相对次序，真实档位见 Config 的 EDIT_LINE_WIDTHS。
-; 选中态由外框白环标识，横条颜色不随选中变化。
+; 内块中央用 ● 字符表示档位，字号 8/11/15 对应细/中/粗（EDIT_LINE_WIDTH_DOT）。
+; 为什么用圆点而不是按真实线宽画的横条：横条如实反映 3/5/9px，但 9px 条塞进 20px 内块
+; 会变成一块实心方砖，三档读起来是「小/中/大方块」而不是「笔尖粗细」；
+; 圆点轮廓恒为圆、只变大小，读作笔触档位更自然（用户实测后选的这个）。
+; 选中态由外框白环标识，圆点颜色不随选中变化。
 ; ------------------------------------------------------------------
-PenWidthIconCreate(tb, lineWidth, clickCb) {
+PenWidthIconCreate(tb, dotSize, clickCb) {
     global EDIT_TB_RING, EDIT_TB_BTN_BG, EDIT_TB_BTN_TEXT
     size := ToolbarDpi(24)      ; 图标外框尺寸（物理像素按 DPI 缩放）
     ring := Max(2, ToolbarDpi(2))  ; 外框环宽（最小 2px 保证可见）
     inner := size - 2 * ring    ; 内块尺寸（保证外框环两侧对称）
     f := tb.Add("Text", "x+m y0 w" size " h" size " Background" EDIT_TB_RING, "")
     f.GetPos(&fx, &fy)
-    b := tb.Add("Text", "x" (fx + ring) " y" (fy + ring) " w" inner " h" inner " Center 0x200 Background" EDIT_TB_BTN_BG " c" EDIT_TB_BTN_TEXT, "")
+    b := tb.Add("Text", "x" (fx + ring) " y" (fy + ring) " w" inner " h" inner " Center 0x200 Background" EDIT_TB_BTN_BG " c" EDIT_TB_BTN_TEXT, "●")
+    b.SetFont("s" dotSize, "Microsoft YaHei")  ; 字号随档位变（点值，随 DPI 自动放大）
     b.OnEvent("Click", clickCb)
-    ; 横条（最后创建 → 压在内外块之上）：宽 14 固定，厚=线宽，垂直水平居中
-    barW := ToolbarDpi(14)
-    barH := Max(2, ToolbarDpi(lineWidth))
-    bar := tb.Add("Text", "x" (fx + ring + (inner - barW) // 2) " y" (fy + ring + (inner - barH) // 2)
-        . " w" barW " h" barH " Background" EDIT_TB_BTN_TEXT, "")
-    bar.OnEvent("Click", clickCb)  ; 横条盖住图标中心：点横条等同点图标
     return [f, b]
 }
 
@@ -198,6 +193,7 @@ class ToolbarHoverState {
     ctrl := 0   ; 当前悬停的按钮控件
     btns := []  ; 全部扁平按钮控件
     bars := Map()  ; 按钮控件 -> 选中底条控件（仅工具按钮有；输出按钮不参与选中态）
+    disabled := Map()  ; 按钮控件 -> true（禁用态：文字改用次要色，点击仍由回调自行判定）
     rects := [] ; 按钮在工具栏客户区坐标缓存（[x,y,w,h]，Show 后定稿）
     wx := 0, wy := 0, ww := 0, wh := 0  ; 工具栏窗口屏幕坐标/尺寸缓存
     hwnd := 0   ; 工具栏窗口句柄（WM_SETCURSOR 判定用，随命中测试记录）
@@ -405,13 +401,16 @@ class ToolbarHoverState {
     ; 非选中态：普通 ↔ 悬停 间走微渐变(HoverEaseStart)，柔和过渡。
     Apply(btn, sel) {
         global EDIT_TB_BTN_BG, EDIT_TB_BTN_HOVER, EDIT_TB_BTN_SEL, EDIT_TB_BTN_SEL_TEXT, EDIT_TB_BTN_TEXT
+        global EDIT_TB_TEXT_DIM
         this.SetBar(btn, sel)
+        ; 禁用态（如「撤销」在没有标注时）：文字降到次要色，一眼看出点了没用
+        txt := (this.disabled.Has(btn) && this.disabled[btn]) ? EDIT_TB_TEXT_DIM : EDIT_TB_BTN_TEXT
         if sel {
             if _HoverEase.Has(btn) {
                 SetTimer _HoverEase[btn].timer, 0
                 _HoverEase.Delete(btn)
             }
-            btn.Opt("Background" EDIT_TB_BTN_SEL " c" EDIT_TB_BTN_SEL_TEXT)
+            btn.Opt("Background" EDIT_TB_BTN_SEL " c" (txt = EDIT_TB_BTN_TEXT ? EDIT_TB_BTN_SEL_TEXT : txt))
             _HoverLast[btn] := EDIT_TB_BTN_SEL
             return
         }
@@ -419,9 +418,18 @@ class ToolbarHoverState {
         from := _HoverLast.Has(btn) ? _HoverLast[btn] : EDIT_TB_BTN_BG
         _HoverLast[btn] := target
         if (from = target)
-            btn.Opt("Background" target " c" EDIT_TB_BTN_TEXT)
+            btn.Opt("Background" target " c" txt)
         else
-            HoverEaseStart(btn, from, target, EDIT_TB_BTN_TEXT)
+            HoverEaseStart(btn, from, target, txt)
+    }
+
+    ; 设置禁用态并立即重绘（禁用与否由调用方按业务状态判定，本类只管外观）
+    SetDisabled(btn, on) {
+        if on
+            this.disabled[btn] := true
+        else if this.disabled.Has(btn)
+            this.disabled.Delete(btn)
+        this.Apply(btn, this.IsSelected(btn))
     }
 
     ; 选中底条随选中态显隐（幂等；无底条的按钮直接跳过）

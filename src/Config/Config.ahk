@@ -153,13 +153,24 @@ SCREENSHOT_FREEZE       := true
 SCREENSHOT_FILENAME     := "Screen yyyyMMdd-HHmmss.png"   ; 截图默认文件名模板（FormatTime 格式，保存对话框的默认文件名）
 SCREENSHOT_TIMEOUT_MS   := 30000                          ; 截图流程超时（毫秒）：按 F1 后超时未完成自动取消并恢复屏幕，防止蒙版卡住
 MASK_COLOR              := 0x1F1F1F                     ; 截图蒙版颜色（PixPin 风格：深灰近黑，选区外内容明显变暗突出选区）
-MASK_TRANSPARENCY       := 96                             ; 截图蒙版透明度（0-255，越大越不透明）
+MASK_TRANSPARENCY       := 112                            ; 截图蒙版透明度（0-255，越大越不透明）。96(38%) 在深色桌面上偏轻、选区不够跳，抬到 112(44%)
 MASK_FADE_MS            := 120                            ; 截图蒙版淡入时长（毫秒）：0=不淡入，给启动一个明确的过渡
 SEL_ALPHA               := 1                              ; 选区内部透明拦截层透明度（1=几乎不可见，用于拦截洞内点击防穿透）
 SMALL_DELTA             := 5                              ; 鼠标移动超过该距离才刷新窗口高亮（像素）
 DRAG_THRESHOLD          := 5                              ; 单击与拖动的判定阈值（像素）
 RESIZE_GRAB             := 8                              ; 选区微调：沿选区外沿可拖拽改大小的抓取带宽（像素）
+RESIZE_GRAB_INNER       := 4                              ; 同上的**内侧**带宽：角标画在边框上（半内半外），只认外侧会让「抓角标内侧」变成平移
 MIN_SEL_SIZE            := 8                              ; 选区微调：改大小时的最小宽/高（像素）
+; ---- 选区 HUD：尺寸徽标 / 四角角标 / 首次使用提示条 ----
+SEL_PREVIEW_BORDER      := 1      ; 仅悬停预览（还没按下）时的边框宽度：细线 = 「预览中」，按下确认后升至 EDIT_BORDER_WIDTH
+SEL_HANDLE_SIZE         := 8      ; 四角角标边长（像素，随 DPI 缩放）：取 8 是为了在 3px 边框上仍压得住、又不遮住角上内容
+SEL_BADGE_GAP           := 6      ; 尺寸徽标距选区内缘的间距（像素）
+SEL_BADGE_MIN_W         := 140    ; 选区窄于该宽度时不显示徽标（否则徽标比选区还大）
+SEL_BADGE_MIN_H         := 44     ; 选区矮于该高度时不显示徽标
+SEL_HINT_TEXT           := "双击复制 · 拖动边角调整 · Esc / 右键取消"
+SEL_HINT_MAX_SHOWS      := 3      ; 提示条最多显示多少次（跨会话累计，计数写 config.ini 的 [Screenshot] HintShown）
+SEL_HINT_AUTO_HIDE_MS   := 4500   ; 提示条自动消失（毫秒）；首次拖框（按下鼠标）时也会立刻收掉
+SEL_HINT_BOTTOM_GAP     := 56     ; 提示条距工作区底边的距离（像素）
 ; ==================================================================
 
 ; ==================================================================
@@ -170,7 +181,9 @@ EDIT_LINE_WIDTHS        := [3, 5, 9]                     ; 标注线宽档位（
 ; 档位曲线 1 : 1.67 : 3。旧值 [2,3,6] 是 1 : 1.5 : 3——细/中只差 1px，1:1 目视几乎分不出，
 ; 且显示侧 s=min(1,…) 只缩不放（4K 截图在 1080p 屏上 s≈0.5），细档会被缩成 1px 看不见。
 ; 3px 是「发到聊天/文档再缩到 ~0.3 倍」后仍能存活的下限。
-EDIT_LINE_WIDTH_ICON    := [2, 3, 5]                     ; 粗细图标里横条的显示厚度（仅视觉，不跟真实线宽 1:1——9px 条塞进 20px 方块会变实心块）
+EDIT_LINE_WIDTH_DOT     := [8, 11, 15]                   ; 粗细图标里圆点的字号（点值，纯视觉，跟真实线宽无关）。
+; 为什么用圆点而不是「按线宽画的横条」：横条最能如实反映 3/5/9px，但 9px 条塞进 20px 内块会变成一块实心方砖，
+; 三档看起来是「小方块/中方块/大方块」而不是「笔尖粗细」；圆点的轮廓始终是圆的，只变大小，读起来就是笔触档位。
 EDIT_LINE_WIDTH_DEFAULT := 2                             ; 默认线宽档位（EDIT_LINE_WIDTHS 下标，1 起始；默认中档）
 EDIT_MOSAIC_CELL        := 12                                    ; 马赛克格子尺寸（图片空间像素）：越大格子越粗，像素化越明显
 EDIT_MOSAIC_BRUSH_R     := [10, 15, 22]                  ; 马赛克笔头半径（图片空间像素），按线条粗细档位（细/中/粗）取：笔划扫过的格子被像素化
@@ -190,7 +203,9 @@ EDIT_TEXT_BG_ALPHA   := 0xB3                                          ; 文本�
 EDIT_TEXT_PADDING    := 5                                               ; 文本四周留白（图片空间像素，底色块相对文字多出的边距）
 EDIT_TEXT_BG         := "1E1E1E"                                          ; 文本输入覆盖窗 Edit 底色（近似最终深色底块，仅供输入预览用）
 EDIT_BORDER_WIDTH   := 3                                           ; 覆盖层边框宽度（像素，选区/编辑器/钉屏三阶段统一）
-EDIT_BORDER_COLOR   := 0xCC00A2E8                                 ; 覆盖层边框颜色（半透明天蓝 AARRGGBB，统一选区/编辑器/钉屏）
+EDIT_BORDER_COLOR   := 0xCC5B8BFF                                 ; 覆盖层边框颜色（半透明强调靛蓝 AARRGGBB，统一选区/编辑器/钉屏）。
+; 原值为 0xCC00A2E8（天蓝），与工具栏强调色 UI_ACCENT(#5B8BFF) 不同源，同一界面出现两套蓝；
+; 统一到强调色后：对白底 3.19:1、对深底 5.61:1，深浅截图上都立得住
 EDIT_COLORS         := [0xFFFF0000, 0xFF00B050, 0xFF0070C0, 0xFFFFC000, 0xFF000000, 0xFFFFFFFF]  ; 标注颜色集（红/绿/蓝/黄/黑/白）
 ; ==================================================================
 ; 设计语言 —— 统一配色体系（精细暗色 · 效率工具）
@@ -220,6 +235,7 @@ UI_ACCENT_TEXT     := "AEC6FF"   ; 选中工具文字：亮靛，在靛墨底上
 ThemeApplyScreenshotTokens() {
     global EDIT_TB_BG, EDIT_TB_BTN_BG, EDIT_TB_BTN_HOVER, EDIT_TB_BTN_SEL, EDIT_TB_BTN_SEL_TEXT
     global EDIT_TB_BTN_TEXT, EDIT_TB_SEP, EDIT_TB_RING, EDIT_TB_RING_SEL, EDIT_TB_ACCENT
+    global EDIT_TB_TEXT_DIM
     global SCROLL_TIP_BG, SCROLL_TIP_TEXT
     tb := ThemeToolbarPal()
     EDIT_TB_BG           := tb["bg"]
@@ -232,6 +248,7 @@ ThemeApplyScreenshotTokens() {
     EDIT_TB_RING         := tb["ring"]
     EDIT_TB_RING_SEL     := tb["ring_sel"]
     EDIT_TB_ACCENT       := tb["accent"]
+    EDIT_TB_TEXT_DIM     := tb["text_dim"]   ; 次要文字（尺寸徽标的坐标、禁用态图标）
     tip := ThemeTipPal()
     SCROLL_TIP_BG        := tip["bg"]
     SCROLL_TIP_TEXT      := tip["text"]
@@ -246,6 +263,7 @@ EDIT_TB_SEP         := "464C59"          ; 分组分隔线颜色（提亮，深�
 EDIT_TB_RING        := "4A515E"          ; 色块外框默认颜色（提亮，深面板内色块/图标边界更分明）
 EDIT_TB_RING_SEL    := "FFFFFF"          ; 色块外框选中颜色（白色高亮，区分选中填色）
 EDIT_TB_ACCENT      := "5B8BFF"          ; 选中按钮底条色（强调色，不依赖底色明度差表达选中）
+EDIT_TB_TEXT_DIM    := "999FAD"          ; 次要文字色（徽标坐标 / 禁用态图标）
 PIN_MAX_RATIO       := 0.9                                         ; 钉屏图片最大占屏幕边长比例（等比缩放，防止超屏）
 ; ==================================================================
 
