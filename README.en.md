@@ -2,7 +2,7 @@
 
 > **[简体中文](README.md) | English**
 
-> v0.4.6 — [AGPL-3.0](LICENSE)
+> v0.4.7 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -161,8 +161,9 @@ src\
 │   │   ├── Toolbar.ahk     Editor/selection shared toolbar (build/hover/position/dispatch)
 │   │   ├── Output.ahk      Copy/save/pin and overlay hiding on dialogs
 │   │   └── Lifecycle.ahk   Session cleanup, in-place pin transfer, size-change sync
-│   ├── Selection\      Selection submodules (mechanical split, moved only)
+│   ├── Selection\      Selection submodules
 │   │   ├── Select.ahk      Selection main flow (overlay/hover/drag/nudge/action toolbar)
+│   │   ├── Hud.ahk         Selection HUD (size/position badge + first-run hint bar)
 │   │   └── WindowFind.ahk  Real window under the cursor (skips the overlay)
 │   ├── Pin.ahk         Screenshot pinning (always-on-top / drag / right-click close)
 │   ├── Scroll\

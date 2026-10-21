@@ -2,7 +2,7 @@
 
 > **简体中文 | [English](README.en.md)**
 
-> v0.4.6 — [AGPL-3.0](LICENSE)
+> v0.4.7 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -171,8 +171,9 @@ src\
 │   │   ├── Toolbar.ahk     编辑/选区共用工具栏（构建/悬停/定位/动作分发）
 │   │   ├── Output.ahk      复制/保存/钉屏与弹窗时覆盖层隐藏
 │   │   └── Lifecycle.ahk   会话清理、钉屏就地转移、尺寸变化同步
-│   ├── Selection\      选区子模块（机械拆分，仅搬运）
+│   ├── Selection\      选区子模块
 │   │   ├── Select.ahk      选区主流程（overlay/悬停/拖动/微调/动作工具栏）
+│   │   ├── Hud.ahk         选区 HUD（尺寸/坐标徽标 + 首次使用提示条）
 │   │   └── WindowFind.ahk  鼠标下真实窗口查找（跳过覆盖层）
 │   ├── Pin.ahk         截图钉屏（置顶/拖动/右键关闭）
 │   ├── Scroll\
