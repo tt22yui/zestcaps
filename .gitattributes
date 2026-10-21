@@ -1,0 +1,7 @@
+# Batch files break under cmd.exe when checked out with LF endings
+# (goto / labels / parenthesised if-blocks silently misparse, args get dropped).
+# test\sandbox\*.cmd already warns about this in their headers; this makes it
+# enforced regardless of the client's core.autocrlf setting (a clone with
+# autocrlf=false would otherwise produce LF-only files and break the sandbox run).
+*.cmd text eol=crlf
+*.bat text eol=crlf
