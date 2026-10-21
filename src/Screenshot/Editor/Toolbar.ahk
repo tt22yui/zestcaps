@@ -36,7 +36,7 @@ EditorCreateToolbar() {
 ScreenToolbarCreateRow1(dpiFrom := 0) {
     global EditorToolbar, EditorToolbarW, EditorToolbarH
     global EditorToolButtons
-    global EditorScrollButton
+    global EditorScrollButton, EditorUndoButton
     global ToolbarHoverActive
     global EDIT_TB_BG, EDIT_TB_SEP
     if EditorToolbar
@@ -68,31 +68,46 @@ ScreenToolbarCreateRow1(dpiFrom := 0) {
     ToolbarHoverActive := tb.HoverState
     tb.HoverState.selFn := EditorIsSelectedTool.Bind(EditorToolButtons)  ; 仅工具按钮参与选中态
 
-    ; 工具按钮区（PixPin 风格：矩形 / 箭头 / 椭圆 / 马赛克，选中态由 EditorToolbarRefresh 刷新）
+    ; 工具按钮区（PixPin 风格：矩形 / 箭头 / 椭圆 / 文本 / 马赛克 / 画笔，选中态由 EditorToolbarRefresh 刷新）
     ; 点击行为由 ToolbarPhase 分流：选区阶段=选工具+自动选第1色+进入编辑；编辑阶段=仅切工具
-    ; 统一用 Segoe MDL2 Assets：同一字体下各字形共用固定字宽与一致字面高度，
-    ; 天然对齐、光学尺寸接近；此前的几何字形（Segoe UI Symbol，▭→◯▦✎）字面大小/基线不一，
-    ; 与输出组 MDL2 图标混排时「大小不一、不齐」（E739 方框 / E72A 箭头 / EA3A 圆环 /
-    ; E8D2 文字 / ECA5 马赛克 / ED64 画笔）
-    tools := [[Chr(0xE739), "rect", "矩形"], [Chr(0xE72A), "arrow", "箭头"], [Chr(0xEA3A), "ellipse", "椭圆"], [Chr(0xE8D2), "text", "文本"], [Chr(0xECA5), "mosaic", "马赛克"], [Chr(0xED64), "brush", "画笔"]]
+    ; 字形选择（逐个在 125% 下实机比对过，Segoe MDL2 Assets 没有「T」和「画笔」的直译字形）：
+    ;   E739 方框 / E72A 箭头 / EA3A 圆环 / ECA5 马赛克格 / E70F 铅笔（=画笔）
+    ;   文本没有可用字形（E8D2 是 FontSize，渲染成「AA」，又宽又像字号设置）→ 用 Segoe UI Semibold
+    ;   直接排一个大写 T，与其它字形光学尺寸一致、语义零歧义。
+    ; 统一字体族（除 T 外）：同一字体下各字形共用固定字宽与一致字面高度，天然对齐；
+    ; 此前的几何字形（Segoe UI Symbol，▭→◯▦✎）字面大小/基线不一，与输出组图标混排时「大小不一、不齐」。
+    tools := [[Chr(0xE739), "rect", "矩形", "Segoe MDL2 Assets", 15], [Chr(0xE72A), "arrow", "箭头", "Segoe MDL2 Assets", 15], [Chr(0xEA3A), "ellipse", "椭圆", "Segoe MDL2 Assets", 15], ["T", "text", "文本", "Segoe UI Semibold", 16], [Chr(0xECA5), "mosaic", "马赛克", "Segoe MDL2 Assets", 15], [Chr(0xE70F), "brush", "画笔", "Segoe MDL2 Assets", 15]]
+    ; 选中底条延后统一创建：AddSelBar 会新建控件，若插在按钮链中间，后续 "x+m" 会以底条为基准
+    ; 定位（底条在按钮右下角），整排按钮会被逐个错开。
+    barHosts := []
     for t in tools {
-        c := tb.HoverState.AddIcon(tb, t[1], "Segoe MDL2 Assets", ToolbarToolClick.Bind(t[2]), t[3])
+        c := tb.HoverState.AddIcon(tb, t[1], t[4], ToolbarToolClick.Bind(t[2]), t[3], t[5])
+        barHosts.Push([c, t[2]])
         EditorToolButtons[t[2]] := c
     }
 
     ; 分隔线 + 输出按钮：保存 / 钉屏 / 复制（复制最右），点击行为由 ToolbarPhase 分流
     ; 系统动作类统一用 Segoe MDL2 Assets（E74E 保存 / E840 钉屏 / E8C8 复制）
     ToolbarSeparator(tb)
-    ; 滚动截图入口：仅选区阶段（dpiFrom=0）显示，位于输出组最前（保存左侧）；
-    ; 进入编辑阶段由 EditorHideScrollButton **仅隐藏并保留该槽位**（不左移、不收窄），
-    ; 以免工具栏变窄后重新居中而水平右移（详见 EditorHideScrollButton 注释）
-    if (dpiFrom = 0)
-        EditorScrollButton := tb.HoverState.AddIcon(tb, Chr(0xEC8F), "Segoe MDL2 Assets", ToolbarScrollClick, "滚动截图")  ; ScrollUpDown
-    else
-        EditorScrollButton := 0
+    ; 第 7 槽位：选区阶段=「滚动截图」，编辑阶段=「撤销」——两枚按钮**叠在同一槽位互斥显示**。
+    ; 旧实现进编辑时只把滚动按钮隐藏、槽位留空，于是分隔线到「保存」之间出现 ~42px 断档，
+    ; 看起来像少了一个按钮；现在用同样宽度的「撤销」把它补上，槽宽不变 → 工具栏中心不动，
+    ; 也不会重现「进编辑时整条往右挪」的副作用（见 EditorHideScrollButton 注释）。
+    EditorScrollButton := tb.HoverState.AddIcon(tb, Chr(0xEC8F), "Segoe MDL2 Assets", ToolbarScrollClick, "滚动截图")  ; ScrollUpDown
+    EditorScrollButton.GetPos(&slotX, &slotY)
     tb.HoverState.AddIcon(tb, Chr(0xE74E), "Segoe MDL2 Assets", ToolbarOutputClick.Bind("save"), "保存")
     tb.HoverState.AddIcon(tb, Chr(0xE840), "Segoe MDL2 Assets", ToolbarOutputClick.Bind("pin"), "钉屏")  ; 实心图钉 PinnedFill
     tb.HoverState.AddIcon(tb, Chr(0xE8C8), "Segoe MDL2 Assets", ToolbarOutputClick.Bind("copy"), "复制")
+    ; 撤销按钮：最后建、走显式坐标，精确压在滚动截图的槽位上（不推进布局宽度）
+    EditorUndoButton := tb.HoverState.AddIconAt(tb, Chr(0xE7A7), "Segoe MDL2 Assets", EditorUndo, "撤销", slotX, slotY)
+    EditorUndoButton.Visible := (dpiFrom > 0)  ; 直接进编辑（无选区阶段）时，槽位本来就该显示撤销
+    if (dpiFrom > 0)
+        EditorScrollButton.Visible := false
+
+    ; 工具按钮的选中底条（2px 强调色）：浅色板下「选中填色」与按钮底只有 ~1.15:1，仅靠填色认不出选中。
+    ; 放在按钮链尾统一创建，避免底条成为后续 "x+m" 的定位基准而把整排按钮错开。
+    for pair in barHosts
+        tb.HoverState.AddSelBar(tb, pair[1], ToolbarToolClick.Bind(pair[2]))
 
     ; 先 AutoSize 拿实际尺寸（缓存，拖动定位时复用，避免每帧 WinGetPos），
     ; 再缓存按钮客户区坐标（布局定稿后悬停命中测试用）。
@@ -113,7 +128,7 @@ ScreenToolbarCreateRow2() {
     global EditorColorToolbar, EditorColorToolbarW, EditorColorToolbarH
     global EditorColorSwatches, EditorSwatchFrames, EditorPenWidthFrames
     global ToolbarHoverAux
-    global EDIT_COLORS, EDIT_TB_BG, EDIT_LINE_WIDTHS, EDIT_LINE_WIDTH_DISPLAY
+    global EDIT_COLORS, EDIT_TB_BG, EDIT_LINE_WIDTH_ICON
     if EditorColorToolbar
         return EditorColorToolbar
     ; 按当前系统主题刷新配色（工具栏与颜色条同一套值；「打开即定」）
@@ -135,19 +150,37 @@ ScreenToolbarCreateRow2() {
     }
     ; 颜色块组与笔触粗细组之间的分隔线（组间边界，与工具行/输出组节奏一致）
     ToolbarSeparator(ctb)
-    ; 三档粗细图标（细/中/粗）：结构与色块一致（外框 30×30 + 内块 26×26 盖中心形成 2px 环），
-    ; 内块中央 ● 圆点表示线宽档位（字号 8/11/15 对应细/中/粗）；选中态外框白环（同色块），点击切换线宽档位
-    for i, w in EDIT_LINE_WIDTHS {
-        pair := PenWidthIconCreate(ctb, EDIT_LINE_WIDTH_DISPLAY[i], EditorSetPenWidth.Bind(i))
+    ; 三档粗细图标（细/中/粗）：结构与色块一致（外框 24×24 + 内块 20×20 盖中心形成 2px 环），
+    ; 内块中央画一条横条表示相对粗细。横条厚度取 EDIT_LINE_WIDTH_ICON 而非真实线宽：
+    ; 粗档真实线宽 9px 塞进 20px 内块会变成一块实心方砖，图标只负责表达「相对粗细」的次序；
+    ; 选中态外框白环（同色块），点击切换线宽档位
+    for i, w in EDIT_LINE_WIDTH_ICON {
+        pair := PenWidthIconCreate(ctb, w, EditorSetPenWidth.Bind(i))
         EditorPenWidthFrames.Push(pair[1])
     }
     ; 分隔线 + 清除（ToolbarSeparator 前导留白含 y0，打断色块内块 yp+2 的 y 继承，保证按钮顶端对齐）
-    ToolbarSeparator(ctb)
+    toolSep := ToolbarSeparator(ctb)
     ctb.HoverState := ToolbarHoverState()  ; 清除按钮走同一套悬停样式（独立实例，经 ToolbarHoverAux 分发）
-    ctb.HoverState.AddIcon(ctb, Chr(0xE74D), "Segoe MDL2 Assets", EditorClear, "清除")  ; MDL2 Delete 清除
+    clearBtn := ctb.HoverState.AddIcon(ctb, Chr(0xE74D), "Segoe MDL2 Assets", EditorClear, "清除")  ; MDL2 Delete 清除
     ToolbarHoverAux := ctb.HoverState
     ctb.Show("NA x-32000 y-32000 AutoSize")  ; 离屏测量，避免在系统默认放置点闪现后跳位
     WinGetPos &ctx, &cty, &ctw, &cth, "ahk_id " EditorColorToolbar.Hwnd
+    ; 两行同宽：颜色行比工具行窄（少一个输出按钮宽度），各自居中的结果是左缘错位 ~18px，
+    ; 视觉上像「两个独立浮窗」。这里把差值摊进最后一组分隔线的**前导留白**（加宽留白 + 后移
+    ; 分隔线与清除按钮），而不是在行尾堆一段空白 —— 后者会在「分隔线 ↔ 清除」之间留出断档。
+    ; pad 上限 120：跨屏 DPI 不一致（row1 在选区屏、row2 在编辑屏）时量出的差值不可信，宁可不补。
+    pad := EditorToolbarW - ctw
+    if (pad > 0 && pad <= 120) {
+        sp := toolSep[1], line := toolSep[2]
+        sp.GetPos(&spx, &spy, &spw)
+        line.GetPos(&lnx, &lny)
+        clearBtn.GetPos(&clx, &cly)
+        sp.Move(spx, spy, spw + pad)          ; 加宽透明留白 → 分组间距自然变大
+        line.Move(lnx + pad, lny)             ; 分隔线与清除整体右移（布局是静态的，需逐个移动）
+        clearBtn.Move(clx + pad, cly)
+        ctb.Show("NA x-32000 y-32000 AutoSize")
+        WinGetPos &ctx, &cty, &ctw, &cth, "ahk_id " EditorColorToolbar.Hwnd
+    }
     EditorColorToolbarW := ctw, EditorColorToolbarH := cth
     ctb.HoverState.CacheRects()
     ctb.Hide()
@@ -160,6 +193,9 @@ ScreenToolbarCreateRow2() {
 ShowToolbarRows() {
     global EditorToolbar, EditorColorToolbar
     EditorRepositionToolbar()
+    ; 两行同时显示时，提示条改弹在按钮上方（否则会压住下面的颜色行）
+    if IsObject(EditorToolbar.HoverState)
+        EditorToolbar.HoverState.tipAbove := IsObject(EditorColorToolbar)
     EditorToolbar.Show("NA")
     if EditorColorToolbar
         EditorColorToolbar.Show("NA")
@@ -180,6 +216,9 @@ ShowToolbarRowsAnimated() {
         return
     ; 起点：row1 当前坐标（选区下方；编辑窗覆盖选区后的原位）
     EditorToolbar.GetPos(&sx, &sy)
+    ; 两行都在：提示条改弹在按钮上方，避免压住颜色行
+    if IsObject(EditorToolbar.HoverState)
+        EditorToolbar.HoverState.tipAbove := true
     ; 用编辑窗锚点一次性算出两行最终布局（居中 + 工作区钳制，与 EditorRepositionToolbar 同法）
     WinGetPos &ex, &ey, , , "ahk_id " EditorHwnd
     rows := [{hb: EditorToolbar, w: EditorToolbarW, h: EditorToolbarH}
@@ -317,23 +356,28 @@ ToolbarScrollClick(*) {
 }
 
 ; ------------------------------------------------------------------
-; 隐藏「滚动截图」按钮（进入编辑阶段时调用）
-; 仅隐藏，**不左移后续控件、不收缩窗口**：滚动按钮槽位保留为空白，工具栏宽度与中心都不变，
+; 隐藏「滚动截图」按钮（进入编辑阶段时调用），并在同一槽位换上「撤销」
+; 仅隐藏，**不左移后续控件、不收缩窗口**：槽位由撤销按钮接替，工具栏宽度与中心都不变，
 ; 于是「选区 → 编辑」过渡动画里 row1 的水平位移为 0，不再出现整条右移。
 ; （原实现隐藏后左移输出按钮并收窄窗口：整条变窄后重新居中的副作用是左缘右移约半个按钮宽，
-;   看起来就是「点工具进入编辑时工具栏往右挪一下」。）
-; 同时把该按钮从悬停命中列表移除，避免空白槽位仍触发悬停高亮 /「滚动截图」提示。
+;   看起来就是「点工具进入编辑时工具栏往右挪一下」；后来改为留空槽，又出现 ~42px 断档。）
+; 同时把滚动按钮从悬停命中列表移除，避免隐藏控件仍被命中而误亮 / 误弹提示。
 ; ------------------------------------------------------------------
 EditorHideScrollButton() {
-    global EditorToolbar, EditorScrollButton
-    if !EditorScrollButton || !EditorToolbar
+    global EditorToolbar, EditorScrollButton, EditorUndoButton
+    if !EditorToolbar
         return
-    try EditorScrollButton.Visible := false
-    if IsObject(EditorToolbar.HoverState) {
-        try EditorToolbar.HoverState.RemoveIcon(EditorScrollButton)
-        EditorToolbar.HoverState.CacheRects()
+    if EditorScrollButton {
+        try EditorScrollButton.Visible := false
+        if IsObject(EditorToolbar.HoverState) {
+            try EditorToolbar.HoverState.RemoveIcon(EditorScrollButton)
+            EditorToolbar.HoverState.CacheRects()
+        }
+        EditorScrollButton := 0
     }
-    EditorScrollButton := 0
+    ; 槽位接替：撤销与原滚动按钮同坐标、同尺寸，布局零位移
+    if EditorUndoButton
+        try EditorUndoButton.Visible := true
 }
 
 ; ------------------------------------------------------------------
@@ -343,10 +387,11 @@ EditorHideScrollButton() {
 ;       否则不动（避免误清仍在使用的状态）。
 ; ------------------------------------------------------------------
 EditorOnToolbarDestroyed(toolbar) {
-    global EditorToolbar, EditorScrollButton
+    global EditorToolbar, EditorScrollButton, EditorUndoButton
     if (toolbar && toolbar = EditorToolbar) {
         EditorToolbar := 0       ; 防残留非零引用误判下一会话 promote
-        EditorScrollButton := 0  ; 滚动截图按钮随 row1 一起销毁，清引用防悬空
+        EditorScrollButton := 0  ; 滚动截图 / 撤销按钮随 row1 一起销毁，清引用防悬空
+        EditorUndoButton := 0
     }
 }
 
@@ -461,5 +506,23 @@ EditorClear(*) {
     ; 标注缓存（马赛克格索引/平均色 Map）随对象一并回收，无需显式释放
     EditorAnnotations := []
     EditorBuildAnnotationLayer(EditorAnnotations)  ; 清空标注层（清除后画面立即干净，不残留旧标注）
+    EditorRender()
+}
+
+; ------------------------------------------------------------------
+; 撤销最后一笔标注（工具栏第 7 槽位「撤销」按钮）
+; 语义：一笔一层 —— pop 出最后一笔后**整层重建**（Render.ahk 的 EditorBuildAnnotationLayer 全量重绘）。
+; 截图场景标注量级很小（十几笔），全量重建远低于可感知耗时；不做逐笔增量撤销，
+; 免得把图层差分复杂度引进渲染主路径。
+; 进行中的文本输入不在此提交：撤销只回退「已落地的笔画」，输入框草稿由它自己收场。
+; ------------------------------------------------------------------
+EditorUndo(*) {
+    global EditorAnnotations
+    if EditorTextSessionActive()
+        return
+    if (EditorAnnotations.Length = 0)
+        return
+    EditorAnnotations.Pop()
+    EditorBuildAnnotationLayer(EditorAnnotations)
     EditorRender()
 }

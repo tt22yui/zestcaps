@@ -166,14 +166,20 @@ MIN_SEL_SIZE            := 8                              ; 选区微调：改�
 ; 截图标注编辑窗参数（硬编码）
 ; ==================================================================
 EDIT_SCREEN_MARGIN  := 40                                          ; 编辑窗距屏幕边缘的最小边距（像素）
-EDIT_LINE_WIDTHS        := [2, 3, 6]                     ; 标注线宽档位（图片空间像素）：细/中/粗
-EDIT_LINE_WIDTH_DISPLAY := [8, 11, 15]   ; 粗细图标圆点字号（点，仅图标视觉，与实际线宽对应）
+EDIT_LINE_WIDTHS        := [3, 5, 9]                     ; 标注线宽档位（图片空间像素）：细/中/粗
+; 档位曲线 1 : 1.67 : 3。旧值 [2,3,6] 是 1 : 1.5 : 3——细/中只差 1px，1:1 目视几乎分不出，
+; 且显示侧 s=min(1,…) 只缩不放（4K 截图在 1080p 屏上 s≈0.5），细档会被缩成 1px 看不见。
+; 3px 是「发到聊天/文档再缩到 ~0.3 倍」后仍能存活的下限。
+EDIT_LINE_WIDTH_ICON    := [2, 3, 5]                     ; 粗细图标里横条的显示厚度（仅视觉，不跟真实线宽 1:1——9px 条塞进 20px 方块会变实心块）
 EDIT_LINE_WIDTH_DEFAULT := 2                             ; 默认线宽档位（EDIT_LINE_WIDTHS 下标，1 起始；默认中档）
 EDIT_MOSAIC_CELL        := 12                                    ; 马赛克格子尺寸（图片空间像素）：越大格子越粗，像素化越明显
 EDIT_MOSAIC_BRUSH_R     := [10, 15, 22]                  ; 马赛克笔头半径（图片空间像素），按线条粗细档位（细/中/粗）取：笔划扫过的格子被像素化
 EDIT_BRUSH_MIN_DIST := 3                                          ; 画笔抽稀最小间距（显示空间像素，缩放后视觉疏密一致）
 ; 箭头（ShareX Modern 画法：圆头箭杆 + 实心宽翼箭头）各项尺寸均按线宽等比缩放
-EDIT_ARROW_SCALE          := 1.5                                   ; 箭头整体尺寸倍数（头长/翼宽/圆角/杆宽一起乘；比同档位线宽大一档）
+EDIT_ARROW_SCALE          := 1.0                                   ; 箭头整体尺寸倍数（头长/翼宽/圆角/杆宽一起乘）。
+; 曾为 1.5：当时基础档位偏细（2/3/6），靠「箭头比同档位粗一档」来撑住 ShareX Modern 宽翼箭头的观感。
+; 基础档位抬到 3/5/9 后箭头不再需要补偿，系数归 1.0（杆宽与矩形/椭圆/画笔一致）。
+; 保留这个常量是因为它仍是「箭头整体视觉重量」的唯一旋钮：调大等于让箭头重新比其它工具粗一档。
 EDIT_ARROW_HEAD_LEN       := 5.0                                   ; 头长系数（× SCALE 后 = 7.5 × 线宽；ShareX 原值 7.5）
 EDIT_ARROW_HEAD_WING      := 2.1                                   ; 翼半宽系数（× SCALE 后 = 3.15 × 线宽；ShareX 原值 3.15）
 EDIT_ARROW_HEAD_MAX_RATIO := 0.65                                  ; 短箭头头部等比缩小的上限（头长 ≤ 杆长 × 该比例，避免头比杆长）
@@ -213,7 +219,7 @@ UI_ACCENT_TEXT     := "AEC6FF"   ; 选中工具文字：亮靛，在靛墨底上
 ; 按当前主题刷新工具栏 / 滚动提示条的全局 token（浅/深值取自 Common\Theme.ahk）。
 ThemeApplyScreenshotTokens() {
     global EDIT_TB_BG, EDIT_TB_BTN_BG, EDIT_TB_BTN_HOVER, EDIT_TB_BTN_SEL, EDIT_TB_BTN_SEL_TEXT
-    global EDIT_TB_BTN_TEXT, EDIT_TB_SEP, EDIT_TB_RING, EDIT_TB_RING_SEL
+    global EDIT_TB_BTN_TEXT, EDIT_TB_SEP, EDIT_TB_RING, EDIT_TB_RING_SEL, EDIT_TB_ACCENT
     global SCROLL_TIP_BG, SCROLL_TIP_TEXT
     tb := ThemeToolbarPal()
     EDIT_TB_BG           := tb["bg"]
@@ -225,19 +231,21 @@ ThemeApplyScreenshotTokens() {
     EDIT_TB_SEP          := tb["sep"]
     EDIT_TB_RING         := tb["ring"]
     EDIT_TB_RING_SEL     := tb["ring_sel"]
+    EDIT_TB_ACCENT       := tb["accent"]
     tip := ThemeTipPal()
     SCROLL_TIP_BG        := tip["bg"]
     SCROLL_TIP_TEXT      := tip["text"]
 }
 EDIT_TB_BG          := UI_BG             ; 工具栏背景色（最深板底）
 EDIT_TB_BTN_BG      := UI_SURFACE        ; 按钮默认背景色
-EDIT_TB_BTN_HOVER   := UI_SURFACE_HOVER  ; 按钮悬停背景色
-EDIT_TB_BTN_SEL     := "243A63"          ; 按钮选中背景色（靛蓝墨，略提亮——浅背景下选中格更易辨，精制选中态见 ToolbarUI.Apply）
-EDIT_TB_BTN_SEL_TEXT := "D3E2FF"         ; 按钮选中文字色（亮靛，更高亮，浅背景下选中态更醒目）
+EDIT_TB_BTN_HOVER   := "2E323C"          ; 按钮悬停背景色（对按钮底 1.24:1：终点色差过小则悬停无感）
+EDIT_TB_BTN_SEL     := "2A4472"          ; 按钮选中背景色（靛蓝墨，对面板 1.85:1；浅色板靠 accent 底条表达选中）
+EDIT_TB_BTN_SEL_TEXT := "D3E2FF"         ; 按钮选中文字色（亮靛，选中底上 7.42:1）
 EDIT_TB_BTN_TEXT    := "FFFFFF"          ; 按钮文字颜色（纯白，与深板对比最足）
 EDIT_TB_SEP         := "464C59"          ; 分组分隔线颜色（提亮，深面板内分组结构更清晰）
 EDIT_TB_RING        := "4A515E"          ; 色块外框默认颜色（提亮，深面板内色块/图标边界更分明）
 EDIT_TB_RING_SEL    := "FFFFFF"          ; 色块外框选中颜色（白色高亮，区分选中填色）
+EDIT_TB_ACCENT      := "5B8BFF"          ; 选中按钮底条色（强调色，不依赖底色明度差表达选中）
 PIN_MAX_RATIO       := 0.9                                         ; 钉屏图片最大占屏幕边长比例（等比缩放，防止超屏）
 ; ==================================================================
 

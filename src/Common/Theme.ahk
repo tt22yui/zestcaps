@@ -6,6 +6,8 @@
 ;        板底→bg；组件/卡片→surface；悬停→surface_hover(slate-4)；细边框→border(slate-6)；
 ;        主文字→text(slate-12)；次要文字→text_dim(slate-11)；选中底→accent_wash(indigo-4)；
 ;        强调/选中文字→accent(_text)(indigo-11)；主按钮悬停→accent_btn_hover(indigo-5)。
+;      截图工具栏另有 accent：选中按钮的 2px 底条色（不依赖底色明度差表达选中，
+;      浅色板下 btn_sel 与面板对比只有 ~1.1:1，形状靠底条而非填色）。
 ;      各板正文/次要/选中文字的对比度由 test\Common\test_unit_theme.ahk 按 WCAG AA 钉住。
 ; 依赖：无（仅 AHK 内置 RegRead）。可被 Config / Clipboard / Screenshot 各自 include；
 ;   同一路径只会被编译一次（与 Common\UiKit.ahk 同一手法）。
@@ -78,13 +80,15 @@ ThemeClipPal() {
 ThemeToolbarPal() {
     if ThemeIsLight()
         return Map(
-            "bg", "F0F0F3", "btn_bg", "FFFFFF", "btn_hover", "E8E8EC",
-            "btn_sel", "E1E9FF", "btn_sel_text", "3A5BC7", "btn_text", "1C2024",
-            "sep", "D9D9E0", "ring", "CDCED6", "ring_sel", "1C2024")
+            "bg", "F0F0F3", "btn_bg", "FFFFFF", "btn_hover", "DFE1E8",
+            "btn_sel", "D5E2FF", "btn_sel_text", "3A5BC7", "btn_text", "1C2024",
+            "sep", "D9D9E0", "ring", "CDCED6", "ring_sel", "1C2024",
+            "accent", "3A5BC7")
     return Map(
-        "bg", "16171C", "btn_bg", "20222A", "btn_hover", "2A2D36",
-        "btn_sel", "243A63", "btn_sel_text", "D3E2FF", "btn_text", "FFFFFF",
-        "sep", "464C59", "ring", "4A515E", "ring_sel", "FFFFFF")
+        "bg", "16171C", "btn_bg", "20222A", "btn_hover", "2E323C",
+        "btn_sel", "2A4472", "btn_sel_text", "D3E2FF", "btn_text", "FFFFFF",
+        "sep", "464C59", "ring", "4A515E", "ring_sel", "FFFFFF",
+        "accent", "5B8BFF")
 }
 
 ; ------------------------------------------------------------------

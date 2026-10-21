@@ -42,12 +42,14 @@ SetToolbarDpiScale(hwnd) {
 ; 前导 4px 透明留白 + 2px 竖分隔线，均与按钮等高(24)：在工具组/输出组/颜色组之间形成
 ; 清晰的组边界停顿，但又不喧宾夺主。选区工具栏与编辑窗两行共用，保证三处节奏一致。
 ; ------------------------------------------------------------------
-ToolbarSeparator(tb) {
+ToolbarSeparator(tb, extraLead := 0) {
     global EDIT_TB_SEP
     ; 前导透明留白：拉大与上一组的间距，制造分组停顿（Text 默认透明透出工具栏底色）
-    tb.Add("Text", "x+m y0 w" ToolbarDpi(4) " h" ToolbarDpi(24) "", "")
+    ; extraLead > 0：额外加宽这段留白（用于把「两行等宽」的余量摊进分组间距，而不是堆在末端）
+    sp := tb.Add("Text", "x+m y0 w" ToolbarDpi(4 + extraLead) " h" ToolbarDpi(24) "", "")
     ; 2px 竖分隔线
-    tb.Add("Text", "x+m y0 w" ToolbarDpi(2) " h" ToolbarDpi(24) " Background" EDIT_TB_SEP, "")
+    line := tb.Add("Text", "x+m y0 w" ToolbarDpi(2) " h" ToolbarDpi(24) " Background" EDIT_TB_SEP, "")
+    return [sp, line]
 }
 
 ; ------------------------------------------------------------------
@@ -57,6 +59,11 @@ SwatchMarker(color) {
     lum := ((color >> 16 & 0xFF) * 299 + (color >> 8 & 0xFF) * 587 + (color & 0xFF) * 114) / 1000
     return lum > 150 ? "cBlack" : "cWhite"
 }
+
+; 选中对勾字形：Segoe MDL2 Assets 的 CheckMark。
+; 用图标字体而非 "✔"（U+2714）：后者字形随正文字体变化（微软雅黑 / 回退字体各不相同），
+; 尺寸与基线不可控；MDL2 字形固定字宽、垂直居中，在 20px 内块里大小一致。
+SWATCH_CHECK := Chr(0xE73E)
 
 ; ------------------------------------------------------------------
 ; 创建颜色色块（外框 + 内块），clickCb 为内块 Click 回调
@@ -72,6 +79,7 @@ SwatchCreate(tb, color, clickCb) {
     ; 外框加 y0：x+m 会继承上一轮内块 sw（yp+2）的 y，导致后续外框顶端低 2px
     f := tb.Add("Text", "x+m y0 w" size " h" size " Background" EDIT_TB_RING, "")
     sw := tb.Add("Text", "xp+" ring " yp+" ring " w" inner " h" inner " Center 0x200 Background" rgb " " marker, "")
+    sw.SetFont("s10", "Segoe MDL2 Assets")  ; 对勾用图标字体，字形大小/位置可控
     sw.OnEvent("Click", clickCb)
     return [f, sw]
 }
@@ -82,10 +90,10 @@ SwatchCreate(tb, color, clickCb) {
 ;       外框颜色变化必须显式 Redraw 才生效（按钮/内块因带 c 选项不受影响）
 ; ------------------------------------------------------------------
 SwatchRefresh(sw, f, color, selected) {
-    global EDIT_TB_RING, EDIT_TB_RING_SEL
+    global EDIT_TB_RING, EDIT_TB_RING_SEL, SWATCH_CHECK
     rgb := Format("{:06X}", color & 0xFFFFFF)
     sw.Opt("Background" rgb " " SwatchMarker(color))
-    sw.Text := selected ? "✔" : ""
+    sw.Text := selected ? SWATCH_CHECK : ""
     f.Opt("Background" (selected ? EDIT_TB_RING_SEL : EDIT_TB_RING))
     f.Redraw()
 }
@@ -101,22 +109,30 @@ RingRefresh(f, selected) {
 }
 
 ; ------------------------------------------------------------------
-; 创建粗细档位图标（外框 + 内块 + 居中实心圆点），clickCb 为圆点内块 Click 回调
-; 返回 [f, b]：f 外框（选中态高亮用）、b 内块（含 ● 圆点）
-; 结构同 SwatchCreate：外框 30×30 实心，内块 26×26 盖中心形成 2px 环，
-; 圆点用 ● 字符渲染（字号随档位 8/11/15 表示细/中/粗，字体随 DPI 自动放大），
-; 圆点图标仅视觉，不随选中变化（选中态由外框白环标识）
+; 创建粗细档位图标（外框 + 内块 + 居中横条），clickCb 为横条/内块 Click 回调
+; 返回 [f, b]：f 外框（选中态高亮用）、b 内块
+; 结构同 SwatchCreate：外框 24×24 实心，内块 20×20 盖中心形成 2px 环；
+; 内块中央画一条 14px 宽的**横条**，厚度由调用方给（工具栏传 EDIT_LINE_WIDTH_ICON，随 DPI 等比放大）——
+; 比原先「● 字号 8/11/15」直观：横条本身就是「线有多粗」的视觉预览。
+; 注意横条厚度**不等于**真实标注线宽：粗档 9px 塞进 20px 内块会变成实心方砖，
+; 故图标只表达相对次序，真实档位见 Config 的 EDIT_LINE_WIDTHS。
+; 选中态由外框白环标识，横条颜色不随选中变化。
 ; ------------------------------------------------------------------
-PenWidthIconCreate(tb, dotSize, clickCb) {
+PenWidthIconCreate(tb, lineWidth, clickCb) {
     global EDIT_TB_RING, EDIT_TB_BTN_BG, EDIT_TB_BTN_TEXT
     size := ToolbarDpi(24)      ; 图标外框尺寸（物理像素按 DPI 缩放）
     ring := Max(2, ToolbarDpi(2))  ; 外框环宽（最小 2px 保证可见）
     inner := size - 2 * ring    ; 内块尺寸（保证外框环两侧对称）
     f := tb.Add("Text", "x+m y0 w" size " h" size " Background" EDIT_TB_RING, "")
     f.GetPos(&fx, &fy)
-    b := tb.Add("Text", "x" (fx + ring) " y" (fy + ring) " w" inner " h" inner " Center 0x200 Background" EDIT_TB_BTN_BG " c" EDIT_TB_BTN_TEXT, "●")
-    b.SetFont("s" dotSize, "Microsoft YaHei")
+    b := tb.Add("Text", "x" (fx + ring) " y" (fy + ring) " w" inner " h" inner " Center 0x200 Background" EDIT_TB_BTN_BG " c" EDIT_TB_BTN_TEXT, "")
     b.OnEvent("Click", clickCb)
+    ; 横条（最后创建 → 压在内外块之上）：宽 14 固定，厚=线宽，垂直水平居中
+    barW := ToolbarDpi(14)
+    barH := Max(2, ToolbarDpi(lineWidth))
+    bar := tb.Add("Text", "x" (fx + ring + (inner - barW) // 2) " y" (fy + ring + (inner - barH) // 2)
+        . " w" barW " h" barH " Background" EDIT_TB_BTN_TEXT, "")
+    bar.OnEvent("Click", clickCb)  ; 横条盖住图标中心：点横条等同点图标
     return [f, b]
 }
 
@@ -181,8 +197,11 @@ HoverEaseTick(st) {
 class ToolbarHoverState {
     ctrl := 0   ; 当前悬停的按钮控件
     btns := []  ; 全部扁平按钮控件
+    bars := Map()  ; 按钮控件 -> 选中底条控件（仅工具按钮有；输出按钮不参与选中态）
     rects := [] ; 按钮在工具栏客户区坐标缓存（[x,y,w,h]，Show 后定稿）
     wx := 0, wy := 0, ww := 0, wh := 0  ; 工具栏窗口屏幕坐标/尺寸缓存
+    hwnd := 0   ; 工具栏窗口句柄（WM_SETCURSOR 判定用，随命中测试记录）
+    tipAbove := false  ; 提示条弹在按钮上方（下方还有一行工具栏时要置 true，否则提示压住第二行）
     selFn := 0  ; 选中判断回调 fn(ctrl) → bool（工具按钮用；输出按钮恒 false）
     tips := Map()  ; 按钮控件 -> 悬停工具提示文本（空串不显示）
 
@@ -190,7 +209,7 @@ class ToolbarHoverState {
     ; 宽 74（图标+文字标签实测最宽 71px，留出居中边距不裁切；按 DPI 缩放）
     Add(tb, text, callback) {
         global EDIT_TB_BTN_BG, EDIT_TB_BTN_TEXT
-        c := tb.Add("Text", "x+m w" ToolbarDpi(74) " h" ToolbarDpi(24) " Center 0x200 Background" EDIT_TB_BTN_BG " c" EDIT_TB_BTN_TEXT, text)
+        c := tb.Add("Text", "x+m y0 w" ToolbarDpi(74) " h" ToolbarDpi(24) " Center 0x200 Background" EDIT_TB_BTN_BG " c" EDIT_TB_BTN_TEXT, text)
         c.OnEvent("Click", callback)
         this.btns.Push(c)
         return c
@@ -202,14 +221,46 @@ class ToolbarHoverState {
     ; "Segoe MDL2 Assets"：其字形共用固定字宽、字面高度与定位一致，混排在一条工具栏里
     ; 大小与基线天然对齐（图标字体在普通中西文字体下会缺字，故必须显式指定）。
     ; 字号 s15 与尺寸一样由工具栏 DPI 缩放（等比居中）。
-    AddIcon(tb, glyph, fontFace, callback, tip := "") {
+    ; 显式 y0：x+m 会继承「上一个控件」的 y，若链上混入别的高度的控件（如选中底条）就会逐个下沉。
+    ; size：字号档位，个别非图标字体的字形（如文本工具的「T」）需要微调补偿光学尺寸。
+    AddIcon(tb, glyph, fontFace, callback, tip := "", size := 15) {
         global EDIT_TB_BTN_BG, EDIT_TB_BTN_TEXT
-        c := tb.Add("Text", "x+m w" ToolbarDpi(30) " h" ToolbarDpi(24) " Center 0x200 Background" EDIT_TB_BTN_BG " c" EDIT_TB_BTN_TEXT, glyph)
+        c := tb.Add("Text", "x+m y0 w" ToolbarDpi(30) " h" ToolbarDpi(24) " Center 0x200 Background" EDIT_TB_BTN_BG " c" EDIT_TB_BTN_TEXT, glyph)
+        c.SetFont("s" size, fontFace)
+        c.OnEvent("Click", callback)
+        this.btns.Push(c)
+        this.tips[c] := tip
+        return c
+    }
+
+    ; 同 AddIcon，但用**显式坐标**（不参与 x+m 布局链）。
+    ; 用于「与已有按钮共用同一槽位、互斥显示」的按钮（如选区的滚动截图 ↔ 编辑的撤销）：
+    ; 若走 x+m 会再推进一次布局、把工具栏撑宽，两个按钮就无法叠在同一位置。
+    AddIconAt(tb, glyph, fontFace, callback, tip, x, y) {
+        global EDIT_TB_BTN_BG, EDIT_TB_BTN_TEXT
+        c := tb.Add("Text", "x" x " y" y " w" ToolbarDpi(30) " h" ToolbarDpi(24) " Center 0x200 Background" EDIT_TB_BTN_BG " c" EDIT_TB_BTN_TEXT, glyph)
         c.SetFont("s15", fontFace)
         c.OnEvent("Click", callback)
         this.btns.Push(c)
         this.tips[c] := tip
         return c
+    }
+
+    ; 给按钮叠一条「选中底条」（2px 强调色横条，置底居中，仅选中时显示）。
+    ; 为什么需要：浅色板选中填色(D5E2FF)与按钮底(FFFFFF)只有 ~1.15:1，光靠填色认不出选中；
+    ;   底条是形状信号，不依赖明度差，深浅两套板都成立（见 Common\Theme.ahk 的 accent）。
+    ; 注意：底条是独立控件、盖住按钮底部 2px，故同样挂 clickCb —— 点到底条等同点按钮。
+    AddSelBar(tb, btn, callback) {
+        global EDIT_TB_ACCENT
+        btn.GetPos(&bx, &by, &bw, &bh)
+        barH := Max(2, ToolbarDpi(2))
+        barW := bw - ToolbarDpi(10)
+        bar := tb.Add("Text", "x" (bx + (bw - barW) // 2) " y" (by + bh - barH - ToolbarDpi(1))
+            . " w" barW " h" barH " Background" EDIT_TB_ACCENT, "")
+        bar.OnEvent("Click", callback)
+        bar.Visible := false
+        this.bars[btn] := bar
+        return bar
     }
 
     ; 从悬停命中 / 提示列表移除一个已隐藏的图标按钮（如进入编辑后隐藏的「滚动截图」）。
@@ -225,9 +276,14 @@ class ToolbarHoverState {
             _HoverLast.Delete(btn)
         if this.tips.Has(btn)
             this.tips.Delete(btn)
-        HoverTipHide("shot-toolbar", btn.Hwnd)  ; 悬停中就被摘除的图标：立刻收掉它的提示
-        if (this.ctrl = btn)
+        if this.bars.Has(btn) {
+            try this.bars[btn].Destroy()  ; 底条是该按钮的附属控件，随按钮一起消失
+            this.bars.Delete(btn)
+        }
+        if (this.ctrl = btn) {
             this.ctrl := 0
+            ToolbarTipHide()  ; 悬停中就被摘除的图标：立刻收掉提示
+        }
         for i, b in this.btns {
             if (b = btn) {
                 this.btns.RemoveAt(i)
@@ -250,17 +306,40 @@ class ToolbarHoverState {
         this.wx := x, this.wy := y, this.ww := w, this.wh := h
     }
 
-    ; 显示/隐藏按钮悬停工具提示。ToolTip() 是全局单例，与剪贴板浮窗共用一套归属协调，
-    ;   避免「被别的模块顶掉后，本按钮再悬停却不重新显示」（见 Common\UiKit.ahk 的 HoverTip*）。
+    ; 显示/隐藏按钮悬停工具提示（自绘，与面板同族）。
+    ;   不再用系统 ToolTip()：深色面板上弹浅色系统气泡，一眼像「另一个程序」；
+    ;   自绘窗随主题取 EDIT_TB_BTN_HOVER/BTN_TEXT，深浅两套板都同族。
     SetTip(btn) {
-        HoverTipShow("shot-toolbar", btn.Hwnd, this.tips.Has(btn) ? this.tips[btn] : "")
+        text := this.tips.Has(btn) ? this.tips[btn] : ""
+        if (text = "") {
+            ToolbarTipHide()
+            return
+        }
+        r := 0
+        for i, b in this.btns {
+            if (b = btn) {
+                r := (i <= this.rects.Length) ? this.rects[i] : 0
+                break
+            }
+        }
+        if !r {
+            ToolbarTipHide()
+            return
+        }
+        ; 定位：默认贴按钮下方；下方还有一行工具栏（tipAbove）时改弹上方，避免压住第二行按钮
+        cx := this.wx + r[1] + r[3] // 2
+        if this.tipAbove
+            ToolbarTipShow(text, cx, this.wy + r[2] - 2, true)
+        else
+            ToolbarTipShow(text, cx, this.wy + r[2] + r[4] + 4, false)
     }
     ClearTip(btn) {
-        HoverTipHide("shot-toolbar", btn.Hwnd)
+        ToolbarTipHide()
     }
 
     ; 悬停命中刷新（WM_MOUSEMOVE 分发）：命中按钮→高亮；光标离开窗口→复位
     HitTestAndRefresh(hwnd) {
+        this.hwnd := hwnd  ; 记录窗口句柄：WM_SETCURSOR 里据此判定「手型光标」归属
         ; 预约 WM_MOUSELEAVE + 取光标位置：底层手法与剪贴板浮窗共用（见 Common\UiKit.ahk 的说明）
         TrackMouseLeave(hwnd)
         CursorPos(&mx, &my)
@@ -293,6 +372,7 @@ class ToolbarHoverState {
         ; 悬停变化：先清旧按钮提示并刷新状态，再进新按钮；c 一定 ≠ old（上面已提前返回）
         old := this.ctrl
         this.ctrl := c
+        this.UpdateCursor(c)
         if old {
             this.Apply(old, this.IsSelected(old))
             this.ClearTip(old)
@@ -301,6 +381,13 @@ class ToolbarHoverState {
             this.Apply(c, this.IsSelected(c))
             this.SetTip(c)
         }
+    }
+
+    ; 悬停按钮 → 手型光标（IDC_HAND），空白处 → 箭头。
+    ; 按钮是 Text 控件，系统不认识「可点击」，默认给箭头，可点击感很弱。
+    UpdateCursor(c) {
+        id := c ? 32649 : 32512  ; IDC_HAND / IDC_ARROW
+        DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", id))
     }
 
     ; WM_MOUSELEAVE：光标离开工具栏窗口，复位悬停高亮（避免悬停态"粘住"）
@@ -314,10 +401,11 @@ class ToolbarHoverState {
     }
 
     ; 应用按钮状态（选中优先，其次悬停，否则普通背景）
-    ; 选中态：靛蓝墨底 + 亮靛文字，精制低饱和；即时切换并取消进行中的悬停渐变。
+    ; 选中态：靛蓝墨底 + 亮靛文字 + 底部强调色底条，即时切换并取消进行中的悬停渐变。
     ; 非选中态：普通 ↔ 悬停 间走微渐变(HoverEaseStart)，柔和过渡。
     Apply(btn, sel) {
         global EDIT_TB_BTN_BG, EDIT_TB_BTN_HOVER, EDIT_TB_BTN_SEL, EDIT_TB_BTN_SEL_TEXT, EDIT_TB_BTN_TEXT
+        this.SetBar(btn, sel)
         if sel {
             if _HoverEase.Has(btn) {
                 SetTimer _HoverEase[btn].timer, 0
@@ -336,9 +424,15 @@ class ToolbarHoverState {
             HoverEaseStart(btn, from, target, EDIT_TB_BTN_TEXT)
     }
 
+    ; 选中底条随选中态显隐（幂等；无底条的按钮直接跳过）
+    SetBar(btn, sel) {
+        if this.bars.Has(btn)
+            try this.bars[btn].Visible := sel ? true : false
+    }
+
     ; 工具栏销毁时清理本实例按钮的渐变/底色暂存，避免 Map 残存控件引用导致内存累积
     ClearTransient() {
-        HoverTipReset()  ; 兜底清除可能残留的悬停提示（窗口销毁不再触发 WM_MOUSELEAVE）
+        ToolbarTipHide()  ; 兜底清除可能残留的悬停提示（窗口销毁不再触发 WM_MOUSELEAVE）
         for b in this.btns {
             if _HoverEase.Has(b) {
                 SetTimer _HoverEase[b].timer, 0
@@ -347,6 +441,10 @@ class ToolbarHoverState {
             if _HoverLast.Has(b)   ; 同上：缺失键 Delete 会抛错，须先 Has（未悬停/未应用过的按钮无此暂存）
                 _HoverLast.Delete(b)
         }
+        for b, bar in this.bars {
+            try bar.Destroy()
+        }
+        this.bars := Map()
     }
 
     ; 按钮是否选中（未设置选中回调时恒 false，如输出按钮）
@@ -390,6 +488,71 @@ ToolbarHoverLeave(wParam, lParam, msg, hwnd) {
 
 OnMessage(0x200, ToolbarHoverMove)
 OnMessage(0x2A3, ToolbarHoverLeave)
+
+; ------------------------------------------------------------------
+; 悬停按钮时保持手型光标（WM_SETCURSOR 0x20）
+;   WM_MOUSEMOVE 里 SetCursor 只在鼠标移动时生效；点击 / 窗口激活后系统会重新询问光标，
+;   这里补一次应答，避免「悬停在按钮上突然变回箭头」。
+;   只对「当前活跃工具栏窗口 + 悬停命中按钮」应答，其他窗口裸 return 交默认处理
+;   （返回空 = 不拦截；不可写 return false，否则会吞掉后续默认处理）。
+; ------------------------------------------------------------------
+OnMessage(0x20, ToolbarHoverSetCursor)
+
+ToolbarHoverSetCursor(wParam, lParam, msg, hwnd) {
+    global ToolbarHoverActive, ToolbarHoverAux
+    for st in [ToolbarHoverActive, ToolbarHoverAux] {
+        if IsObject(st) && st.hwnd && st.hwnd = hwnd && st.ctrl {
+            DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", 32649))  ; IDC_HAND
+            return true
+        }
+    }
+    return
+}
+
+; ------------------------------------------------------------------
+; 自绘悬停提示窗（工具/动作按钮的下方标签）
+;   为什么不用 ToolTip()：系统气泡恒为浅色，深色面板上一眼像「另一个程序」；
+;   且它不跟随工具栏 DPI/主题。这里用一个小 Gui 复刻面板配色，深浅两套板都同族。
+;   +E0x08000000(WS_EX_NOACTIVATE)：不抢焦点；+E0x20(WS_EX_TRANSPARENT)：点击穿透，
+;   提示条压在选区上也绝不会挡掉下方交互。
+; ------------------------------------------------------------------
+global _TbTipGui := 0
+global _TbTipText := 0
+global _TbTipStr := ""
+
+ToolbarTipShow(text, cx, cy, above := false) {
+    global _TbTipGui, _TbTipText, _TbTipStr, EDIT_TB_BTN_HOVER, EDIT_TB_BTN_TEXT
+    if (text = "")
+        return ToolbarTipHide()
+    ; 文案变化 → 整窗重建：AHK 的 Text 控件不会因 .Text 变化重新量宽高，
+    ; 只改文字必然得到「按旧尺寸裁掉新文字」的效果；重建一个 Gui 才能拿到自然尺寸。
+    ; 文案不变时复用现有窗口，只改位置（悬停移动场景不重复建窗）。
+    if (text != _TbTipStr || !IsObject(_TbTipGui)) {
+        if IsObject(_TbTipGui)
+            try _TbTipGui.Destroy()
+        g := Gui("-Caption +AlwaysOnTop -DPIScale ToolWindow +E0x08000000 +E0x20")
+        g.SetFont("s9", "Microsoft YaHei")
+        g.MarginX := 8, g.MarginY := 3   ; 紧凑小胶囊（默认边距会让提示条显得空）
+        g.BackColor := EDIT_TB_BTN_HOVER
+        _TbTipText := g.Add("Text", "Background" EDIT_TB_BTN_HOVER " c" EDIT_TB_BTN_TEXT, text)
+        _TbTipGui := g, _TbTipStr := text
+    }
+    ; 离屏 AutoSize 量尺寸 → 以按钮中心对齐（cy 为按钮的上/下边缘，above 决定往哪边弹）
+    ; → 钳制在显示器工作区内
+    try _TbTipGui.Show("NA AutoSize x-32000 y-32000")
+    WinGetPos(, , &tw, &th, _TbTipGui)
+    WorkAreaAt(cx, cy, &ml, &mt, &mr, &mb)
+    px := Min(Max(cx - tw // 2, ml + 4), mr - tw - 4)
+    py := above ? cy - th - 4 : cy + 4
+    py := Min(Max(py, mt + 4), mb - th - 4)
+    _TbTipGui.Move(px, py, tw, th)
+}
+
+ToolbarTipHide() {
+    global _TbTipGui
+    if IsObject(_TbTipGui)
+        try _TbTipGui.Hide()
+}
 
 ; ------------------------------------------------------------------
 ; 工具栏淡入：创建后从全透明渐变到不透明（约 13 帧 × 10ms ≈ 130ms）

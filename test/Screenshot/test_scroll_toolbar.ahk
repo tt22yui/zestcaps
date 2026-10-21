@@ -41,7 +41,7 @@ Check(cond, label) {
 }
 
 _Cleanup() {
-    global EditorToolbar, EditorColorToolbar, ToolbarHoverActive, EditorScrollButton
+    global EditorToolbar, EditorColorToolbar, ToolbarHoverActive, EditorScrollButton, EditorUndoButton
     if IsObject(EditorToolbar) && IsObject(EditorToolbar.HoverState)
         try EditorToolbar.HoverState.ClearTransient()
     if IsObject(EditorToolbar)
@@ -54,6 +54,7 @@ _Cleanup() {
     EditorColorToolbar := 0
     ToolbarHoverActive := 0
     EditorScrollButton := 0
+    EditorUndoButton := 0
 }
 
 global EditorTool, EditorColorIdx, ToolbarPhase, ScreenToolbarResult
@@ -68,7 +69,7 @@ Check(IsObject(t1) && t1 = EditorToolbar, "选区建 row1 成功")
 Check(IsObject(EditorScrollButton), "选区 row1 含滚动截图按钮")
 hs := t1.HoverState
 nBtns0 := hs.btns.Length
-Check(nBtns0 = 10, "row1 按钮数=10（6 工具 + 滚动截图 + 保存/钉屏/复制），实际 " nBtns0)
+Check(nBtns0 = 11, "row1 按钮数=11（6 工具 + 滚动截图 + 撤销 + 保存/钉屏/复制），实际 " nBtns0)
 ; 通过 tooltip 文本定位「保存」按钮（不再有 EditorScrollAfterCtrls 可查）
 saveCtrl := 0
 for c, tip in hs.tips
@@ -77,12 +78,16 @@ for c, tip in hs.tips
 Check(IsObject(saveCtrl), "找到「保存」按钮")
 saveCtrl.GetPos(&saveX0, )
 w0 := EditorToolbarW
+; 滚动截图槽位坐标（隐藏后应由「撤销」接替，位置不变）
+EditorScrollButton.GetPos(&slotX0, &slotY0)
+Check(IsObject(EditorUndoButton), "row1 同时预建「撤销」按钮（与滚动截图同槽位）")
+Check(!EditorUndoButton.Visible, "选区阶段撤销按钮隐藏（槽位显示滚动截图）")
 
 ; ---- 点击滚动截图按钮：写结果通道 ----
 ToolbarScrollClick()
 Check(ScreenToolbarResult = "scroll", "点击滚动截图写 Result=scroll")
 
-; ---- 编辑阶段隐藏：仅隐藏、保留槽位（宽度不变、输出按钮不左移、退出悬停命中/提示）----
+; ---- 编辑阶段隐藏：滚动截图换「撤销」，宽度不变、输出按钮不左移 ----
 EditorHideScrollButton()
 Check(EditorScrollButton = 0, "隐藏后清空按钮引用")
 Check(EditorToolbarW = w0, "隐藏后工具栏宽度不变（保留槽位，避免重新居中）(" w0 " → " EditorToolbarW ")")
@@ -94,6 +99,9 @@ for c, tip in hs.tips
 Check(!hasScrollTip, "滚动截图按钮已从悬停提示列表移除（空白槽位不再误弹 tooltip）")
 saveCtrl.GetPos(&saveX1, )
 Check(saveX1 = saveX0, "输出按钮位置不变（不左移）(" saveX0 " → " saveX1 ")")
+Check(EditorUndoButton.Visible, "编辑阶段撤销按钮显示（同一槽位接替滚动截图）")
+EditorUndoButton.GetPos(&slotX1, &slotY1)
+Check(slotX1 = slotX0 && slotY1 = slotY0, "撤销与滚动截图同槽位（布局零位移）(" slotX0 "," slotY0 " → " slotX1 "," slotY1 ")")
 
 ; ---- 销毁 row1：按钮引用随之清空（幂等兜底）----
 ScreenToolbarResult := ""

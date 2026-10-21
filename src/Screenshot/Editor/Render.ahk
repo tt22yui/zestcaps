@@ -92,7 +92,7 @@ EditorDrawAnnotation(G, ann, s) {
     w := Max(1, ann.penWidth * s)
     switch ann.type {
         case "arrow":
-            ; 箭头整体尺寸比同档位线宽大一档（EDIT_ARROW_SCALE 倍，头与杆一起放大）
+            ; 箭头整体尺寸倍数（EDIT_ARROW_SCALE，默认 1.0 = 杆宽与矩形/椭圆/画笔一致；头长/翼宽/圆角同样按它等比缩放）
             aw := w * EDIT_ARROW_SCALE
             pPen := Gdip_CreatePen(ann.color, aw)
             EditorDrawArrow(G, pPen, ann.x1 * s, ann.y1 * s, ann.x2 * s, ann.y2 * s, aw, ann.color)
@@ -190,7 +190,7 @@ EditorTextDraw(G, text, x, y, fontSize, color, fontFamily) {
 ; ComputeArrowPoints / CreateModernArrowGeometry：headSize = 2×箭头线宽，头长 = headSize×2.5，
 ; 翼半宽 = headSize×1.5×tan(π/5.14)）。头部是一块实心三角形、三个角按 EDIT_ARROW_HEAD_ROUND 圆化，
 ; 不再用「描边翼线 + 尖端圆点」拼接，也就没有接缝鼓包。
-; 箭头线宽 penW = 线宽档位 × EDIT_ARROW_SCALE（见 EditorDrawAnnotation），头长/翼宽/圆角/杆宽都基于它等比缩放；
+; 箭头线宽 penW = 线宽档位 × EDIT_ARROW_SCALE（见 EditorDrawAnnotation，默认 1.0），头长/翼宽/圆角/杆宽都基于它等比缩放；
 ; 短箭头按 EDIT_ARROW_HEAD_MAX_RATIO 等比缩小整个头部，避免头比杆长。
 EditorDrawArrow(G, pPen, x1, y1, x2, y2, penW, color) {
     global EDIT_ARROW_HEAD_LEN, EDIT_ARROW_HEAD_WING, EDIT_ARROW_HEAD_MAX_RATIO, EDIT_ARROW_HEAD_ROUND

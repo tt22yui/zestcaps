@@ -635,6 +635,9 @@ _IsSelectionDoubleClick(mx, my, reset := false) {
 SelToolbarCreate(state, region) {
     tb := ScreenToolbarCreateRow1(0)  ; 幂等构建 row1（选区 DPI：内部临时 Show 读鼠标所在屏）
     EditorSetToolbarPhaseSelection()
+    ; 选区阶段只有一行：提示条贴按钮下方即可（编辑阶段两行时才需要翻到上方）
+    if IsObject(tb.HoverState)
+        tb.HoverState.tipAbove := false
     SelToolbarsReposition(tb, region)
     tb.Show("NA")  ; 已在最终位置，直接显示，避免从默认位置跳变闪烁
     ToolbarFadeIn(tb.Hwnd)  ; 淡入出现（约 130ms），避免工具栏"硬出现"
