@@ -68,6 +68,12 @@ ExitApp YunitJUnit.Last.tests.fail ? 1 : 0
 - 沙箱内 `sandbox_bootstrap.cmd` 在 GUI 套件前**常驻**启动 `park_cursor.ahk`（定时把 guest 光标钉在左上角）：
   Windows Sandbox 会持续把宿主鼠标位置同步进 guest，一次性归零会中途失效；光标悬停在新建/重绘的窗口上会与
   窗口消息处理死锁（见 `test_pin_resize.ahk` 注释与 `lessons-learned.md` 对应条目）。
+- **开发期用常驻沙箱（`-KeepOpen`）省掉重复启动**：首次 `run_tests_in_sandbox.ps1 -KeepOpen` 起沙箱并跑一轮，
+  之后每次调用只投递请求、沙箱不关，收尾 `-Stop`。Windows Sandbox 没有「往运行中的沙箱执行命令」的接口
+  （官方只支持单个 LogonCommand），所以 guest 端跑 `guest_agent.cmd` 轮询映射目录 `C:\out` 当控制通道。
+  三道护栏缺一不可，否则会「跑旧代码还报绿」：① 每轮 `robocopy /MIR C:\src C:\work` 重新同步；
+  ② 每轮先 `taskkill` 残留 AutoHotkey + 清 `%TEMP%\_tmp_*.txt`；③ 宿主与 guest 各算一次 `tree_hash.ps1`
+  （src 树 SHA256），不一致直接判失败。CI 永远走一次性模式（无状态、可重放）。
 - 运行器默认在**整轮失败时自动重试一次**（GUI 套件里有已知偶发竞态；`-NoRetry` 关掉）。失败那轮的产物会被归档到
   outbox 同级的 `%TEMP%\zestcaps_sandbox_attempt1\`，便于与重试后的结果对比复盘。
 - 沙箱跑失败时排查：聚合器只回显 `>>> FAIL: <用例>` 一行，**逐条 `PASS/FAIL #n` 的细节在每个用例自己的结果文件里**。

@@ -237,13 +237,22 @@ AutoHotkey64.exe test\run_gui_tests.ahk
 > If the interpreter is not on your PATH, use the full path, e.g. `C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe`.
 
 - Run a single case by executing its `test_*.ahk` directly (per-case `PASS` / `FAIL` shows up when stdout is redirected).
-- To run the GUI suite without disturbing the current desktop, use the isolated Windows Sandbox runner (requires the "Windows Sandbox" feature):
+- **The GUI suite is best run inside Windows Sandbox** (requires the "Windows Sandbox" feature): it will not grab
+  your mouse, pop up windows, or touch your real `config.ini`. During development use the persistent mode to skip the
+  per-run startup cost:
 
   ```bat
-  powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1
+  REM first call: start the sandbox and run once; later calls only submit a request (~30s per run)
+  powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1 -KeepOpen
+  REM when done: close the persistent sandbox
+  powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1 -Stop
   ```
 
-  The repo is mapped read-only into the guest and results are copied back to `%TEMP%\zestcaps_sandbox`; the window closes automatically.
+  Without `-KeepOpen` it runs in one-shot mode (window closes automatically), which suits CI or a single run.
+  The repo is mapped read-only into the guest; results are copied back to
+  `%TEMP%\zestcaps_sandbox\runs\<timestamp>\` (`RESULT.txt`, both logs, per-case `tmpfiles\`, `junit\`).
+  `SRC_HASH_MATCH=no` in `RESULT.txt` means the guest did not run the current working tree (files changed during
+  sync) — discard the result and re-run.
 - New tests must be appended to the `tests` list of the corresponding aggregator, otherwise they never run.
 - The aggregator only echoes failing case names; per-case detail is in `%TEMP%\_tmp_*.txt` (or run that case alone).
 

@@ -9,7 +9,7 @@ alwaysApply: true
 - 自动构建 workflow 需通过 `workflow_dispatch` 手动触发，或推送 `v*` 标签自动触发。
 - 构建前必须运行 Yunit 单测（`test/run_all_tests.ahk`），非零退出码即中止构建。
 - 版本号获取方式：tag 触发取 tag 名；手动触发从 `src/Config/Config.ahk` 读取 `APP_VERSION`。
-- GUI 回归（`test/run_gui_tests.ahk`）在 CI 中是 `continue-on-error`（CI 桌面不稳），**发布前必须本地跑一次**并用其退出码判定，不得以 CI 绿灯代替。
+- GUI 回归（`test/run_gui_tests.ahk`）在 CI 中是 `continue-on-error`（CI 桌面不稳），**发布前必须本地跑一次**并用其退出码判定，不得以 CI 绿灯代替。本地跑推荐走沙箱（`test\sandbox\run_tests_in_sandbox.ps1`，加 `-KeepOpen` 复用），沙箱内跑算本地跑。
 
 ## 版本与发布
 

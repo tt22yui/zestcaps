@@ -60,12 +60,29 @@ description: "Executes a software release prep workflow: update the changelog, b
 
 ### 4. 发布前回归（硬性，未通过不得建 tag）
 
-- **单元测试**：`AutoHotkey64.exe test\run_all_tests.ahk`，退出码非 0 即中止。
-- **GUI 回归**：`AutoHotkey64.exe test\run_gui_tests.ahk`。该套件在 CI 中是 `continue-on-error`（CI 桌面环境不稳定），**只有本地这一步能真正卡住它**，所以发布前必须跑，失败即中止。
-- 不便占用当前桌面时用沙箱隔离：`powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1`（需已启用 Windows 沙盒；结果回传 `%TEMP%\zestcaps_sandbox`）。
-- 聚合器只回显失败用例名，逐条明细在 `%TEMP%\_tmp_*.txt`，必要时单跑该用例。
+**默认在 Windows Sandbox 里跑**（覆盖层/全局热键/托盘类 GUI 用例会抢鼠标、弹窗口、改写真实 `config.ini`，
+不应占用户的桌面；这也是 `debug-workflow.md` 的既定要求）：
+
+```powershell
+# 开发期常驻：首次起沙箱并跑一轮，之后每轮只付代码同步的几秒，收尾务必 -Stop
+powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1 -KeepOpen
+powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1 -Stop
+```
+
+- 跑的是**两套**：GUI 回归 + 单元测试；两个退出码都要看（`GUI_EXIT` / `UNIT_EXIT`），任一非 0 即中止。
+- 结果落在 `%TEMP%\zestcaps_sandbox\runs\<时间戳>\`：`RESULT.txt`（含 `SRC_HASH_MATCH`）、
+  `gui_tests.log`、`unit_tests.log`、`tmpfiles\`（逐条 PASS/FAIL）、`junit\`。
+- **先看 `SRC_HASH_MATCH`**：为 `no` 说明 guest 跑的不是当前工作区（同步期间改过文件），结果作废重跑，
+  绝不能在哈希不一致的情况下出绿。
+- 没启用 Windows 沙盒时退回**一次性模式**（去掉 `-KeepOpen`，脚本跑完自动关窗）；
+  或直接在宿主桌面跑 `AutoHotkey64.exe test\run_gui_tests.ahk` + `test\run_all_tests.ahk`，
+  但这是下策——会打断用户、污染其配置。
+- GUI 套件在 CI 中是 `continue-on-error`（CI 桌面环境不稳定），**本地这一步才是真正的门禁**，失败即中止。
+- 聚合器只回显 `>>> FAIL: <用例>`，逐条断言在 `tmpfiles\_tmp_<用例>.txt`；必要时单跑该用例定位。
+- **长期存在的红不能"习惯性放行"**：若某个用例在多个版本上持续失败，要么本轮修掉，要么把结论写清楚
+  并让用户拍板，不得自行当作已知失败跳过（发布门禁不接受"默认红"）。
 - 回归过程中若改动了用户可感知的行为，回到第 2 步补记发布日志。
-- 向用户汇报时给出两个套件的实际通过数/失败数，不要只说「跑过了」。
+- 向用户汇报时给出两个套件的实际通过数/失败数（如「GUI 19/20、单测 15/15，失败项 X」），不要只说「跑过了」。
 
 ### 5. git 提交（本地）
 

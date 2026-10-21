@@ -247,13 +247,20 @@ AutoHotkey64.exe test\run_gui_tests.ahk
 > 解释器不在 PATH 中时用完整路径，如 `C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe`。
 
 - 单跑用例：直接运行对应的 `test_*.ahk`（stdout 有重定向时可见逐条 `PASS` / `FAIL`）。
-- 不想占用当前桌面跑 GUI 套件时用 Windows 沙箱隔离（需已启用「Windows 沙盒」功能）：
+- **推荐在 Windows 沙箱里跑 GUI 套件**（需已启用「Windows 沙盒」功能）：不抢鼠标、不弹窗、不写你的真实
+  `config.ini`。开发期用常驻模式，省掉每轮的启动开销：
 
   ```bat
-  powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1
+  REM 首次：起沙箱并跑一轮；之后每次调用只投递请求（每轮约 30s）
+  powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1 -KeepOpen
+  REM 收尾：关闭常驻沙箱
+  powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1 -Stop
   ```
 
-  仓库只读映射进沙箱、本机 AutoHotkey 只读映射，结果回传到 `%TEMP%\zestcaps_sandbox`，跑完自动关窗。
+  不加 `-KeepOpen` 时是一次性模式（跑完自动关窗），适合 CI 或偶尔跑一次。
+  仓库只读映射进沙箱、本机 AutoHotkey 只读映射；结果回传到 `%TEMP%\zestcaps_sandbox\runs\<时间戳>\`
+  （含 `RESULT.txt`、两套日志、逐条 `tmpfiles\`、`junit\`）。`RESULT.txt` 里的 `SRC_HASH_MATCH` 为 `no`
+  表示沙箱跑的不是当前工作区（同步期间改过文件），结果作废重跑。
 - 新增单测：把脚本相对路径追加到对应聚合运行器的 `tests` 列表，否则不会被执行。
 - 聚合器只回显失败用例名，逐条明细在 `%TEMP%\_tmp_*.txt`（或单跑该用例查看）。
 
