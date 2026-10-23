@@ -5,7 +5,7 @@
 .DESCRIPTION
     仓库以只读方式映射进沙箱（C:\src）、本机 AutoHotkey 只读映射（C:\AHK）、
     宿主临时目录可写映射（C:\out）。沙箱登录后由 sandbox_bootstrap.cmd 自动执行：
-    复制仓库到可写 C:\work → 跑 run_gui_tests.ahk 与 run_all_tests.ahk → 回传日志/junit/逐条结果 → 写 _DONE。
+    复制仓库到可写 C:\work → 跑 run_gui_tests.ahk、run_all_tests.ahk 与 HUD 闪字探针（probe_hud_flash.ahk）→ 回传日志/junit/逐条结果 → 写 _DONE。
     本脚本负责生成 .wsb、启动沙箱（并把窗口切到最小化在后台跑）、轮询完成标记、回显结果、关闭沙箱并返回退出码。
 
     GUI 套件里有几个已知的历史竞态（偶发看门狗超时），故默认在整轮失败时**自动重试一次**；

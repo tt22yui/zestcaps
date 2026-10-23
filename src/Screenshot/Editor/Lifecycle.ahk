@@ -36,6 +36,9 @@ EditorCloseOverlays() {
     global EditorDragging
     SetTimer EditorDragTick, 0
     _ToolbarTransitionStop()  ; 先中止过渡动画：row2 分层中，动画途中 Destroy 偶发死锁
+    ; 悬停提示条是全局单例窗，与工具栏生命周期无关：点按钮的那一刻鼠标正悬停在按钮上，
+    ; 提示条可见；不先收掉就会在工具栏消失后残留一拍（同样的残留问题见 Select.ahk _DestroyOverlays）
+    ToolbarTipHide()
     if EditorToolbar {
         ; 工具栏销毁后悬停分发不再转发到其状态实例（防止 ToolbarHoverActive 悬空引用）
         if IsObject(EditorToolbar.HoverState) && ToolbarHoverActive = EditorToolbar.HoverState

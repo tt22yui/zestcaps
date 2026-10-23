@@ -7,6 +7,10 @@
 ;   2) 双击复制 / 拖角调整 / Esc 取消这些「常识」只写在 README 里；
 ;      首次使用（跨会话累计前 SEL_HINT_MAX_SHOWS 次）在屏幕底部给一条提示，之后不再打扰。
 ;
+; ⚠️ 两者都在**按下鼠标拖框之后**才出现（由 Select.ahk 的 _DragUpdate 触发），不在按下热键的
+;   悬停预览阶段显示：悬停期间光标下的窗口一直在换，徽标会随之反复显隐/跳位，提示条则会
+;   在「按下热键」和「按下鼠标」之间整块闪一下，用户看到的就是「屏幕角落闪一串字符」。
+;
 ; 两者都是纯视觉小窗口：+E0x08000000 不抢焦点、+E0x20 点击穿透，
 ; 跟随已有的 10ms 选区定时器移动（不新增定时器）。
 ;
@@ -58,7 +62,7 @@ SelHudCreate() {
     hint.Hide()
 
     return {badge: badge, main: main, sub: sub, pad: pad, mainH: mainH, subH: subH
-        , w: HudDpi(130), h: HudDpi(3) * 2 + mainH + HudDpi(2) + subH, gapY: HudDpi(2), mw: 0, sw: 0, hint: hint, hintTimer: 0}
+        , w: HudDpi(130), h: HudDpi(3) * 2 + mainH + HudDpi(2) + subH, gapY: HudDpi(2), mw: 0, sw: 0, hint: hint, hintTimer: 0, hintShown: false}
 }
 
 ; 按字符数算等宽文本宽度（多留 2px 抗锯齿余量）；数值串只含数字/符号/空格，字符宽度一致

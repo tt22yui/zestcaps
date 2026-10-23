@@ -112,8 +112,12 @@ _SelectionCreate(region, state) {
     for b in borders
         b.Show("NA x" sx " y" sy " w1 h1")
     BorderStripsMove(borders, sx, sy, sw, sh, SEL_PREVIEW_BORDER)  ; 悬停预览：细线，未定稿
-    SelHudUpdate(SelectionHud, sx, sy, sw, sh)
-    SelHudHintShow(SelectionHud, sx + sw // 2, sy + sh // 2)
+    ; 徽标 / 首次提示条**都不在悬停预览阶段显示**：
+    ;   徽标贴在「光标下窗口」的右下角，而悬停期间的窗口是随光标不断切换的 —— 换到小窗口就 Hide、
+    ;   换回大窗口又 Show，10ms 跟随一次，视觉上就是「屏幕角落一直闪一串字符」；此时还没开始拖框，
+    ;   数值也没有参考意义。
+    ;   提示条是一整句话，同样会在按下热键的瞬间整块闪一下、按下鼠标立刻消失，只会干扰视线。
+    ; 两者都改成「真正按下拖框之后才出现」（见 _DragUpdate），起手瞬间屏幕上不再有文字。
     selLast := {x: sx, y: sy, w: sw, h: sh}  ; 拦截层上次位置，用于跳过无变化操作
     MouseGetPos &tx, &ty
     state.hoverX := tx
@@ -292,6 +296,10 @@ _DestroyOverlays(maskOv, borders, selGui, toolbar := 0, keepToolbar := false) {
         try selGui.Destroy()
     MaskOverlayDestroy(maskOv)
     if toolbar && !keepToolbar {
+        ; 悬停提示条（ToolbarUI.ahk 的 _TbTipGui）是**全局单例窗**，生命周期与工具栏无关：
+        ; 点「复制/保存/钉屏」时鼠标正停在按钮上、提示条此刻可见，若不在这里显式收掉，
+        ; 工具栏消失后它会孤零零留在原地一拍（实测约 40~60ms），看起来就是「点完按钮闪一下字」。
+        ToolbarTipHide()
         ; 工具栏销毁后悬停分发不再转发到其状态实例（防止 ToolbarHoverActive 悬空引用）
         if IsObject(toolbar.HoverState) && ToolbarHoverActive = toolbar.HoverState
             ToolbarHoverActive := 0
@@ -331,7 +339,9 @@ _HoverUpdate(state, region, borders, selGui, maskOv, selLast) {
         _MoveSelectLayers(borders, selGui, region, selLast, SEL_PREVIEW_BORDER)
         region.GetRegionRect(&rx, &ry, &rw, &rh)
         MaskOverlayHole(maskOv, rx, ry, rw, rh)
-        SelHudUpdate(SelectionHud, rx, ry, rw, rh)
+        ; 预览阶段不显示尺寸徽标（原因见 _SelectionCreate）：光标划过不同大小的窗口时
+        ; 徽标会反复 Show/Hide 并在角落来回跳，看起来就是「闪一串字符」。
+        ; 徽标一旦显示过，进入预览就没必要主动隐藏 —— 预览只发生在按下之前，此时它本就是隐藏的。
         state.hoverX := tx
         state.hoverY := ty
     }
@@ -351,6 +361,13 @@ _DragUpdate(state, region, borders, selGui, maskOv, selLast) {
         MaskOverlayHole(maskOv, rx, ry, rw, rh)
         BorderHandlesMove(SelectionHandles, rx, ry, rw, rh, HudDpi(SEL_HANDLE_SIZE))
         SelHudUpdate(SelectionHud, rx, ry, rw, rh)
+        ; 首次使用提示条改到「拖框真正开始」这一刻才出现（原来在按下热键时就整块显示，
+        ; 用户一按下鼠标它又立刻消失 = 屏幕底部闪一整句话）。hintShown 保证一次截图只提示一次；
+        ; 显示后仍按 SEL_HINT_AUTO_HIDE_MS 自动收掉，计数仍只在真正显示时 +1。
+        if IsObject(SelectionHud) && !SelectionHud.hintShown {
+            SelectionHud.hintShown := true
+            SelHudHintShow(SelectionHud, rx + rw // 2, ry + rh // 2)
+        }
     }
 }
 
