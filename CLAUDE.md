@@ -1,7 +1,25 @@
 # CLAUDE.md
 
-本文件是 Claude Code 的**入口导航**，只做导航、不维护规则正文。仓库规则以 [`.trae/rules/`](.trae/rules/) 为权威，跨工具总览见 [AGENTS.md](AGENTS.md)。
+本文件是 Claude Code 的**入口导航**。仓库规则以 [`.trae/rules/`](.trae/rules/) 为权威，跨工具总览见 [AGENTS.md](AGENTS.md)。
 
-- 规则索引：[.trae/rules/ai-engineering-practices.md](.trae/rules/ai-engineering-practices.md)
-- 规则目录：[`.trae/rules/`](.trae/rules/)（角色/git、代码风格、调试与验证、目录结构、项目约束、经验教训、提交信息）
+下面的 `@` 导入是 Claude Code 的**真注入**机制（不是链接）：这些文件启动即进上下文，不依赖「模型记得去打开」。
+只留 [lessons-learned.md](.trae/rules/lessons-learned.md)（32KB）按需打开——踩到怪现象时先看它。
+
+@.trae/rules/ai-engineering-practices.md
+@.trae/rules/agent-role.md
+@.trae/rules/code-style.md
+@.trae/rules/debug-workflow.md
+@.trae/rules/project-constraints.md
+@.trae/rules/git-commit-message.md
+@.trae/rules/directory-structure.md
+
+## 高频红线（正文见上方被导入的规则文件）
+
+- **GUI / 窗口 / 热键 / 截图类验证走 Windows Sandbox**（`test\sandbox\run_tests_in_sandbox.ps1`；常驻用 `-KeepOpen`，收尾 `-Stop`），不在用户桌面注入键鼠、不杀用户进程。
+- **不自动 `git push`**；「提交」只等于本地 `git commit`。
+- **发布类任务加载 [release 技能](.trae/skills/release/SKILL.md)** 并按步骤执行，沙箱回归不过不得建 tag。
+
+## 按需打开
+
+- 经验教训（构建/CI 踩坑、AHK v2 实测陷阱）：[.trae/rules/lessons-learned.md](.trae/rules/lessons-learned.md)
 - 发布技能：[.trae/skills/release/SKILL.md](.trae/skills/release/SKILL.md)

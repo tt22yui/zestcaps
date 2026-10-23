@@ -65,6 +65,11 @@ ExitApp YunitJUnit.Last.tests.fail ? 1 : 0
   （仓库只读映射进沙箱 `C:\src`、本机 AutoHotkey 只读映射 `C:\AHK`、结果回传到 `%TEMP%\zestcaps_sandbox`，跑完自动关窗；
   沙箱窗口**出现即被切到最小化**在后台跑（Windows Sandbox 无 headless 启动方式，`-NoMinimize` 可关掉最小化）；
   需专业版/企业版并启用「Windows 沙盒」功能；`.wsb` 由运行器按本机实际路径生成，不提交机器相关路径）。
+- 沙箱还会跑一个**视觉时序探针** `probe_hud_flash.ahk`（`HUD_EXIT` = 它的退出码）：起 `Main.ahk` →
+  按 F1 → 断言「起手阶段没有任何带文字的可见窗口」、拖框后徽标/提示条才出现、点复制后覆盖层全清。
+  这类「屏幕上闪一下」的问题套件看不见，只能这样验；探针起 app 前会把 `park_cursor` 一起 `taskkill`（它要真光标）。
+  两个坑：① `Run` 启动「AutoHotkey64.exe + 脚本」时**返回空串**，PID 得按主窗口标题反查；
+  ② AHK 默认不匹配隐藏窗口，主窗口是隐藏的，必须 `DetectHiddenWindows true`。
 - 沙箱内 `sandbox_bootstrap.cmd` 在 GUI 套件前**常驻**启动 `park_cursor.ahk`（定时把 guest 光标钉在左上角）：
   Windows Sandbox 会持续把宿主鼠标位置同步进 guest，一次性归零会中途失效；光标悬停在新建/重绘的窗口上会与
   窗口消息处理死锁（见 `test_pin_resize.ahk` 注释与 `lessons-learned.md` 对应条目）。

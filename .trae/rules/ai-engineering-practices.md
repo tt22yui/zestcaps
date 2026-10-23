@@ -28,6 +28,13 @@ description: 通用 AI 工程工作规范，适用于任意技术栈；项目专
 
 - 「禁止 AI 自动 `git push`」等 git 行为约束以 [agent-role.md](agent-role.md) 为权威，本文档不重复维护。
 
+## 开工自检（强制）
+
+动手前先按 [AGENTS.md](../../AGENTS.md) 顶部的「开工自检」表认领任务类型，**命中哪行就把那份文件读完再动手**。
+本文件在 Trae 里是 `alwaysApply`，但其余规则文件**不会自动进上下文**：只看到索引、没打开正文，等于没读。
+最容易出事的三个门禁：GUI/截图/热键类验证走 Windows Sandbox（[debug-workflow.md](debug-workflow.md)）、
+发布走 [release 技能](../skills/release/SKILL.md)、任何情况下不自动 `git push`（[agent-role.md](agent-role.md)）。
+
 ## 细则入口
 
 以下专门文件是各主题的权威细则来源，与本文档配合使用，改动优先落在它们而非本文档：
