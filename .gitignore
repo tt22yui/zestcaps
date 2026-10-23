@@ -33,3 +33,7 @@ release_body.md
 # 编辑器 / 工作区
 .vscode
 *.code-workspace
+
+# AI 工具的本机数据（会话记忆、本地权限/设置）：每台机器各不相同，绝不入库
+.workbuddy-ai/
+.codebuddy/
