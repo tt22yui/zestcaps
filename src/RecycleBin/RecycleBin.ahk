@@ -116,12 +116,30 @@ RecycleBinSpawnWorker(reason) {
         if !DirExist(tmpDir)
             DirCreate(tmpDir)
         tmpExe := tmpDir "\zc-clean.exe"
+        ; 运行中的 exe 无法被覆盖（Windows 加载 exe 镜像只允许读/删共享，不允许写），
+        ;   但**允许改名**：旧副本还活着时先把它挪开，再写新副本。
+        ;   以前直接 FileCopy(..., 1)：只要有一个 worker 卡死（COM 逐项 RPC 挂起不抛异常，
+        ;   OnError 兜不住），此后每次派发都在这里失败 → 只写一条「派发失败」日志 →
+        ;   清理永久停摆、LastRun 永不更新 → 下次启动仍判「漏跑」→ 再失败，静默死循环。
+        if FileExist(tmpExe)
+            try FileMove(tmpExe, tmpExe ".old_" A_TickCount, 1)
         FileCopy(A_ScriptFullPath, tmpExe, 1)
+        RecycleWorkerCleanStale(tmpDir)
         ; 数据目录显式传给 worker：副本的 A_ScriptDir 是 %TEMP%，不能拿它找 config.ini / Log
         Run '"' tmpExe '" --recycle-clean "' dataDir '"', dataDir, "Hide"
         DebugLog("回收站: 已派发清理进程（" reason "）")
     } catch as err {
         DebugLog("回收站: 清理进程派发失败 - " err.Message)
+    }
+}
+
+; 清掉历史遗留的 worker 副本（被改名挪开的那些）。
+;   正在运行的删不掉（文件还被映射着），失败忽略即可 —— 下次派发再试。
+RecycleWorkerCleanStale(tmpDir) {
+    pattern := tmpDir "\zc-clean.exe.old_*"
+    try {
+        Loop Files, pattern
+            try FileDelete A_LoopFileFullPath
     }
 }
 
@@ -160,7 +178,7 @@ RecycleCleanWorkerEntry(dataDir) {
             return
         }
         t0 := A_TickCount
-        nDeleted := RecycleBinCleanup(keepDays)
+        nDeleted := RecycleBinCleanup(keepDays, dataDir)
         try IniWrite(A_Now, ini, "RecycleBin", "LastRun")
         RecycleWorkerLog(dataDir, "保留近 " keepDays " 天，"
             (total < 0 ? "项数未知" : "共 " total " 项") "，删除 " nDeleted " 项，用时 " (A_TickCount - t0) "ms")
@@ -176,6 +194,18 @@ RecycleWorkerLog(dataDir, msg) {
         try DirCreate(logDir)
     line := "[" FormatTime(, "yyyy-MM-dd HH:mm:ss") "." SubStr("000" A_MSec, -3) "] 回收站[worker]: " msg "`n"
     try FileAppend(line, logDir "\capslock_debug.log", "UTF-8")
+}
+
+; 回收站模块统一的日志出口：worker 进程里 Config.ahk 的顶层赋值从未执行过
+;   （Main.ahk 的 --recycle-clean 分支在 #Include 之前就 ExitApp），此时 DebugLog 内
+;   `if !DEBUG_LOG_ENABLED` 读的是未赋值全局 → 直接抛 UseUnsetGlobal。在 catch 里再抛一次，
+;   原始错误被吞、清理中断、LastRun 不写回 —— 与 f4917f0 要修的是同一类死法。
+; 故：带 dataDir（worker 路径）一律走 RecycleWorkerLog；空串（进程内模式）才用 DebugLog。
+RecycleLog(dataDir, msg) {
+    if (dataDir != "")
+        RecycleWorkerLog(dataDir, msg)
+    else
+        DebugLog(msg)
 }
 
 ; worker 的兜底错误处理：worker 是没有界面的后台进程，未捕获错误若走默认处理会弹模态框，
@@ -222,15 +252,20 @@ RecycleBinShouldDelete(delTime, keepDays, now) {
 ; ⚠ 本函数只应在 worker 进程里调用：COM 逐项取属性 ~70ms/项，上万项要几十秒，
 ;   主进程调用会卡住 UI（见 RecycleBinSpawnWorker 的说明）。
 ; keepDays：保留天数；<=0 直接返回 0
-RecycleBinCleanup(keepDays) {
+RecycleBinCleanup(keepDays, dataDir := "") {
     if (keepDays <= 0)
         return 0
+    nDeleted := 0        ; 提到 try 外：中途出错时已删的数量不能回退成 0（否则日志会说「删了 0 项」）
     try {
         shell := ComObject("Shell.Application")
         recycle := shell.Namespace(10)       ; 10 = 回收站（sftphFOLDERID_RecycleBin）
-        nDeleted := 0
         for item in recycle.Items() {
-            rPath := item.Path
+            ; 单项的 COM 属性读取同样可能抛（项正被占用 / 第三方工具造的畸形项）：
+            ;   不兜住的话一个坏项就中断整轮 for，后面的项要等下一轮才处理
+            rPath := ""
+            try rPath := item.Path
+            if (rPath = "")
+                continue
             splitP := StrSplit(rPath, "\")
             if splitP.Length < 2
                 continue
@@ -244,20 +279,19 @@ RecycleBinCleanup(keepDays) {
             try delTime := FileGetTime(iPath, "M")   ; 删除时间存于 $I 元文件修改时间（本地）
             if !RecycleBinShouldDelete(delTime, keepDays, A_Now)
                 continue
-            if SafeRecycleDelete(rPath, iPath)
+            if SafeRecycleDelete(rPath, iPath, dataDir)
                 nDeleted++
         }
-        return nDeleted                                 ; 统一由调用方（每日定时 / 启动补跑）记日志
     } catch as err {
-        DebugLog("回收站: 清理出错 - " err.Message)
-        return 0
+        RecycleLog(dataDir, "回收站: 清理出错 - " err.Message)
     }
+    return nDeleted                                     ; 统一由调用方（每日定时 / 启动补跑）记日志
 }
 
 ; 物理删除回收站中的 $R 数据项及其 $I 元文件
 ; 经 SHFileOperationW（Shell 标准通道）静默永久删除，比直接 FileDelete 更符合系统惯例，
 ; 且文件夹项由 Shell 递归处理，无需区分文件/文件夹
-SafeRecycleDelete(RPath, IPath) {
+SafeRecycleDelete(RPath, IPath, dataDir := "") {
     paths := []
     if FileExist(RPath)
         paths.Push(RPath)
@@ -265,7 +299,7 @@ SafeRecycleDelete(RPath, IPath) {
         paths.Push(IPath)
     if paths.Length = 0
         return false
-    return ShRecycleDelete(paths)
+    return ShRecycleDelete(paths, dataDir)
 }
 
 ; 调用 SHFileOperationW 静默永久删除给定物理路径列表
@@ -274,7 +308,7 @@ SafeRecycleDelete(RPath, IPath) {
 ;    一旦带上 FOF_ALLOWUNDO 会把文件送入回收站——而本模块删除的正是 $RECYCLE.BIN 内的
 ;    $R/$I，等于把回收站再回收一遍（时间戳刷新/操作失败），永远释放不出空间。
 ;    易混常量：FOF_ALLOWUNDO=0x0040（送入回收站），FOF_NOERRORUI=0x0400（不弹错误框），二者不是一回事。
-ShRecycleDelete(paths) {
+ShRecycleDelete(paths, dataDir := "") {
     try {
         p := ""
         for path in paths
@@ -294,7 +328,7 @@ ShRecycleDelete(paths) {
         }
         return DllCall("shell32\SHFileOperationW", "Ptr", fop, "UInt") = 0
     } catch as err {
-        DebugLog("回收站: SHFileOperationW 调用失败 - " err.Message)
+        RecycleLog(dataDir, "回收站: SHFileOperationW 调用失败 - " err.Message)
         return false
     }
 }

@@ -19,6 +19,10 @@ if (A_Args.Length >= 2 && A_Args[1] = "--recycle-clean") {
     ;   而这个模态框会把清理进程整个卡死（跑不完 → LastRun 不写回 → 下次启动继续补清）。
     ;   Suspend 只挂起热键，不影响 SetTimer / Run / COM，worker 照常干活。
     Suspend(true)
+    ; worker 是无界面的后台进程，连托盘图标也不该出现：否则清理期间（本机 11 万项约 80 秒）
+    ; 托盘会多出一个 zc-clean.exe，它的右键菜单带 AHK 默认的「Exit」—— 用户点一下就杀掉
+    ; worker，LastRun 不写回，下次启动继续补清，正好回到这次要修的死循环。
+    A_IconHidden := true
     ; worker 是无界面的后台进程：未捕获错误只写日志退出，绝不弹模态框
     OnError(RecycleWorkerFatal)
     RecycleCleanWorkerEntry(A_Args[2])
