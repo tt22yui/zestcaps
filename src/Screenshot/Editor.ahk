@@ -156,6 +156,11 @@ ShowEditor(pBitmap, region := 0, leftoverCleanup := 0, initialTool := "", initia
         OnMessage(0x202, EditorLButtonUp)
         OnMessage(0x204, EditorRButtonDown)
         OnMessage(0x20, EditorSetCursor)   ; WM_SETCURSOR：画笔/马赛克用圆环光标
+        ; WM_ACTIVATE：编辑窗被激活（点图片、从任务栏切回、Alt+Tab）时把两行工具栏重新抬到最前。
+        ; 编辑窗可激活、工具栏带 WS_EX_NOACTIVATE，两者同属 WS_EX_TOPMOST 组，组内被激活者排最前 ——
+        ; 不抬的话工具栏会被编辑窗盖住；编辑窗接近满屏时两行工具栏本就被布局挤进它的矩形内，
+        ; 于是整条颜色行既看不见也点不到（用户报的「颜色工具栏有时候会被挡住」）。
+        OnMessage(0x06, EditorActivated)
 
         ; 首帧渲染：先对隐藏窗口 UpdateLayeredWindow 再 Show，窗口一出现即为完整图像，避免空白矩形闪烁
         EditorRender()
@@ -203,6 +208,7 @@ ShowEditor(pBitmap, region := 0, leftoverCleanup := 0, initialTool := "", initia
             OnMessage(0x202, EditorLButtonUp, 0)
             OnMessage(0x204, EditorRButtonDown, 0)
             OnMessage(0x20, EditorSetCursor, 0)
+            OnMessage(0x06, EditorActivated, 0)
             OnMessage(0x0005, EditorSizeChanged, 0)   ; 与注册对称注销（编辑器会话结束）
         }
 

@@ -90,6 +90,7 @@ EditorCleanup() {
     OnMessage(0x202, EditorLButtonUp, 0)
     OnMessage(0x204, EditorRButtonDown, 0)
     OnMessage(0x20, EditorSetCursor, 0)
+    OnMessage(0x06, EditorActivated, 0)
     OnMessage(0x0005, EditorSizeChanged, 0)
     EditorCloseOverlays()
     EditorOverlayCleanup()

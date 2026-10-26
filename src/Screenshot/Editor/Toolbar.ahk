@@ -277,6 +277,9 @@ _ToolbarTransitionDone() {
     if IsObject(a.r2.HoverState)
         a.r2.HoverState.SetWindowPos(a.r2x, a.r2ey, a.w2, a.h2)
     ToolbarTransitionAnim := 0
+    ; 落地后把两行重新抬到置顶组最前：动画期间 row2 被 WinSetTransparent 变成分层窗口，
+    ; 落地再抬一次可确保它与 row1 都在编辑窗之上（否则颜色行可能落在编辑窗下面）。
+    ToolbarRaiseBoth()
 }
 
 ; ---------------------------------------------------------------
@@ -293,6 +296,32 @@ _ToolbarTransitionStop() {
     try AnimTweenStop(a.tween)
     try WinSetTransparent "Off", "ahk_id " a.r2.Hwnd
     ToolbarTransitionAnim := 0
+}
+
+; 编辑窗激活（WM_ACTIVATE，wParam!=0）：把两行工具栏重新抬到 WS_EX_TOPMOST 组最前
+; 为什么需要：编辑窗可激活、工具栏不可激活（WS_EX_NOACTIVATE），同组内「被激活者」排最前，
+; 用户一点图片，编辑窗就跑到工具栏上面。平时两者不重叠看不出问题；编辑窗接近满屏时
+; 两行工具栏被布局挤进编辑窗矩形内，颜色行就被整条盖住（看不见、点不到），只能靠显式抬前解决。
+; 抬升开销极小（一次 SetWindowPos，不重绘），但只在激活时做 —— 拖动绘制时每帧抬会掉帧。
+EditorActivated(wParam, lParam, msg, hwnd) {
+    global EditorHwnd
+    if (hwnd != EditorHwnd)
+        return
+    if (wParam = 0)   ; WA_INACTIVE：失活不用管
+        return
+    ToolbarRaiseBoth()
+}
+
+; 把两行工具栏抬到置顶组最前（HWND_TOPMOST=-1；SWP_NOSIZE|NOMOVE|NOACTIVATE=0x13）
+; 顺序：先 row1 后 row2（row2 最后抬 → 稳定在 row1 之上，便于两行有交叠时颜色行可见）
+ToolbarRaiseBoth() {
+    global EditorToolbar, EditorColorToolbar
+    if IsObject(EditorToolbar) && EditorToolbar.Hwnd
+        try DllCall("SetWindowPos", "Ptr", EditorToolbar.Hwnd, "Ptr", -1
+            , "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
+    if IsObject(EditorColorToolbar) && EditorColorToolbar.Hwnd
+        try DllCall("SetWindowPos", "Ptr", EditorColorToolbar.Hwnd, "Ptr", -1
+            , "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
 }
 
 ; 选区 → 编辑过渡：row1 已在选区阶段持久存在，这里只补行2、切阶段、把锚点从「选区矩形」
