@@ -75,13 +75,13 @@ UpdaterDlPoll() {
     if (status != 200) {
         if (UpdaterDlFile = UpdaterDlNewExe) {
             _UpdaterDlFail("更新失败：下载新版本文件失败（HTTP " status "）")
-        } else if (status = 404) {
-            ; 发布未附带 sha256：无校验值可对，按兼容处理放行（本仓库 CI 始终附带，见 build.yml）
-            DebugLog("更新: 发布未附带 sha256（404），跳过校验继续")
-            _UpdaterDlFinalize(true)
         } else {
-            ; 网络/服务器异常：不得静默降级为「无校验安装」，失败让用户重试
-            _UpdaterDlFail("更新失败：校验文件下载失败（HTTP " status "），已中止")
+            ; 校验文件拿不到就中止，**不**降级为「无校验安装」：shaUrl 是按 exeUrl 拼出来的
+            ;   （见 ParseGithubRelease），发布端漏传 / 改名 / 上传窗口期都会命中 404；
+            ;   而这是「会自我替换的可执行文件」唯一的完整性保护，放行等于让一个完全未校验的
+            ;   二进制覆盖并执行自身（现实威胁主要是传错包：debug 版 / 错架构）。
+            _UpdaterDlFail("更新失败：未能取得 sha256 校验文件（HTTP " status "），已中止。"
+                "为保证安装包完整，请稍后重试或手动下载。")
         }
         return
     }
@@ -104,43 +104,29 @@ UpdaterDlPoll() {
         _UpdaterDlFinalize()
 }
 
-; 两个文件下载完成：校验 SHA256（若发布附带）→ 用 cmd 延迟替换并重启
-; skipVerify=true 表示发布未附带 sha256（404），跳过校验
-_UpdaterDlFinalize(skipVerify := false) {
+; 两个文件下载完成：校验 SHA256 → 备份并替换自身 exe → 拉起新实例
+; 失败一律走 _UpdaterDlFail（回报界面 + 清临时目录 + 恢复托盘图标），不再静默
+_UpdaterDlFinalize() {
     global UpdaterDlNewExe, UpdaterDlNewSha, UpdaterDlOnStatus, UpdaterDlOnDone, UpdaterDlActive, UpdaterDlTmpDir
     SetTimer(UpdaterDlTimeout, 0)   ; 下载完成，取消看门狗
-    ; 整个校验/替换流程包 try：ReadFirstHash/SHA256Hex 的 FileRead 等可能抛异常，
+    ; 整个校验/替换流程包 try：ReadFirstHash/SHA256Hex/FileMove 等都可能抛，
     ; 一旦逃逸会被全局 OnError 静默吞掉，导致 UpdaterDlActive 永久占用、临时目录残留、onDone 丢失
     try {
-        if skipVerify {
-            DebugLog("更新: 未附带 sha256，跳过校验")
-        } else {
-            ; SHA256 校验：拿不到校验值（文件缺失/为空）视为异常，fail-closed 中止而非放行无校验安装
-            remoteHash := ReadFirstHash(UpdaterDlNewSha)
-            if remoteHash = "" {
-                _UpdaterDlFail("更新失败：未取得校验值（sha256 文件为空或缺失），已中止（可稍后重试）")
-                return
-            }
-            localHash := SHA256Hex(UpdaterDlNewExe)
-            if (StrLower(remoteHash) != StrLower(localHash)) {
-                DebugLog("更新: SHA256 校验失败（远端 " remoteHash " / 本地 " localHash "）")
-                _UpdaterDlFail("更新失败：下载文件与发布校验值不一致，已中止（可稍后重试）")
-                return
-            }
-            DebugLog("更新: 下载完成且 SHA256 校验通过")
+        ; SHA256 校验：拿不到校验值（文件缺失/为空）视为异常，fail-closed 中止而非放行无校验安装
+        remoteHash := ReadFirstHash(UpdaterDlNewSha)
+        if remoteHash = "" {
+            _UpdaterDlFail("更新失败：未取得校验值（sha256 文件为空或缺失），已中止（可稍后重试）")
+            return
         }
-        UpdaterReportStatus(UpdaterDlOnStatus, "下载完成，即将替换并重启…", 1)
-        ; 隐藏托盘图标防止退场残留
-        A_IconHidden := true
-        self := A_AhkPath    ; 实测：编译版下 A_AhkPath 即自身 exe 路径（见 test 报告）
-        SplitPath(self, , &exeDir)
-        ; cmd 延迟替换：ping 延时约 2 秒等旧进程退出 → 用下载的新 exe 覆盖自身 → 启动新实例。
-        ; 用 if errorlevel 区分 move 成败：成功才 start 新实例并清理临时目录；
-        ; 失败则 start 旧实例（self 未被替换）且不删下载文件，避免「静默重启旧版还删掉新包」
-        cmd := 'cmd /c ping -n 3 127.0.0.1 >nul & move /y "' UpdaterDlNewExe '" "' self '"'
-        cmd .= ' & if errorlevel 1 (start "" "' self '") else (start "" "' self '" & rmdir /s /q "' UpdaterDlTmpDir '")'
-        DebugLog("更新: 执行替换并重启 -> " cmd)
-        Run(cmd, exeDir, "Hide")
+        localHash := SHA256Hex(UpdaterDlNewExe)
+        if (StrLower(remoteHash) != StrLower(localHash)) {
+            DebugLog("更新: SHA256 校验失败（远端 " remoteHash " / 本地 " localHash "）")
+            _UpdaterDlFail("更新失败：下载文件与发布校验值不一致，已中止（可稍后重试）")
+            return
+        }
+        DebugLog("更新: 下载完成且 SHA256 校验通过")
+        if !_UpdaterDlInstall(remoteHash)
+            return      ; 内部已走 _UpdaterDlFail（含回滚与托盘图标恢复）
     } catch as err {
         ; 校验/替换过程异常：统一走失败收尾，避免回调丢失、临时目录残留、UpdaterDlActive 永久占用
         _UpdaterDlFail("更新失败：校验/替换过程出错（" err.Message "）")
@@ -150,6 +136,72 @@ _UpdaterDlFinalize(skipVerify := false) {
     UpdaterDlOnStatus := 0
     UpdaterDlOnDone := 0
     ExitApp 0
+}
+
+; ------------------------------------------------------------------
+; 把校验通过的新包落到自身路径并拉起新实例；成功返回 true（由调用方 ExitApp）
+; 为什么不用 cmd 延迟替换：那条链把成败藏在 errorlevel 里、输出又被 Hide 丢弃，
+;   失败时用户看到的是「提示替换 → 重启 → 版本没变」，日志里没有一行说 move 失败。
+; 三个关键点：
+;   1) 目标路径用 A_ScriptFullPath（编译版下就是 exe 自身），**不用** A_AhkPath ——
+;      后者在编译版的语义随 AHK 版本/打包形态变化，取到空串时 move 与 start 会双双失败，
+;      而外层此时已经 ExitApp → 用户看到程序凭空消失，连错误都没有。
+;   2) 跨盘时先把新包复制到 exe 同目录并复验哈希，保证最后一步是「同卷改名」而不是
+;      「跨盘复制 + 删源」——后者中断就留下被截断的 exe，而旧版已经没了。
+;   3) 先备份旧版再落新包（运行中的 exe 允许改名、不允许写覆盖）；落位或启动失败立刻改回来。
+; ------------------------------------------------------------------
+_UpdaterDlInstall(remoteHash) {
+    global UpdaterDlNewExe, UpdaterDlOnStatus
+    self := A_ScriptFullPath
+    if !FileExist(self) {
+        _UpdaterDlFail("更新失败：无法定位自身程序文件，已中止")
+        return false
+    }
+    staged := UpdaterDlNewExe
+    ; 盘符不同 → 跨盘：cmd 的 move 会退化为「复制 + 删源」，中途中断就留下半个文件
+    if (StrLower(SubStr(self, 1, 2)) != StrLower(SubStr(UpdaterDlNewExe, 1, 2))) {
+        staged := self ".new"
+        try FileCopy(UpdaterDlNewExe, staged, 1)
+        catch as err {
+            _UpdaterDlFail("更新失败：跨盘复制安装包失败（" err.Message "），已中止")
+            return false
+        }
+        ; 复制后必须复验：跨盘复制中断会得到半个文件
+        if (StrLower(SHA256Hex(staged)) != StrLower(remoteHash)) {
+            try FileDelete staged
+            _UpdaterDlFail("更新失败：跨盘复制后校验不一致，已中止")
+            return false
+        }
+    }
+    backup := self ".old"
+    UpdaterReportStatus(UpdaterDlOnStatus, "下载完成，即将替换并重启…", 1)
+    ; 备份当前版本：运行中的 exe 可以被改名（加载镜像只禁止写），这一步同时腾出目标路径
+    try FileMove(self, backup, 1)
+    catch as err {
+        try FileDelete staged
+        _UpdaterDlFail("更新失败：无法备份当前程序（" err.Message "），可能需要以管理员身份运行")
+        return false
+    }
+    try FileMove(staged, self, 1)
+    catch as err {
+        ; 落位失败：立刻把备份改回来，避免「旧版被挪走、新版没进来」的不可用状态
+        try FileMove(backup, self, 1)
+        _UpdaterDlFail("更新失败：替换程序文件失败（" err.Message "），已回滚到当前版本")
+        return false
+    }
+    ; 隐藏托盘图标再拉起新实例（避免退场残留）；新实例没起来就地恢复
+    A_IconHidden := true
+    try Run('"' self '"')
+    catch as err {
+        A_IconHidden := false
+        try FileMove(self, staged, 1)
+        try FileMove(backup, self, 1)
+        _UpdaterDlFail("更新失败：启动新版本失败（" err.Message "），已回滚到当前版本")
+        return false
+    }
+    _UpdaterDlCleanupTmp()
+    DebugLog("更新: 已备份旧版到 " backup " 并启动新版本")
+    return true
 }
 
 ; 下载/校验失败或超时：停定时器、清临时目录、回报界面与结束回调
@@ -162,6 +214,9 @@ _UpdaterDlFail(msg) {
     UpdaterDlPollTimer := 0
     UpdaterDlReq := ""
     UpdaterDlActive := false
+    ; 托盘图标可能在上面的替换流程里被隐藏过（A_IconHidden := true）：失败必须先恢复，
+    ; 否则程序还在跑、热键还生效，托盘里却没有图标 —— 用户打不开设置也退不掉
+    A_IconHidden := false
     DebugLog("更新: " msg)
     _UpdaterDlCleanupTmp()
     cb := UpdaterDlOnDone

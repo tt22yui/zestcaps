@@ -90,6 +90,17 @@ CheckForUpdateAsync(onResult) {
     UpdaterStartRequest(APP_GITHUB_API_URL, onResult)
 }
 
+; 清理历史更新临时目录（%TEMP%\zestcaps_upd_<tick>\）
+;   更新被中断 / 替换失败 / 用户提前退出都会留下这个目录（含新包与 sha，3~6MB），
+;   以前只有成功路径会删，卸载也带不走。删不掉的（正被占用）忽略。
+UpdaterCleanStaleTmp() {
+    pattern := A_Temp "\zestcaps_upd_*"
+    try {
+        Loop Files, pattern, "D"
+            try DirDelete A_LoopFilePath, true
+    }
+}
+
 ; ------------------------------------------------------------------
 ; 启动时自动检查更新（仅编译版 + 「设置 → 关于」开关开启时生效）
 ; 由 Main.ahk 在脚本加载完成后调用 InitStartupUpdateCheck()：
@@ -99,6 +110,8 @@ CheckForUpdateAsync(onResult) {
 ; ------------------------------------------------------------------
 InitStartupUpdateCheck() {
     global AutoUpdateEnabled
+    ; 先清残留再判断要不要检查：源码模式下也清（残留来自编译版会话）
+    UpdaterCleanStaleTmp()
     if !A_IsCompiled {
         return                                  ; 源码运行不支持自动替换（与手动检查一致）
     }
