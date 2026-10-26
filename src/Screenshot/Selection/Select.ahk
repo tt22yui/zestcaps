@@ -106,7 +106,12 @@ _SelectionCreate(region, state) {
 
     ; 初始即高亮鼠标下的窗口（z-order 从底到顶：拦截层 → 蒙版 → 4 条边框 → 角标 → 徽标）
     GetWindowRegionFromMouse(region)
-    selGui.Show(region.GuiString())
+    ; ⚠️ 必须带 NA：本窗口是挖洞内的透明拦截层，任何一次激活都会让别的窗口失活 ——
+    ; 失活会触发 Electron/Chromium 类应用「被遮挡→恢复」的重绘（实测 WorkBuddy 窗口
+    ; 底边在任务栏后面 9px，被遮挡时它会自己 SHOW/HIDE 切换），恢复那一帧会把超出工作区
+    ; 的部分画到任务栏之上，看起来就是「被任务栏挡住的窗口闪了一下」。
+    ; 全流程所有覆盖层窗口都只 Show("NA ...")，不抢焦点。
+    selGui.Show("NA " region.GuiString())
     region.GetRegionRect(&sx, &sy, &sw, &sh)
     MaskOverlayHole(maskOv, sx, sy, sw, sh)
     for b in borders

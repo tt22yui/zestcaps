@@ -170,9 +170,113 @@ SayAppLog(repo) {
     try {
         txt := FileRead(logf, "UTF-8")
         Say(SubStr(txt, Max(1, StrLen(txt) - 1200)))
-    } catch as e {
-        Say("(读取失败: " e.Message ")")
+    } catch as readErr {
+        Say("(读取失败: " readErr.Message ")")
     }
+}
+
+; ---- 抓屏：GDI BitBlt（CAPTUREBLT 含分层窗口）到 BGRA Buffer，自顶向下 ----
+CaptureRect(x, y, w, h) {
+    bmi := Buffer(40, 0)
+    NumPut("uint", 40, bmi, 0), NumPut("int", w, bmi, 4), NumPut("int", -h, bmi, 8)
+    NumPut("ushort", 1, bmi, 12), NumPut("ushort", 32, bmi, 14)
+    buf := Buffer(w * h * 4, 0)
+    hdc := DllCall("GetDC", "ptr", 0, "ptr")
+    mdc := DllCall("CreateCompatibleDC", "ptr", hdc, "ptr")
+    hbm := DllCall("CreateCompatibleBitmap", "ptr", hdc, "int", w, "int", h, "ptr")
+    old := DllCall("SelectObject", "ptr", mdc, "ptr", hbm, "ptr")
+    DllCall("BitBlt", "ptr", mdc, "int", 0, "int", 0, "int", w, "int", h
+        , "ptr", hdc, "int", x, "int", y, "uint", 0x40000000 | 0x00CC0020)
+    DllCall("GetDIBits", "ptr", mdc, "ptr", hbm, "uint", 0, "uint", h, "ptr", buf, "ptr", bmi, "uint", 0)
+    DllCall("SelectObject", "ptr", mdc, "ptr", old)
+    DllCall("DeleteObject", "ptr", hbm)
+    DllCall("DeleteDC", "ptr", mdc)
+    DllCall("ReleaseDC", "ptr", 0, "ptr", hdc)
+    return { buf: buf, w: w, h: h }
+}
+
+; ---- 统计区域内接近洋红（FF00FF）的采样点数；每 step 像素取一点 ----
+CountMagenta(x, y, w, h, step := 6) {
+    if (w < step || h < step)
+        return 0
+    img := CaptureRect(x, y, w, h)
+    n := 0
+    yy := 0
+    while (yy < h) {
+        rowOff := yy * w * 4
+        xx := 0
+        while (xx < w) {
+            off := rowOff + xx * 4
+            b := NumGet(img.buf, off, "UChar")
+            g := NumGet(img.buf, off + 1, "UChar")
+            r := NumGet(img.buf, off + 2, "UChar")
+            if (r > 200 && b > 200 && g < 80) {
+                n += 1
+            }
+            xx += step
+        }
+        yy += step
+    }
+    return n
+}
+
+; ------------------------------------------------------------------
+; 场景 D：任务栏遮挡的窗口在按 F1 时会不会短暂露出来
+;
+; 现象（用户描述）：一个**不在前台、底部被任务栏遮住**的窗口，按 F1 的一瞬间会短暂露出
+; 被遮住的那部分，然后消失。与「应用画了文字」无关，怀疑是覆盖层出现/消失时任务栏让位
+; 或重排导致底层窗口被重绘。
+;
+; 做法：造一个洋红标记窗口，让它底部 80px 落在任务栏后面；F1 前后逐帧采样任务栏条带里
+; 的洋红像素数。>0 说明任务栏那一刻确实让开了（露出标记窗）。
+; ⚠️ 这是**诊断项**，不是门禁：沙箱桌面/任务栏行为与真实机不同，没复现不代表没问题。
+; ------------------------------------------------------------------
+TestTaskbarReveal() {
+    MonitorGet(1, &ml, &mt, &mr, &mb)
+    MonitorGetWorkArea(1, &wl, &wt, &wr, &wb)
+    tbH := mb - wb
+    Say("D 显示器=" ml "," mt "-" mr "," mb "  工作区=" wl "," wt "-" wr "," wb "  任务栏高度=" tbH)
+    if (tbH < 8) {
+        Say("D SKIP：guest 没有可见任务栏，测不了")
+        return
+    }
+    ; 标记窗：普通（非置顶）窗口，底部 80px 会被任务栏盖住
+    mkw := 420, mkh := 260
+    mkx := Max(40, (mr - mkw) // 2)
+    mky := mb - (mkh - 80)
+    mk := Gui("-Caption +ToolWindow")
+    mk.BackColor := "FF00FF"
+    mk.Show(Format("NA x{} y{} w{} h{}", mkx, mky, mkw, mkh))
+    Sleep 400
+    base := CountMagenta(wl, wb, wr - wl, tbH)
+    Say("D 基线洋红采样=" base "（期望 0：任务栏正常盖住标记窗）")
+
+    t0 := A_TickCount
+    Send "{F1}"
+    worst := 0, worstAt := 0
+    Loop 40 {
+        c := CountMagenta(wl, wb, wr - wl, tbH)
+        if (c > worst) {
+            worst := c
+            worstAt := A_TickCount - t0
+        }
+    }
+    Say("D F1 期间洋红峰值=" worst " @" worstAt "ms（>0 表示任务栏让开、标记窗露出）")
+    ; 起手阶段之后（选区已完全铺好）再看一眼：此时若仍有洋红，说明任务栏一直让着
+    c2 := CountMagenta(wl, wb, wr - wl, tbH)
+    Say("D 选区稳定后洋红采样=" c2)
+
+    Send "{Esc}"
+    t1 := A_TickCount
+    after := 0
+    Loop 15 {
+        c := CountMagenta(wl, wb, wr - wl, tbH)
+        if (c > after)
+            after := c
+    }
+    Say("D 退出截图后洋红峰值=" after "（" (A_TickCount - t1) "ms 内）")
+    mk.Destroy()
+    Sleep 200
 }
 
 ; ==================================================================
@@ -270,7 +374,14 @@ if !btn {
         Fail("C 复制后仍残留 " snapC.Length " 个可见窗口")
 }
 
-; 6) 收尾
+; 6) 场景 D：任务栏遮挡窗口的「短暂露出」诊断（只报告，不作门禁）
+try {
+    TestTaskbarReveal()
+} catch as dErr {
+    Say("D ERROR: " dErr.Message)
+}
+
+; 7) 收尾
 try Send "{Esc}"
 Sleep 200
 if APP_PID {

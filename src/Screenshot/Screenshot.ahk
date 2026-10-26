@@ -270,6 +270,13 @@ SelectRegionToCapture() {
 
     DebugLog("Screenshot: 热键触发")
 
+    ; 输入状态指示器（中/英/A 小方块）是 AlwaysOnTop 且跟随光标：按下 F1 的瞬间它若正显示，
+    ; 会被 CAPTUREBLT 一起抓进冻结帧，并继续盖在定格画面上淡出（IND_FADE_OUT_MS ≈ 200ms）——
+    ; 用户看到的就是「一开始截图，屏幕角落快速闪一下」，而且这个小方块会被烙进截图里。
+    ; 全程抑制（引用计数，与滚动截图用同一套）→ 立即隐藏、不留淡出尾巴；结束时统一恢复。
+    ; 必须在 FreezeFrameBegin 之前抑制，否则已经进了快照。
+    SuppressIndicator(true)
+
     ; 临时启用每显示器 DPI 感知，确保 GDI+ 截图坐标正确（高 DPI / 多显示器）
     prevCtx := DllCall("SetThreadDpiAwarenessContext", "Ptr", -3, "Ptr")
     try {
@@ -381,5 +388,6 @@ SelectRegionToCapture() {
     } finally {
         FreezeFrameEnd()  ; 兜底：任何异常/提前返回路径都不留下定格窗口
         DllCall("SetThreadDpiAwarenessContext", "Ptr", prevCtx, "Ptr")
+        SuppressIndicator(false)  ; 兜底恢复指示器（任何异常/提前返回路径都要还原，计数归零才真正解除）
     }
 }
