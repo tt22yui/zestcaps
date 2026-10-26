@@ -178,6 +178,16 @@ RecycleWorkerLog(dataDir, msg) {
     try FileAppend(line, logDir "\capslock_debug.log", "UTF-8")
 }
 
+; worker 的兜底错误处理：worker 是没有界面的后台进程，未捕获错误若走默认处理会弹模态框，
+; 把清理整个卡住（跑不完 → LastRun 不写回 → 下次启动继续补清）。这里只写日志然后退出，
+; 让主进程下一轮再派发。
+RecycleWorkerFatal(err, mode) {
+    dataDir := A_Args.Length >= 2 ? A_Args[2] : "."
+    try RecycleWorkerLog(dataDir, "未捕获错误: " err.Message " @ " err.File ":" err.Line)
+    ExitApp 1
+    return true
+}
+
 ; 回收站总项数（SHQueryRecycleBinW，全驱动器）；失败返回 -1
 ; SHQUERYRBINFO { DWORD cbSize; <pad>; LONGLONG i64Size; LONGLONG i64NumItems }
 RecycleBinTotalItems() {

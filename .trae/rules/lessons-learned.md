@@ -65,6 +65,8 @@ alwaysApply: true
 - **手工推帧的探针抓不到动画中间帧：控件 Move 了，但屏幕（以及 `PrintWindow` 读的那张表面）还是旧画面**：把补间定时器摘掉（`SetTimer tw.timer, 0`，不置 `stopped`，这样手工推帧照走）、自己循环调站点 tick 再抓图，抓到的永远是「各行还在动画开始前的位置」，被搬动的那一行甚至整条不见了（`GetWindowRect` 读到的 y 明明是当前值）。原因是脚本没让出消息循环、父窗口/子控件没有重画，DWM 合成结果也没更新 —— 试过 `Sleep 25`、`RedrawWindow(hwnd, 0, 0, RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW)`（RDW_UPDATENOW 是同步重画）都**没用**。**要看观感就得让动画自己跑**（真定时器、脚本回消息循环）再抓帧：同一套站点在自然跑时抓到的中间帧是真画面（能清楚看到两行文字在同一个 32px 行带里互相压住）。⇒ 手工推帧只用来断言「位置/内容/状态」，不用来截图。
   - 另：探针往沙箱回传目录写文件的路径判断别写错 —— `if !DirExist(OutDir "\probe")` 在目录本就不存在时永远为真，会把产物悄悄写进 guest 的 `%TEMP%` 随沙箱一起销毁（拿回到的只有 stdout 里那几行）；要判的是**映射根目录**是否存在（`DirExist("C:\out")`）。
 
+- **`::` 热键在脚本加载期就注册，与自动执行段的执行顺序无关**：把主程序复用成「子命令进程」（本项目 `--recycle-clean` worker 用自身 exe 副本拉起）时，哪怕分支写在所有 `#Include` 之前、命中后立刻 `ExitApp`，`CapsLock::HandleCapsLock()` 也已经注册好了 —— 而它依赖的模块顶层初始化（`global capsBusy := false`）在 `#Include` 位置，**永远执行不到**。于是 worker 运行期间（本机回收站 11 万项，枚举要 80 秒）用户一按 CapsLock 就进 `HandleCapsLock()` 读未赋值变量，弹 `This global variable has not been assigned a value`。两条必做：① 分支第一件事 `Suspend(true)`（只挂起热键，不影响 `SetTimer` / `Run` / COM）；② `OnError(...)` 兜底 —— 无 UI 的后台进程一旦弹出模态框，整条任务就卡死（本项目表现为清理跑不完 → `LastRun` 不写回 → 下次启动继续补清）。排查线索：错误框标题是**副本 exe 名**（`zc-clean.exe`）而不是主程序名，call stack 顶帧正是那个静态热键。
+
 ## Windows 平台行为（不是本仓库的 bug）
 
 - **全屏置顶覆盖层会让 Explorer 重绘任务栏一帧，把「压在任务栏后面的窗口」短暂露出来**：现象是桌面有个窗口下边缘被任务栏压住（实测某个 Electron 窗口 `y=-9、高 1048`，底边 1039 > 任务栏顶 1030，被压 9px），按下 F1 时它“闪一下”。用 `SetWinEventHook` 抓 F1 全程（`FOREGROUND`/`SHOW`/`HIDE`/`REORDER`）后确认：**我们没激活任何窗口（`FOREGROUND` 0 次）、没有让任何第三方窗口显隐、任务栏也没有被重排（`REORDER` 0 次）**——窗口始终在原位，是任务栏那一帧没画出来才透出了它。**Windows 自带的 Win+Shift+S 在同样场景下也会闪**（日志里 `Windows.UI.Core.CoreWindow '屏幕截图'` 抢前台），所以这是系统级合成行为，别再当本仓库的 bug 追。

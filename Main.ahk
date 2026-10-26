@@ -11,6 +11,16 @@
 ; 函数体定义在 src\RecycleBin\RecycleBin.ahk（解析期已可用；worker 不依赖 Config 的全局）
 ; ==================================================================
 if (A_Args.Length >= 2 && A_Args[1] = "--recycle-clean") {
+    ; ⚠ 必须先挂起全部热键，再进清理：CapsLock:: 这类热键是**脚本解析期就注册**的，
+    ;   与自动执行段的执行顺序无关。本分支在自动执行段里提前 ExitApp，被 #Include 的
+    ;   模块顶层语句（例如 CapsLock.ahk 的 `global capsBusy := false`）从未执行过，
+    ;   于是 worker 仍持有 CapsLock 热键：用户一按就进 HandleCapsLock() → 读未赋值的
+    ;   capsBusy → 弹「This global variable has not been assigned a value」模态框，
+    ;   而这个模态框会把清理进程整个卡死（跑不完 → LastRun 不写回 → 下次启动继续补清）。
+    ;   Suspend 只挂起热键，不影响 SetTimer / Run / COM，worker 照常干活。
+    Suspend(true)
+    ; worker 是无界面的后台进程：未捕获错误只写日志退出，绝不弹模态框
+    OnError(RecycleWorkerFatal)
     RecycleCleanWorkerEntry(A_Args[2])
     ExitApp
 }
