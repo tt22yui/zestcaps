@@ -65,6 +65,14 @@ ClipOnClipboardChange(changeType) {
 ; 防抖到期：真正读一次剪贴板并入库（读失败 / 非文本静默跳过，不算异常）
 ClipCollectFromClipboard() {
     global ClipSelfWriteText
+    ; 自写抑制只在**本次采集**有效：无论本次读取成败、内容是否命中，都先把标志清掉。
+    ;   以前是「只有内容完全相等才清」，于是一次不匹配（自写后 80ms 内别的程序又改了
+    ;   剪贴板、或写剪贴板失败）就会让标志永久非空 —— 此后每次外部复制都被当成自写吞掉，
+    ;   历史静默停摆，既没提示也没有日志线索，只能靠重启自愈。
+    ;   清标志必须放在读剪贴板**之前**：读失败（剪贴板被别的进程锁着）时也要清，
+    ;   否则「无条件清」只在读成功的那半边成立。
+    pending := ClipSelfWriteText
+    ClipSelfWriteText := ""
     text := ""
     try {
         text := A_Clipboard
@@ -73,12 +81,8 @@ ClipCollectFromClipboard() {
     }
     if text = ""
         return
-    ; 自写抑制：自己写的文本不入库
-    if ClipSelfWriteText != "" {
-        if text = ClipSelfWriteText
-            ClipSelfWriteText := ""
-        return
-    }
+    if (pending != "" && text = pending)
+        return   ; 自己刚写进剪贴板的那一条，不入库
     ClipAdd(text, false)
 }
 
@@ -279,6 +283,17 @@ ClipItemCount() {
 ; ------------------------------------------------------------------
 ClipWriteClipboard(text) {
     global ClipSelfWriteText
+    ; 写失败（别的进程正持有剪贴板）必须能被看见：以前没有 try，异常被全局 OnError 吞掉，
+    ;   用户侧就是「点了某一行，浮窗一动不动、什么都没粘上」，日志里也没有记录；
+    ;   而抑制标志已经置上，还会连带让采集停摆（见 ClipCollectFromClipboard）。
+    try {
+        A_Clipboard := text
+    } catch as err {
+        ClipSelfWriteText := ""
+        DebugLog("剪贴板: 写入剪贴板失败 - " err.Message)
+        return false
+    }
+    ; 写完再置标志：失败路径不留残留
     ClipSelfWriteText := text
-    A_Clipboard := text
+    return true
 }

@@ -35,7 +35,11 @@ ClipPasteText(text) {
     global ClipPrevHwnd
     if text = ""
         return
-    ClipWriteClipboard(text)
+    ; 写不进剪贴板就别往下走：浮窗先关掉再发现没写进去，用户只会粘上一条旧内容
+    if !ClipWriteClipboard(text) {
+        TrayTip "无法写入剪贴板", "剪贴板正被其他程序占用，请稍后重试。", "IconX"
+        return
+    }
     target := ClipPrevHwnd
     ClipListClose()
     ; 目标窗口在打开浮窗后可能已经没了（被关掉 / 进程退出）：这时**不能照样发 ^v** ——
