@@ -4,25 +4,28 @@
 
 ; ------------------------------------------------------------------
 ; 移动选区拦截层与 4 条边框到当前选区（蒙版挖洞由 MaskOverlayHole 单独处理）
-; selLast：拦截层上次的 {x,y,w,h}，位置尺寸未变化时跳过操作（避免每帧移动导致边缘抖动）
+; selLast：拦截层上次的 {x,y,w,h,thick}，位置尺寸与边框宽度都没变时跳过操作（避免每帧移动导致边缘抖动）
 ; thick：本帧边框宽度（0=标准宽度，SEL_PREVIEW_BORDER=悬停预览的细线）
+; 为什么去重要带上 thick：单击窗口截图时 region 与预览期完全相同，只看坐标会跳过重绘，
+; 结果「预览细线边框」永远升不成标准边框（角标/徽标也补不出来）。
 ; ------------------------------------------------------------------
 _MoveSelectLayers(borders, selGui, region, selLast, thick := 0) {
     region.GetRegionRect(&x, &y, &w, &h)
-    if (x = selLast.x && y = selLast.y && w = selLast.w && h = selLast.h)
+    if (x = selLast.x && y = selLast.y && w = selLast.w && h = selLast.h && thick = selLast.thick)
         return  ; 选区未变化，跳过全部操作
     MoveWindowFast(selGui.Hwnd, x, y, w, h)
     BorderStripsMove(borders, x, y, w, h, thick)
-    selLast.x := x, selLast.y := y, selLast.w := w, selLast.h := h
+    selLast.x := x, selLast.y := y, selLast.w := w, selLast.h := h, selLast.thick := thick
 }
 
 ; ------------------------------------------------------------------
 ; 区域选择：返回动作字符串 "cancel"|"editor"|"copy"|"save"|"pin"
-; （"editor" 为仅点击窗口未拖出矩形时的快速截图路径，或点击标注工具后的编辑路径）
+; 两条入口共用同一流程：拖出矩形 / 单击窗口（单击时选区 = 光标下的窗口）。
+; "editor" 只由点击标注工具产生，「双击选区」产生 "copy"。
 ; initialTool：ByRef 输出参数，点击标注工具时返回预选工具名（arrow/rect/ellipse/mosaic），
-;              非工具动作或快速截图路径返回 ""（编辑器以无工具状态进入，可拖动移动图片）
+;              非工具动作返回 ""（编辑器以无工具状态进入，可拖动移动图片）
 ; initialColor：ByRef 输出参数，点击标注工具时自动选中第 1 色（红色）返回其索引；
-;               非工具动作或快速截图路径返回 0（编辑器用默认第 1 色）
+;               非工具动作返回 0（编辑器用默认第 1 色）
 ; ------------------------------------------------------------------
 SelectRegion(region, &initialTool := "", &initialColor := 0) {
     global SCREENSHOT_TIMEOUT_MS
@@ -33,7 +36,7 @@ SelectRegion(region, &initialTool := "", &initialColor := 0) {
     deadline := A_TickCount + SCREENSHOT_TIMEOUT_MS
 
     ; 重置工具栏单一真源与结果通道：防止上一会话的工具栏选中态/阶段残留误判
-    ; （EditorTool 一空 → 编辑无预选工具进入，与「仅点窗口」快速截图行为一致）
+    ; （EditorTool 一空 → 点工具进编辑时不会预选任何工具，与两条入口的初始行为一致）
     EditorResetToolbarForSelection()
 
     ; 可变状态对象（供热键与定时器闭包共享；动作结果走工具栏结果通道，见 EditorGetToolbarResult）
@@ -48,15 +51,15 @@ SelectRegion(region, &initialTool := "", &initialColor := 0) {
         if !_SelectionWaitDrag(state, region, ovl, deadline)
             return "cancel"
 
-        ; 拖出矩形后展示动作工具栏并进入微调；仅点击窗口（未拖出矩形）时保持原快速截图行为（直接进编辑窗）
-        action := "editor"
-        if state.isDragging {
-            toolbar := SelToolbarCreate(state, region)
-            _ResetSelectionDoubleClick()  ; 进入微调前复位双击判定，避免上一会话的按下被算作本次双击
-            action := _SelectionAdjustLoop(state, region, ovl, deadline, toolbar)
-            if action = "cancel"
-                return "cancel"
-        }
+        ; 拖出矩形 / 单击窗口：两条路径统一进入选区微调，展示同一行动作工具栏。
+        ; 单击窗口 = 把光标下的窗口当成选区（region 已由悬停预览设为该窗口矩形），
+        ; 随后可点工具进编辑、点保存/钉屏/复制直接输出、或双击选区复制、拖角改大小。
+        ; 不再有一条「单击即跳进编辑器」的捷径：那条捷径做不到选区工具栏，也让双击复制无从触发。
+        toolbar := SelToolbarCreate(state, region)
+        _ResetSelectionDoubleClick()  ; 进入微调前复位双击判定，避免上一会话的按下被算作本次双击
+        action := _SelectionAdjustLoop(state, region, ovl, deadline, toolbar)
+        if action = "cancel"
+            return "cancel"
 
         ; 选区已确认：蒙版/边框保留不销毁，由后续流程接管（编辑器就地升级 / 钉屏）
         _SelectionConfirm(state, ovl, toolbar)
@@ -123,7 +126,7 @@ _SelectionCreate(region, state) {
     ;   数值也没有参考意义。
     ;   提示条是一整句话，同样会在按下热键的瞬间整块闪一下、按下鼠标立刻消失，只会干扰视线。
     ; 两者都改成「真正按下拖框之后才出现」（见 _DragUpdate），起手瞬间屏幕上不再有文字。
-    selLast := {x: sx, y: sy, w: sw, h: sh}  ; 拦截层上次位置，用于跳过无变化操作
+    selLast := {x: sx, y: sy, w: sw, h: sh, thick: SEL_PREVIEW_BORDER}  ; 拦截层上次状态（含边框宽度），用于跳过无变化操作
     MouseGetPos &tx, &ty
     state.hoverX := tx
     state.hoverY := ty
@@ -211,12 +214,20 @@ _SelectionWaitDrag(state, region, ovl, deadline) {
                 if state.isDragging {
                     MouseGetPos &tx, &ty
                     region.SetRegionByPos(tx, ty, state.dragStartX, state.dragStartY)
-                    _MoveSelectLayers(ovl.borders, ovl.selGui, region, ovl.selLast)
-                    region.GetRegionRect(&rx, &ry, &rw, &rh)
-                    MaskOverlayHole(ovl.mask, rx, ry, rw, rh)
-                    ; 松手即定稿：标准宽度边框 + 角标 + 徽标一起落到最终矩形
-                    BorderHandlesMove(SelectionHandles, rx, ry, rw, rh, HudDpi(SEL_HANDLE_SIZE))
-                    SelHudUpdate(SelectionHud, rx, ry, rw, rh)
+                }
+                ; 松手即定稿：标准宽度边框 + 角标 + 徽标一起落到最终矩形。
+                ; 单击窗口（没拖、region 已是光标下窗口的矩形）也走这里 —— 预览阶段的细线边框要升级成
+                ; 标准边框并补出角标/徽标，否则两条路径进入微调时的选区外观不一致（单击那条只有细线）。
+                _MoveSelectLayers(ovl.borders, ovl.selGui, region, ovl.selLast)
+                region.GetRegionRect(&rx, &ry, &rw, &rh)
+                MaskOverlayHole(ovl.mask, rx, ry, rw, rh)
+                BorderHandlesMove(SelectionHandles, rx, ry, rw, rh, HudDpi(SEL_HANDLE_SIZE))
+                SelHudUpdate(SelectionHud, rx, ry, rw, rh)
+                ; 首次使用提示条：拖框路径在 _DragUpdate 里已显示过（hintShown 挡住重复），
+                ; 单击窗口路径没有拖动过程，只能在这里补上 —— 否则用户不知道「双击可复制」。
+                if IsObject(SelectionHud) && !SelectionHud.hintShown {
+                    SelectionHud.hintShown := true
+                    SelHudHintShow(SelectionHud, rx + rw // 2, ry + rh // 2)
                 }
                 return !state.canceled
             }

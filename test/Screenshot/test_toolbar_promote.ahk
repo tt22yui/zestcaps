@@ -4,6 +4,8 @@
 ;   - ToolbarToolClick 阶段分发：选区 phase = 写真源+置第1色+写 Result="editor"；编辑 phase = 仅切工具不改色
 ;   - ToolbarOutputClick 阶段分发：选区 phase 写 Result 通道（save/pin/copy）
 ;   - EditorPromoteSelectionToolbar：补建 row2、切阶段 editor、复用得编辑窗 DPI、沿用既有 row1 引用（不重建）
+;   - 第 7 槽位：构建期按 phase 起步（selection=滚动截图、撤销隐藏），promote 后换成撤销；
+;     快捷路径（单击窗口截图，dpiFrom=编辑窗）同样从 selection 起步，两条入口构建结果一致
 ;
 ; 按 Main.ahk 真实加载顺序加载（Config → DebugLog → Screenshot，Editor/ToolbarUI/Overlay 由 Screenshot 链式 Include）。
 ; 普通非分层 Gui 窗口在 headless 环境可用，故直接驱动构建/分发函数做状态机验证；不驱动完整截图流程。
@@ -86,6 +88,9 @@ Check(ToolbarHoverActive = 0, "keep=false 销毁后清空 ToolbarHoverActive")
 ; ---- 分支二：_DestroyOverlays keepToolbar=true（编辑器接管选区工具栏：跨阶段持久保留）----
 t2 := ScreenToolbarCreateRow1(0)
 Check(IsObject(t2) && t2 = EditorToolbar, "重建 row1 成功")
+; 第 7 槽位的构建期归属由 phase 决定（不再按 dpiFrom 推断）：从 selection 起步时=滚动截图
+Check(IsObject(EditorScrollButton) && EditorScrollButton.Visible, "选区阶段第7槽位显示滚动截图")
+Check(IsObject(EditorUndoButton) && !EditorUndoButton.Visible, "选区阶段撤销按钮隐藏")
 hs2 := ToolbarHoverActive
 _DestroyOverlays(0, 0, 0, t2, true)
 Check(EditorToolbar = t2, "keep=true 保留 row1 引用 (编辑器接管)")
@@ -109,6 +114,9 @@ Check(IsObject(EditorColorToolbar), "promote 补建 row2")
 Check(ToolbarPhase = "editor", "promote 切换 phase=editor")
 Check(EditorToolbar = preTb && IsObject(EditorToolbar), "promote 复用既有 row1 引用（不重建）")
 Check(IsObject(EditorToolbar.HoverState) && EditorToolbar.HoverState = hs2, "promote 沿用 row1 悬停态")
+; 第 7 槽位交接：滚动截图撤离、撤销接管（两条入口同一套 promote，单击窗口路径也走这里）
+Check(EditorScrollButton = 0, "promote 后滚动截图入口撤离（引用清空）")
+Check(IsObject(EditorUndoButton) && EditorUndoButton.Visible, "promote 后第7槽位换成撤销并可见")
 
 ; ---- ToolbarToolClick 编辑 phase：仅切工具，不改色/不写结果（颜色/线宽独立）----
 EditorColorIdx := 3             ; 模拟编辑阶段用户已自定义颜色
@@ -122,6 +130,22 @@ Check(ScreenToolbarResult = "copy", "编辑 phase 工具点击不写结果通道
 ToolbarPhase := "editor"
 ScreenToolbarResult := ""
 Check(ScreenToolbarResult = "", "编辑 phase 输出按钮不写结果通道（转发编辑器动作，测试环境不触发）")
+
+; ---- 快捷路径（单击窗口截图）等价性：dpiFrom 传编辑窗但槽位仍从 selection 起步 ----
+; 这是本次改动的护栏：旧实现按 dpiFrom>0 直接把第 7 槽位落在「撤销可见」的终态，
+; 于是单击窗口截图的工具栏与拖框路径长相不同。这里断言两条路径的构建结果一致。
+_Cleanup()
+gEd := Gui("+AlwaysOnTop")
+gEd.Show("NA x40 y40 w200 h160")
+EditorHwnd := gEd.Hwnd
+t3 := ScreenToolbarCreateRow1(EditorHwnd)
+Check(IsObject(t3) && IsObject(EditorScrollButton) && EditorScrollButton.Visible
+    , "快捷路径建 row1：第7槽位仍是滚动截图")
+Check(IsObject(EditorUndoButton) && !EditorUndoButton.Visible, "快捷路径建 row1：撤销仍隐藏")
+EditorPromoteSelectionToolbar()
+Check(IsObject(EditorColorToolbar), "快捷路径 promote 补建 row2")
+Check(EditorScrollButton = 0 && IsObject(EditorUndoButton) && EditorUndoButton.Visible
+    , "快捷路径 promote 后同样换成撤销")
 
 _Cleanup()
 FileAppend "DONE failCount=" failCount "`n", resultFile

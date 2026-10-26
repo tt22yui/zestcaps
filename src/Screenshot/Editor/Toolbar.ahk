@@ -14,26 +14,34 @@ TOOLBAR_TRANS_FRAMES := 10
 TOOLBAR_TRANS_MS     := 15
 
 ; ------------------------------------------------------------------
-; 悬浮工具栏（置于编辑窗下方）
+; 悬浮工具栏：快捷路径（单击窗口截图）进入编辑时的构建入口
 ; ------------------------------------------------------------------
-EditorCreateToolbar() {
-    global EditorHwnd, ToolbarPhase
-    ; 快捷路径（无选区工具栏 promote）进入编辑：全量构建两行，复用编辑窗 DPI
+; 快捷路径（单击窗口截图，无选区微调阶段）进入编辑：row1 走与拖框路径完全相同的两段式
+;   第一段：按「选区阶段」建 row1（第 7 槽位 = 滚动截图，撤销隐藏）
+;   第二段：EditorPromoteSelectionToolbar 补 row2、切阶段、播过渡动画，并顺手把槽位换成撤销
+; 为什么不再一次建两行：那样第 7 槽位会直接落在「撤销可见」的终态，同一个按钮在两条路径下
+; 长相不同，且单击窗口后彻底失去滚动截图入口。
+; region：选区矩形，仅用于给过渡动画一个「从选区下方滑向编辑窗」的起点（可省略）。
+EditorCreateToolbar(region := 0) {
+    global EditorHwnd, EditorToolbar, ToolbarPhase
     if EditorToolbar
         return  ; 已被选区 promote，不该走全量（防御）
-    SetToolbarDpiScale(EditorHwnd)
+    ; dpiFrom 传编辑窗：它此刻已显示、DPI 有效，避开「临时 Show 到鼠标位置读 DPI」那条分支
+    ; ——那条分支会闪一个 10x10 的窗口，而这里编辑窗已经显示，闪现正好压在图片上。
     ScreenToolbarCreateRow1(EditorHwnd)
-    ScreenToolbarCreateRow2()
-    ToolbarPhase := "editor"
-    ShowToolbarRows()
+    ToolbarPhase := "selection"
+    EditorPromoteSelectionToolbar(region)
 }
 
 ; ------------------------------------------------------------------
 ; 构建工具栏第一行（工具 + 保存/钉屏/复制）：选区与编辑共用同一行、跨阶段持久
 ; dpiFrom > 0：复用该已显示窗口 DPI（编辑窗路径）；否则按选区写法临时显示读鼠标所在屏 DPI
+; phase：构建时第 7 槽位显示谁 —— "selection"=滚动截图（默认）/ "editor"=撤销。
+;        进入编辑统一由 EditorPromoteSelectionToolbar → EditorHideScrollButton 完成切换，
+;        所以「拖框」与「单击窗口」两条入口都从 selection 起步，槽位切换时机与最终长相一致。
 ; 幂等：已存在则直接返回，避免同一控件二次 OnEvent 注册（AHK v2 二次注册是追加 handler）
 ; ------------------------------------------------------------------
-ScreenToolbarCreateRow1(dpiFrom := 0) {
+ScreenToolbarCreateRow1(dpiFrom := 0, phase := "selection") {
     global EditorToolbar, EditorToolbarW, EditorToolbarH
     global EditorToolButtons
     global EditorScrollButton, EditorUndoButton
@@ -99,9 +107,12 @@ ScreenToolbarCreateRow1(dpiFrom := 0) {
     tb.HoverState.AddIcon(tb, Chr(0xE840), "Segoe MDL2 Assets", ToolbarOutputClick.Bind("pin"), "钉屏")  ; 实心图钉 PinnedFill
     tb.HoverState.AddIcon(tb, Chr(0xE8C8), "Segoe MDL2 Assets", ToolbarOutputClick.Bind("copy"), "复制")
     ; 撤销按钮：最后建、走显式坐标，精确压在滚动截图的槽位上（不推进布局宽度）
+    ; 显示谁由 phase 决定，不再按 dpiFrom 推断 —— 否则「单击窗口直接进编辑」会把这枚按钮
+    ; 直接落在终态（撤销可见），与拖框路径「滚动截图 → 撤销」的切换过程不一致。
+    editorPhase := (phase = "editor")
     EditorUndoButton := tb.HoverState.AddIconAt(tb, Chr(0xE7A7), "Segoe MDL2 Assets", EditorUndo, "撤销", slotX, slotY)
-    EditorUndoButton.Visible := (dpiFrom > 0)  ; 直接进编辑（无选区阶段）时，槽位本来就该显示撤销
-    if (dpiFrom > 0)
+    EditorUndoButton.Visible := editorPhase
+    if editorPhase
         EditorScrollButton.Visible := false
 
     ; 工具按钮的选中底条（2px 强调色）：浅色板下「选中填色」与按钮底只有 ~1.15:1，仅靠填色认不出选中。
@@ -187,25 +198,9 @@ ScreenToolbarCreateRow2() {
 }
 
 ; ------------------------------------------------------------------
-; 显示已构建的工具栏行并定位到编辑窗下方、淡入（row1 可单独存在，row2 存在则一并显示）
-; ------------------------------------------------------------------
-ShowToolbarRows() {
-    global EditorToolbar, EditorColorToolbar
-    EditorRepositionToolbar()
-    ; 两行同时显示时，提示条改弹在按钮上方（否则会压住下面的颜色行）
-    if IsObject(EditorToolbar.HoverState)
-        EditorToolbar.HoverState.tipAbove := IsObject(EditorColorToolbar)
-    EditorToolbar.Show("NA")
-    if EditorColorToolbar
-        EditorColorToolbar.Show("NA")
-    ToolbarFadeIn(EditorToolbar.Hwnd)
-    if EditorColorToolbar
-        ToolbarFadeIn(EditorColorToolbar.Hwnd)
-}
-
-; ------------------------------------------------------------------
 ; 选区 → 编辑「完整过渡动画」：row1 保持不透明、平滑移动到编辑窗锚点第一行（不重淡入，
 ; 消除「重淡入闪白」）；row2 从 row1 下缘向下展开 + 淡入，衔接两种模式更丝滑
+; 两条入口（拖框 / 单击窗口截图）都走这里，不再有「全量建两行后直接淡入」的分支
 ; ------------------------------------------------------------------
 ShowToolbarRowsAnimated() {
     global EditorToolbar, EditorToolbarW, EditorToolbarH
@@ -227,6 +222,10 @@ ShowToolbarRowsAnimated() {
     EditorColorToolbar.GetPos(&cx, &cy)      ; row2 目标（第二行）
     ; 回滚到动画起点：row1 回原位；row2 用**自己的居中 X(cx)**、紧贴 row1 下缘且先全透明（从贴合处向下展开）
     ; 注意：row2 与 row1 宽度不同，不能复用 row1 的 X(fx)，否则动画落地后颜色行会偏左、两行中心不对齐
+    ; 兜底：row1 仍在离屏测量位置（-32000，说明没有选区锚点可摆，如独立调用）时用最终位置作起点，
+    ; 否则工具栏会横跨整个屏幕「飞入」——那种位移不是过渡，是事故。
+    if (sx < -10000)
+        sx := fx, sy := fy
     EditorToolbar.Move(sx, sy)
     r2StartY := fy + EditorToolbarH
     EditorColorToolbar.Move(cx, r2StartY)
@@ -298,13 +297,34 @@ _ToolbarTransitionStop() {
 
 ; 选区 → 编辑过渡：row1 已在选区阶段持久存在，这里只补行2、切阶段、把锚点从「选区矩形」
 ; 重锚到「编辑窗」并播完整过渡动画（row1 平滑归位 + row2 展开淡入）
-EditorPromoteSelectionToolbar() {
+; 两条入口共用：拖框路径（row1 早已显示在选区下方）+ 单击窗口路径（row1 刚建好、仍在离屏）
+; region：选区矩形，仅用于把「刚建好的 row1」预摆到选区下方当动画起点（可省略）
+EditorPromoteSelectionToolbar(region := 0) {
     global EditorHwnd, ToolbarPhase
     SetToolbarDpiScale(EditorHwnd)  ; row2 与编辑窗同屏，复用其 DPI
+    _ToolbarStageRow1UnderRegion(region)  ; 动画起点：row1 先站到选区下方（拖框路径已在位则跳过）
     EditorHideScrollButton()        ; 编辑阶段去除「滚动截图」入口（最右按钮，隐藏后收缩工具栏即可）
     ScreenToolbarCreateRow2()
     ToolbarPhase := "editor"
     ShowToolbarRowsAnimated()
+}
+
+; 把 row1 预摆到「选区正下方」——与拖框路径 row1 在选区阶段的停留位置一致，作为过渡动画起点。
+; 只在 row1 还停在离屏测量位置（x=-32000）时才摆：拖框路径的 row1 早就显示在选区下方，
+; 重摆是多余的窗口移动（会多一次 Move 消息）。定位异常不外抛：起点不对顶多动画落点偏移，
+; 不能因此把整个编辑器初始化搞挂。
+_ToolbarStageRow1UnderRegion(region) {
+    global EditorToolbar, EditorToolbarW, EditorToolbarH
+    try {
+        if !IsObject(EditorToolbar) || !region
+            return
+        EditorToolbar.GetPos(&sx, &sy)
+        if (sx > -30000)
+            return
+        region.GetRegionRect(&rl, &rt, &rw, &rh)
+        ToolbarPlaceUnder([{hb: EditorToolbar, w: EditorToolbarW, h: EditorToolbarH}]
+            , {l: rl, t: rt, r: rl + rw, b: rt + rh})
+    }
 }
 
 ; ------------------------------------------------------------------

@@ -168,12 +168,12 @@ ShowEditor(pBitmap, region := 0, leftoverCleanup := 0, initialTool := "", initia
         if leftoverCleanup
             leftoverCleanup()
 
-        ; 悬浮工具栏：选区已 promote（row1 持久）则补行2并锚到编辑窗，过渡无跳动；
-        ; 否则（快速截图无选区工具栏）全量构建两行
+        ; 悬浮工具栏：两条入口走同一套两段式（先按选区阶段建 row1，再 promote 补 row2 + 过渡动画）。
+        ; region 只用于给过渡动画一个「从选区下方滑向编辑窗」的起点，不参与工具栏内容决策。
         if EditorToolbar
-            EditorPromoteSelectionToolbar()
+            EditorPromoteSelectionToolbar(region)
         else
-            EditorCreateToolbar()
+            EditorCreateToolbar(region)
         EditorToolbarRefresh()
         ; 覆盖层就绪后才注册 WM_SIZE 同步（编辑器可从任务栏最小化，见 EditorSizeChanged）；
         ; 提前注册会被初始化期间的 WM_SIZE 触发，导致覆盖层在定位完成前提前显现
