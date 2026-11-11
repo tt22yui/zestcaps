@@ -2,7 +2,7 @@
 
 > **[简体中文](README.md) | English**
 
-> v0.4.9 — [AGPL-3.0](LICENSE)
+> v0.4.10 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -122,6 +122,7 @@ src\
 │   └── Splash.ahk      Startup splash animation (GDI+ layered window, pure code)
 ├── Indicator\
 │   ├── IME.ahk         Input method Chinese/English state detection (WM_IME_CONTROL)
+│   ├── Visual.ahk      Pure logic: label/color pick by CapsLock & CN/EN state (unit-testable)
 │   └── Indicator.ahk   Input state indicator (GUI, cursor-following, flicker-proof cache)
 ├── InputSwitch\
 │   ├── CapsLock.ahk    CapsLock behavior (short/long press dispatch, modifier release)

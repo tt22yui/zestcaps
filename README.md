@@ -2,7 +2,7 @@
 
 > **简体中文 | [English](README.en.md)**
 
-> v0.4.9 — [AGPL-3.0](LICENSE)
+> v0.4.10 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -132,6 +132,7 @@ src\
 │   └── Splash.ahk      启动闪屏动画（GDI+ 分层窗口，纯代码绘制）
 ├── Indicator\
 │   ├── IME.ahk         输入法中/英文状态检测（WM_IME_CONTROL）
+│   ├── Visual.ahk      纯逻辑：按 CapsLock / 中英状态选标签与配色（便于单测）
 │   └── Indicator.ahk   输入状态指示器（GUI、跟随鼠标、防闪烁缓存）
 ├── InputSwitch\
 │   ├── CapsLock.ahk    CapsLock 键行为实现（短按/长按分发、修饰键释放）
