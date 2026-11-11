@@ -92,11 +92,9 @@ EditorDrawAnnotation(G, ann, s) {
     w := Max(1, ann.penWidth * s)
     switch ann.type {
         case "arrow":
-            ; 箭头整体尺寸倍数（EDIT_ARROW_SCALE，默认 1.0 = 杆宽与矩形/椭圆/画笔一致；头长/翼宽/圆角同样按它等比缩放）
-            aw := w * EDIT_ARROW_SCALE
-            pPen := Gdip_CreatePen(ann.color, aw)
-            EditorDrawArrow(G, pPen, ann.x1 * s, ann.y1 * s, ann.x2 * s, ann.y2 * s, aw, ann.color)
-            Gdip_DeletePen(pPen)
+            ; 箭头整体尺寸倍数（EDIT_ARROW_SCALE，默认 1.0 = 箭颈宽与矩形/椭圆/画笔一致；杆/头所有尺寸都按它等比缩放）
+            ; 箭头是实心多边形（不走 Pen），所以这里不再建画笔
+            EditorDrawArrow(G, ann.x1 * s, ann.y1 * s, ann.x2 * s, ann.y2 * s, w * EDIT_ARROW_SCALE, ann.color)
         case "rect":
             pPen := Gdip_CreatePen(ann.color, w)
             Gdip_DrawRectangle(G, pPen, Min(ann.x1, ann.x2) * s, Min(ann.y1, ann.y2) * s, Abs(ann.x2 - ann.x1) * s, Abs(ann.y2 - ann.y1) * s)
@@ -186,50 +184,88 @@ EditorTextDraw(G, text, x, y, fontSize, color, fontFamily) {
     }
 }
 
-; 箭头：ShareX Modern 画法 —— 圆头箭杆 + 实心宽翼箭头（对照 ShareX.ImageEditor 的
-; ComputeArrowPoints / CreateModernArrowGeometry：headSize = 2×箭头线宽，头长 = headSize×2.5，
-; 翼半宽 = headSize×1.5×tan(π/5.14)）。头部是一块实心三角形、三个角按 EDIT_ARROW_HEAD_ROUND 圆化，
-; 不再用「描边翼线 + 尖端圆点」拼接，也就没有接缝鼓包。
-; 箭头线宽 penW = 线宽档位 × EDIT_ARROW_SCALE（见 EditorDrawAnnotation，默认 1.0），头长/翼宽/圆角/杆宽都基于它等比缩放；
-; 短箭头按 EDIT_ARROW_HEAD_MAX_RATIO 等比缩小整个头部，避免头比杆长。
-EditorDrawArrow(G, pPen, x1, y1, x2, y2, penW, color) {
-    global EDIT_ARROW_HEAD_LEN, EDIT_ARROW_HEAD_WING, EDIT_ARROW_HEAD_MAX_RATIO, EDIT_ARROW_HEAD_ROUND
-    DllCall("gdiplus\GdipSetPenStartCap", "ptr", pPen, "int", 2)  ; LineCapRound 圆头
-    DllCall("gdiplus\GdipSetPenEndCap", "ptr", pPen, "int", 2)
+; 箭头：渐细实心杆 + 紧凑三角头 —— 整支箭头是**一条闭合多边形一次填充**
+; 形制（对齐参照图量出来的）：尾端细圆头 → 向箭颈逐渐变粗 → 头部是一块几乎是等腰三角的实心块，
+; 后缘近乎垂直于杆（只带 2px 级后掠），尖端是钝头（半径 ~0.3×线宽），翼尖只擦一下圆角。
+; 为什么不做「杆 + 头」两笔：两笔同一颜色的拼接在窄线宽/锐角处会露出抗锯齿接缝与鼓包，
+; 而单条轮廓天然没有内部边界，圆角也能连续过渡。
+; 顶点顺序：尖端 → 翼尖(+法向) → 箭颈(+法向) → 尾端半圆 → 箭颈(-法向) → 翼尖(-法向) → 闭合
+; penW = 线宽档位 × EDIT_ARROW_SCALE（见 EditorDrawAnnotation）；杆粗/头长/翼宽/圆角全部按它等比缩放。
+; 短箭头按 EDIT_ARROW_HEAD_MAX_RATIO 等比缩小整颗头，避免头比杆长。
+EditorDrawArrow(G, x1, y1, x2, y2, penW, color) {
+    global EDIT_ARROW_HEAD_LEN, EDIT_ARROW_HEAD_WING, EDIT_ARROW_HEAD_MAX_RATIO
+    global EDIT_ARROW_HEAD_ROUND, EDIT_ARROW_TIP_ROUND, EDIT_ARROW_NECK
+    global EDIT_ARROW_TAIL, EDIT_ARROW_SWEEP, EDIT_ARROW_NECK_ROUND
     dx := x2 - x1, dy := y2 - y1
     len := Sqrt(dx * dx + dy * dy)
     if (len < 1)
         return
-    ux := dx / len, uy := dy / len
-    hh := penW * EDIT_ARROW_HEAD_LEN        ; 头长
-    wing := penW * EDIT_ARROW_HEAD_WING     ; 翼半宽（翼到杆轴的垂直距离）
-    r := penW * EDIT_ARROW_HEAD_ROUND       ; 头部三个角的圆角半径
-    if (hh > len * EDIT_ARROW_HEAD_MAX_RATIO) {   ; 短箭头：整个头部（含圆角）等比缩小
-        k := len * EDIT_ARROW_HEAD_MAX_RATIO / hh
-        hh *= k, wing *= k, r *= k
+    ux := dx / len, uy := dy / len        ; 杆轴单位向量（起点 → 尖端）
+    px := -uy, py := ux                   ; 杆轴法向：两翼沿它对称展开
+
+    ; ----- 尺寸（全部按线宽等比，短箭头整颗头等比缩小）-----
+    hl := penW * EDIT_ARROW_HEAD_LEN      ; 头长：尖端 → 翼尖基线
+    wing := penW * EDIT_ARROW_HEAD_WING   ; 翼半宽：翼尖到杆轴的垂直距离
+    if (hl > len * EDIT_ARROW_HEAD_MAX_RATIO) {
+        k := len * EDIT_ARROW_HEAD_MAX_RATIO / hl
+        hl *= k, wing *= k
     }
-    ; 头尖顶点：圆角会在尖端内侧"吃掉"一小段（二次贝塞尔中点内缩 = 0.5 × 半径 × cos(头尖半角)），
-    ; 把顶点沿杆向前推等量，保证圆角后的箭头尖端仍正好落在拖拽终点上
-    tLift := 0.5 * r * (hh / Sqrt(hh * hh + wing * wing))
-    tx := x2 + ux * tLift, ty := y2 + uy * tLift
-    ; 箭杆在头部内部收笔（圆头端帽被实心头部盖住，不会从尖端冒出来）
-    Gdip_DrawLine(G, pPen, x1, y1, tx - ux * hh * 0.6, ty - uy * hh * 0.6)
-    ; 头部实心三角形：两翼底角 → 尖端（底边垂直于杆，箭杆从中线接入）；
-    ; 三个角按半径 r 圆化，避免尖角发"戳"
-    px := -uy, py := ux
-    bx := tx - ux * hh, by := ty - uy * hh
-    xs := [bx + px * wing, tx, bx - px * wing]
-    ys := [by + py * wing, ty, by - py * wing]
-    head := EditorRoundPolygon(xs, ys, r)
+    ; 箭颈 = 杆最粗处。上限 wing×0.6：短箭头缩头后不能出现「杆比头还宽」的糊块
+    neckHalf := Min(penW * EDIT_ARROW_NECK, wing * 0.6)
+    ; 尾端半宽 = 箭颈 × TAIL（向尾部收细）；下限 0.9 保 ~2px 宽不至于缩成发丝，
+    ; 末尾再按 len×0.12 硬性收边：极短箭头也要给尾端半圆留出空间，不许它吃穿整根杆
+    tailHalf := Min(Max(0.9, neckHalf * EDIT_ARROW_TAIL), len * 0.12)
+    sweep := hl * EDIT_ARROW_SWEEP        ; 后掠量：箭颈比翼尖基线再往后拉的距离
+    rTip := penW * EDIT_ARROW_TIP_ROUND
+    rWing := penW * EDIT_ARROW_HEAD_ROUND
+    rNeck := Max(0.6, penW * EDIT_ARROW_NECK_ROUND)
+
+    ; ----- 尖端圆角补偿 -----
+    ; 圆弧倒角把尖端顶点沿杆往里收了 r×(1/sinθ − 1)（θ = 头尖半角）；把顶点向前推等量，
+    ; 圆角后的箭尖就正好落回拖拽终点
+    sinT := wing / Sqrt(hl * hl + wing * wing)
+    lift := rTip * (1 / sinT - 1)
+    tx := x2 + ux * lift, ty := y2 + uy * lift
+    bx := tx - ux * hl, by := ty - uy * hl                          ; 翼尖基线中心
+    nx := tx - ux * (hl + sweep), ny := ty - uy * (hl + sweep)      ; 箭颈中心
+    cx := x1 + ux * tailHalf, cy := y1 + uy * tailHalf              ; 尾端半圆圆心（贴住拖拽起点）
+
+    ; ----- 轮廓顶点 + 逐顶点圆角半径（0 = 保持原角）-----
+    xs := [], ys := [], rs := []
+    EditorArrowVertex(xs, ys, rs, tx, ty, rTip)                                  ; 尖端
+    EditorArrowVertex(xs, ys, rs, bx + px * wing, by + py * wing, rWing)         ; 翼尖 +
+    EditorArrowVertex(xs, ys, rs, nx + px * neckHalf, ny + py * neckHalf, rNeck) ; 箭颈 +
+    loop 8 {                                                                     ; 尾端半圆（+法向 → 向后 → -法向）
+        a := 3.14159265358979 * A_Index / 8
+        EditorArrowVertex(xs, ys, rs
+            , cx + px * tailHalf * Cos(a) - ux * tailHalf * Sin(a)
+            , cy + py * tailHalf * Cos(a) - uy * tailHalf * Sin(a), 0)
+    }
+    EditorArrowVertex(xs, ys, rs, nx - px * neckHalf, ny - py * neckHalf, rNeck) ; 箭颈 -
+    EditorArrowVertex(xs, ys, rs, bx - px * wing, by - py * wing, rWing)         ; 翼尖 -
+
+    pts := EditorRoundPolygon(xs, ys, rs)
     pBrush := Gdip_BrushCreateSolid(color)
-    EditorFillPolygon(G, pBrush, head.xs, head.ys)
+    EditorFillPolygon(G, pBrush, pts.xs, pts.ys)
     Gdip_DeleteBrush(pBrush)
 }
 
-; 把凸多边形的每个角按半径 r 圆化，返回 {xs, ys}
-; 做法：在该角的两条邻边上各退让 c 取两点，用二次贝塞尔（控制点 = 原顶点）近似圆弧，再采样成折线；
-; c 不超过相邻边长的一半，保证圆角不会互相吃掉（尖角多边形也能安全退化）
+; 箭头轮廓追加一个顶点（坐标 + 该顶点圆角半径），xs/ys/rs 为并行数组
+EditorArrowVertex(xs, ys, rs, x, y, r) {
+    xs.Push(x), ys.Push(y), rs.Push(r)
+}
+
+; 把多边形的每个角按给定半径做**真圆弧**倒角，返回 {xs, ys}
+; r 可为标量（所有角同一半径）或与顶点等长的数组（该顶点 <= 0 表示保持原角）
+; 做法：由两条邻边方向夹角 φ 求切点退让距离 c = r / tan(φ/2)，圆心落在角平分线上、距顶点 r / sin(φ/2)，
+; 再沿圆弧从入边切点采样到出边切点。
+; 凸角与凹角（如箭头箭颈）共用同一套公式：平分线一律取「出边方向 − 入边方向」，凸角时它指向材料内侧
+; （圆心在里、把角削圆），凹角时它指向缺口（圆心在缺口里、把内角填圆）——两种情况都对，不必判凹凸。
+; 为什么不用二次贝塞尔近似：贝塞尔的中点只到顶点与相邻点中点的一半，粗线宽/锐角下圆角会明显被"压扁"
+; （箭头尖端尤其明显：真圆弧要把顶点往里收 r×(1/sinθ−1)，贝塞尔只收 r×0.5×cosθ，差好几倍）。
+; c 不超过相邻边长的 45%，圆角便不会互相吃掉；退让被截断时半径同比缩小，仍保持与两边相切。
 EditorRoundPolygon(inXs, inYs, r) {
+    perVertex := IsObject(r)
     n := inXs.Length
     xs := [], ys := []
     loop n {
@@ -237,24 +273,47 @@ EditorRoundPolygon(inXs, inYs, r) {
         p := (i = 1) ? n : i - 1
         q := (i = n) ? 1 : i + 1
         vx := inXs[i], vy := inYs[i]
-        d1x := inXs[p] - vx, d1y := inYs[p] - vy      ; 指向前一顶点的边向量
-        d2x := inXs[q] - vx, d2y := inYs[q] - vy      ; 指向后一顶点的边向量
-        l1 := Sqrt(d1x * d1x + d1y * d1y), l2 := Sqrt(d2x * d2x + d2y * d2y)
-        if (l1 < 0.001 || l2 < 0.001) {
+        rr := perVertex ? r[i] : r
+        e1x := vx - inXs[p], e1y := vy - inYs[p]      ; 入边方向（P → V）
+        e2x := inXs[q] - vx, e2y := inYs[q] - vy      ; 出边方向（V → Q）
+        l1 := Sqrt(e1x * e1x + e1y * e1y), l2 := Sqrt(e2x * e2x + e2y * e2y)
+        if (rr <= 0 || l1 < 0.001 || l2 < 0.001) {
             xs.Push(vx), ys.Push(vy)
             continue
         }
-        c := Min(r, l1 * 0.45, l2 * 0.45)
-        ax := vx + d1x / l1 * c, ay := vy + d1y / l1 * c   ; 入边退让点
-        ex := vx + d2x / l2 * c, ey := vy + d2y / l2 * c   ; 出边退让点
-        xs.Push(ax), ys.Push(ay)
-        loop 5 {                                            ; 二次贝塞尔 A →（控制 V）→ E 采样
-            t := A_Index / 6
-            mt := 1 - t
-            xs.Push(mt * mt * ax + 2 * mt * t * vx + t * t * ex)
-            ys.Push(mt * mt * ay + 2 * mt * t * vy + t * t * ey)
+        e1x /= l1, e1y /= l1, e2x /= l2, e2y /= l2
+        phi := ACos(Max(-1, Min(1, e1x * e2x + e1y * e2y)))   ; 两条边方向的夹角（0..π）
+        bx := e2x - e1x, by := e2y - e1y                      ; 角平分线：指向材料内侧（凸角即凹进去的方向）
+        bl := Sqrt(bx * bx + by * by)
+        if (phi < 0.08 || bl < 0.001) {                       ; 近乎共线：保留原顶点
+            xs.Push(vx), ys.Push(vy)
+            continue
         }
-        xs.Push(ex), ys.Push(ey)
+        bx /= bl, by /= bl
+        c := Min(rr / Tan(phi / 2), l1 * 0.45, l2 * 0.45)     ; 切点退让距离
+        rEff := c * Tan(phi / 2)                              ; 退让被截断时半径同比收缩
+        h := rEff / Sin(phi / 2)                              ; 顶点 → 圆心
+        ; 圆心一律落在「e2−e1」这条平分线上：
+        ;   凸角 → 圆心在材料内侧，圆弧把角削圆；
+        ;   凹角（如箭颈）→ 同一方向指向缺口，圆心就在缺口里，圆弧把内角填圆。
+        ; 两种情况同一公式，不必判凹凸
+        ccx := vx + bx * h, ccy := vy + by * h
+        ax := vx - e1x * c, ay := vy - e1y * c                ; 入边切点
+        ex := vx + e2x * c, ey := vy + e2y * c                ; 出边切点
+        ; 弧长从切点 A 转到切点 E：用单位向量 + 叉积定转向（AHK v2 没有 ATan2，
+        ; 这样就不必算角度绝对值，直接在圆上逐步旋转采样）
+        uax := (ax - ccx) / rEff, uay := (ay - ccy) / rEff
+        uex := (ex - ccx) / rEff, uey := (ey - ccy) / rEff
+        d := ACos(Max(-1, Min(1, uax * uex + uay * uey)))
+        if (uax * uey - uay * uex < 0)
+            d := -d
+        steps := Max(3, Min(24, Ceil(Abs(d) * rEff / 1.5)))   ; 弧长约 1.5px 一段
+        loop steps + 1 {
+            th := d * (A_Index - 1) / steps
+            ct2 := Cos(th), st2 := Sin(th)
+            xs.Push(ccx + rEff * (uax * ct2 - uay * st2))
+            ys.Push(ccy + rEff * (uax * st2 + uay * ct2))
+        }
     }
     return { xs: xs, ys: ys }
 }
