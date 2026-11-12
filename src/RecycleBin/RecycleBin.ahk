@@ -189,11 +189,13 @@ RecycleCleanWorkerEntry(dataDir) {
 
 ; worker 自己的日志：不能复用 DebugLog（它依赖 Config 的全局），但写同一个文件便于排查
 RecycleWorkerLog(dataDir, msg) {
-    logDir := dataDir "\Log"
-    if !DirExist(logDir)
-        try DirCreate(logDir)
+    ; 局部名不能叫 logDir：DebugLog.ahk 顶层 SplitPath 已产生全局 logDir，
+    ; 同名会被 #Warn LocalSameAsGlobal 判告警，挡住 CI 的「零告警」全链路门禁
+    outDir := dataDir "\Log"
+    if !DirExist(outDir)
+        try DirCreate(outDir)
     line := "[" FormatTime(, "yyyy-MM-dd HH:mm:ss") "." SubStr("000" A_MSec, -3) "] 回收站[worker]: " msg "`n"
-    try FileAppend(line, logDir "\capslock_debug.log", "UTF-8")
+    try FileAppend(line, outDir "\capslock_debug.log", "UTF-8")
 }
 
 ; 回收站模块统一的日志出口：worker 进程里 Config.ahk 的顶层赋值从未执行过
