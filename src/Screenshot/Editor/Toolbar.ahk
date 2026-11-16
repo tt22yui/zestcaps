@@ -78,20 +78,19 @@ ScreenToolbarCreateRow1(dpiFrom := 0, phase := "selection") {
 
     ; 工具按钮区（PixPin 风格：矩形 / 箭头 / 椭圆 / 文本 / 马赛克 / 画笔，选中态由 EditorToolbarRefresh 刷新）
     ; 点击行为由 ToolbarPhase 分流：选区阶段=选工具+自动选第1色+进入编辑；编辑阶段=仅切工具
-    ; 字形选择（逐个在 125% 下实机比对过，Segoe MDL2 Assets 没有「T」和「画笔」的直译字形）：
-    ;   E739 方框 / E72A 箭头 / EA3A 圆环 / ECA5 马赛克格 / E70F 铅笔（=画笔）
-    ;   文本没有可用字形（E8D2 是 FontSize，渲染成「AA」，又宽又像字号设置）→ 用 Segoe UI Semibold
-    ;   直接排一个大写 T，与其它字形光学尺寸一致、语义零歧义。
-    ; 统一字体族（除 T 外）：同一字体下各字形共用固定字宽与一致字面高度，天然对齐；
-    ; 此前的几何字形（Segoe UI Symbol，▭→◯▦✎）字面大小/基线不一，与输出组图标混排时「大小不一、不齐」。
-    tools := [[Chr(0xE739), "rect", "矩形", "Segoe MDL2 Assets", 15], [Chr(0xE72A), "arrow", "箭头", "Segoe MDL2 Assets", 15], [Chr(0xEA3A), "ellipse", "椭圆", "Segoe MDL2 Assets", 15], ["T", "text", "文本", "Segoe UI Semibold", 16], [Chr(0xECA5), "mosaic", "马赛克", "Segoe MDL2 Assets", 15], [Chr(0xE70F), "brush", "画笔", "Segoe MDL2 Assets", 15]]
+    ; 图标改为**自绘矢量图标**（Common\VectorIcon.ahk）。为什么从这一组开始换：它们正是图标字体
+    ; 最将就的地方 —— 几何字形各自字面大小/基线不一（旧实现用 Segoe UI Symbol 时混排歪斜），
+    ; 「文本 T」MDL2 没有直译字形、只能拿 Segoe UI Semibold 顶替，「画笔」也只能借铅笔 E70F；
+    ; 而矢量图标能逐笔画调线宽/透明度、按 DPI 精确缩放，18px 下比 15pt 字形更挺。
+    ; 系统动作类（保存/钉屏/复制/撤销/滚动）继续用 Segoe MDL2 Assets：那些字形本身设计得好。
+    tools := [["rect", "矩形"], ["arrow", "箭头"], ["ellipse", "椭圆"], ["text", "文本"], ["mosaic", "马赛克"], ["brush", "画笔"]]
     ; 选中底条延后统一创建：AddSelBar 会新建控件，若插在按钮链中间，后续 "x+m" 会以底条为基准
     ; 定位（底条在按钮右下角），整排按钮会被逐个错开。
     barHosts := []
     for t in tools {
-        c := tb.HoverState.AddIcon(tb, t[1], t[4], ToolbarToolClick.Bind(t[2]), t[3], t[5])
-        barHosts.Push([c, t[2]])
-        EditorToolButtons[t[2]] := c
+        c := tb.HoverState.AddVectorIcon(tb, t[1], ToolbarToolClick.Bind(t[1]), t[2])
+        barHosts.Push([c, t[1]])
+        EditorToolButtons[t[1]] := c
     }
 
     ; 分隔线 + 输出按钮：保存 / 钉屏 / 复制（复制最右），点击行为由 ToolbarPhase 分流

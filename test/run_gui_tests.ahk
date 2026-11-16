@@ -27,6 +27,7 @@ tests := [
     "Screenshot\test_toolbar_dpi.ahk",
     "Screenshot\test_toolbar_promote.ahk",
     "Screenshot\test_toolbar_hover.ahk",
+    "Screenshot\test_toolbar_vector_icon.ahk",     ; 自绘矢量图标真的画出来了（像素回读）
     "Screenshot\test_editor_toolbar_zorder.ahk",   ; 编辑阶段两行工具栏不被编辑窗盖住
     "Screenshot\test_scroll_toolbar.ahk",
     "Screenshot\test_scroll_flow.ahk",

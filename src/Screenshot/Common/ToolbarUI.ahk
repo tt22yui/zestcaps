@@ -8,6 +8,7 @@
 
 #Include "..\..\Common\Monitor.ahk"
 #Include "..\..\Common\UiKit.ahk"
+#Include "VectorIcon.ahk"          ; 绘制类工具的矢量图标（自绘，替代图标字体）
 
 ; ------------------------------------------------------------------
 ; 工具栏 DPI 缩放
@@ -242,6 +243,20 @@ class ToolbarHoverState {
         return c
     }
 
+    ; 创建**矢量图标**按钮（Common\VectorIcon.ahk 自绘）：尺寸、悬停/选中/禁用、点击、
+    ; 工具提示全部复用上面的同一套（控件仍是 Text，只是 WndProc 上链一层叠图标）。
+    ; name：VI_ICONS 的键；图标颜色由 Apply → VectorIconTint 同步，故这里给初始常态色。
+    ; 为什么不用 AddIcon 的画法：见 VectorIcon.ahk 文件头（字形度量/线宽/透明度都不可控）。
+    AddVectorIcon(tb, name, callback, tip := "") {
+        global EDIT_TB_BTN_BG, EDIT_TB_BTN_TEXT
+        c := tb.Add("Text", "x+m y0 w" ToolbarDpi(30) " h" ToolbarDpi(24) " Center 0x200 Background" EDIT_TB_BTN_BG " c" EDIT_TB_BTN_TEXT, "")
+        c.OnEvent("Click", callback)
+        this.btns.Push(c)
+        this.tips[c] := tip
+        VectorIconAttach(c, name, EDIT_TB_BTN_TEXT)
+        return c
+    }
+
     ; 给按钮叠一条「选中底条」（2px 强调色横条，置底居中，仅选中时显示）。
     ; 为什么需要：浅色板选中填色(D5E2FF)与按钮底(FFFFFF)只有 ~1.15:1，光靠填色认不出选中；
     ;   底条是形状信号，不依赖明度差，深浅两套板都成立（见 Common\Theme.ahk 的 accent）。
@@ -405,6 +420,9 @@ class ToolbarHoverState {
         this.SetBar(btn, sel)
         ; 禁用态（如「撤销」在没有标注时）：文字降到次要色，一眼看出点了没用
         txt := (this.disabled.Has(btn) && this.disabled[btn]) ? EDIT_TB_TEXT_DIM : EDIT_TB_BTN_TEXT
+        ; 矢量图标按钮：图标颜色跟按钮「文字色」走同一条规则（选中亮靛 / 禁用次要色 / 常态），
+        ; 不额外发明一套配色；非矢量按钮在 VectorIconTint 内部直接返回
+        VectorIconTint(btn, (sel && txt = EDIT_TB_BTN_TEXT) ? EDIT_TB_BTN_SEL_TEXT : txt)
         if sel {
             if _HoverEase.Has(btn) {
                 SetTimer _HoverEase[btn].timer, 0
