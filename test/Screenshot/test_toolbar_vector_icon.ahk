@@ -64,7 +64,7 @@ TestOnError(Thrown, Mode) {
 ; ------------------------------------------------------------------
 ; 离屏建一行工具栏（与编辑窗 row1 同款：24 高、30 宽按钮）
 ; ------------------------------------------------------------------
-names := ["rect", "arrow", "ellipse", "text", "mosaic", "brush"]
+names := ["rect", "arrow", "ellipse", "text", "mosaic", "brush", "ocr"]
 tb := Gui("-Caption +AlwaysOnTop -DPIScale ToolWindow +E0x08000000")
 tb.BackColor := "1B1E24"
 tb.SetFont("s11", "Microsoft YaHei")

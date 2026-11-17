@@ -20,6 +20,7 @@
 ; ==================================================================
 
 #Include "..\Common\Gdip_All_v2.ahk"
+#Include "..\Ocr\Ocr.ahk"             ; 文字识别（系统 Windows.Media.Ocr）
 #Include "..\Common\Anim.ahk"       ; 补间与缓动（工具栏「选区→编辑」过渡；与剪贴板浮窗形变 / 重排同一来源）
 #Include "Common\Overlay.ahk"    ; 覆盖层共享组件（全屏挖洞蒙版 + 4 条边框），选区/编辑器/钉屏三阶段复用
 #Include "Common\FreezeFrame.ahk" ; 冻结帧（按下热键先抓整屏快照，选区期间画面定格）

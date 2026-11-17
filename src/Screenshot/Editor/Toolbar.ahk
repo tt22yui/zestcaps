@@ -96,6 +96,10 @@ ScreenToolbarCreateRow1(dpiFrom := 0, phase := "selection") {
     ; 分隔线 + 输出按钮：保存 / 钉屏 / 复制（复制最右），点击行为由 ToolbarPhase 分流
     ; 系统动作类统一用 Segoe MDL2 Assets（E74E 保存 / E840 钉屏 / E8C8 复制）
     ToolbarSeparator(tb)
+    ; 文字识别：选区阶段识别选区画面，编辑阶段识别合成后的整张图（EditorRenderFull）。
+    ; 放在分隔线之后、滚动截图之前：两阶段都在，不需要像滚动/撤销那样做槽位互斥替换，
+    ; 工具栏宽度也不会在阶段切换时变化。
+    tb.HoverState.AddVectorIcon(tb, "ocr", ToolbarOcrClick, "文字识别")
     ; 第 7 槽位：选区阶段=「滚动截图」，编辑阶段=「撤销」——两枚按钮**叠在同一槽位互斥显示**。
     ; 旧实现进编辑时只把滚动按钮隐藏、槽位留空，于是分隔线到「保存」之间出现 ~42px 断档，
     ; 看起来像少了一个按钮；现在用同样宽度的「撤销」把它补上，槽宽不变 → 工具栏中心不动，
@@ -400,6 +404,39 @@ ToolbarOutputClick(action, *) {
 ToolbarScrollClick(*) {
     global ScreenToolbarResult
     ScreenToolbarResult := "scroll"
+}
+
+; ------------------------------------------------------------------
+; 文字识别按钮：选区阶段识别当前选区画面；编辑阶段识别合成后的整张图
+; 为什么两阶段都支持：按钮在 row1 里，选区→编辑只是把同一行换锚点重定位，
+;   若在编辑阶段隐藏它，工具栏宽度会变、整行左右位移；两阶段都能用既省布局功夫也更实用。
+; 识别是同步的（约 300~500ms），期间界面不响应 —— 用提示条给出「正在识别」的反馈。
+; ------------------------------------------------------------------
+ToolbarOcrClick(*) {
+    global ToolbarPhase, ScreenshotAdjustCtx, EditorHwnd, EditorWinW, EditorWinH
+    ; 进行中的文本标注先落地，否则它既不在识别结果里、又会被结果窗挡住输入框
+    if EditorTextSessionActive()
+        EditorTextCommit()
+    pBmp := 0
+    anchor := 0
+    if (ToolbarPhase = "selection") {
+        ctx := ScreenshotAdjustCtx
+        if !IsObject(ctx) || !IsObject(ctx.region) {
+            DebugLog("OCR: 选区上下文缺失，忽略本次点击")
+            return
+        }
+        ctx.region.GetRegionRect(&rx, &ry, &rw, &rh)
+        anchor := {l: rx, t: ry, r: rx + rw, b: ry + rh}
+        pBmp := CaptureRegionLive(ctx.region)
+    } else {
+        pBmp := EditorRenderFull()
+        WinGetPos(&ex, &ey, , , "ahk_id " EditorHwnd)
+        anchor := {l: ex, t: ey, r: ex + EditorWinW, b: ey + EditorWinH}
+    }
+    if !pBmp
+        return
+    try OcrRun(pBmp, anchor)
+    finally Gdip_DisposeImage(pBmp)
 }
 
 ; ------------------------------------------------------------------
