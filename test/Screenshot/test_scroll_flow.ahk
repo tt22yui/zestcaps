@@ -1,8 +1,18 @@
-; 验证滚动截图主流程 RunScrollCapture（自动滚轮 + 真实抓屏 + 稳定检测 + Esc 收尾 + 资源清理）：
-;   1) 静态区域（内容不变）：投递滚轮后画面无变化，应自动结束并返回单帧原尺寸；
-;   2) 可滚动 Edit：自动滚轮应拼出高于选区的长图，Esc 可提前结束；
-;   3) 两次流程结束后 Esc 回调复位、提示条销毁，无残留。
-; 带看门狗（10 秒强制清理并退出）；结果写 %TEMP%\_tmp_scroll_flow.txt（用完即删）
+; ==================================================================
+; GUI 回归：滚动截图主流程（手动滚动模式）
+;
+; 验证：
+;   1) 静态区域（画面始终不变）：不投递任何输入，画面静止到阈值后自动收尾，
+;      返回单帧原尺寸位图；
+;   2) 取消路径：ScreenshotEscCancel 触发后立即收尾并返回 0，不留下长图；
+;   3) 结束后 Esc 回调复位、提示条/缩略条窗口不残留。
+;
+; 只覆盖「主循环 + 收尾 + 清理」；拼接正确性由纯逻辑单测
+; test_unit_scroll.ahk（合成位图，无窗口）负责，两者分工不重叠。
+;
+; 本用例会创建可见窗口并抓屏 → 必须走 Windows Sandbox（test\sandbox\），
+; 不在用户桌面跑。看门狗 15 秒；结果写 %TEMP%\_tmp_scroll_flow.txt
+; ==================================================================
 #Requires AutoHotkey v2.0
 #SingleInstance Force
 #ErrorStdOut
@@ -18,36 +28,53 @@ if FileExist(resultFile)
 #Include "..\..\src\DebugLog\DebugLog.ahk"
 #Include "..\..\src\Screenshot\Screenshot.ahk"
 
-SetTimer(Watchdog, -10000)
-Watchdog() {
-    global ScreenshotEscCancel
-    if ScreenshotEscCancel
-        try ScreenshotEscCancel.Call()
-    _Cleanup()
-    try FileAppend "TIMEOUT 看门狗触发`n", resultFile
-    try FileAppend "TIMEOUT 看门狗触发`n", "*"   ; 同步回显到 stdout，聚合器/CI 才能看到超时原因
-    ExitApp 1
-}
-
 failCount := 0
 Check(cond, label) {
-    global failCount
+    global failCount, resultFile
     if cond
         FileAppend "PASS " label "`n", resultFile
     else {
         FileAppend "FAIL " label "`n", resultFile
         failCount++
     }
+    try FileAppend (cond ? "PASS " : "FAIL ") label "`n", "*"
 }
 
+SetTimer Watchdog, -15000
+Watchdog() {
+    global resultFile
+    _Cleanup()
+    try FileAppend "TIMEOUT 看门狗触发`n", resultFile
+    try FileAppend "TIMEOUT 看门狗触发`n", "*"
+    ExitApp 1
+}
+
+; 运行时错误一律写结果文件并退出，绝不弹窗（#ErrorStdOut 不覆盖运行时错误）
+OnError(TestOnError)
+TestOnError(Thrown, Mode) {
+    global resultFile
+    msg := Thrown is Error ? Thrown.Message " @" Thrown.Line : String(Thrown)
+    try FileAppend "ERROR: " msg "`n", resultFile
+    try FileAppend "ERROR: " msg "`n", "*"
+    _Cleanup()
+    ExitApp 2
+}
+
+global gv1 := 0
+
 _Cleanup() {
-    global gv1, gv2
+    global gv1
     try gv1.Destroy()
-    try gv2.Destroy()
+    gv1 := 0
+}
+
+; 本进程的 AutoHotkey GUI 窗口数量（确认提示条/缩略条没有残留）
+GuiCount() {
+    return WinGetList("ahk_class AutoHotkeyGUI ahk_pid " ProcessExist()).Length
 }
 
 ; ------------------------------------------------------------------
-; 1) 静态区域：自动投递滚轮后无变化，应自动停在单帧
+; 测试对象：屏幕上一块 300×200 的静态图（内容不变 = 用户没有滚动）
 ; ------------------------------------------------------------------
 pBmp := Gdip_CreateBitmap(300, 200)
 g := Gdip_GraphicsFromImage(pBmp)
@@ -64,62 +91,51 @@ gv1.AddPicture("x0 y0 w300 h200", tmpPng)
 gv1.Show("x" (wl + 40) " y" (wt + 40) " w300 h200")
 Sleep 300
 
+global SCROLL_IDLE_MS := 1000   ; 缩短静止收尾阈值，避免用例干等 3 秒
+
+; ------------------------------------------------------------------
+; 1) 静态区域：静止到阈值自动收尾，返回单帧
+; ------------------------------------------------------------------
 region := RegionSetting()
 region.SetRegionRect(wl + 41, wt + 41, 300, 200)
-
+before := GuiCount()
+t0 := A_TickCount
 bmp := RunScrollCapture(region)
-Check(bmp != 0, "静态区域 RunScrollCapture 返回位图")
-Check(bmp && Gdip_GetImageWidth(bmp) = 300 && Gdip_GetImageHeight(bmp) = 200, "静态区域自动停在单帧原尺寸")
-Check(ScreenshotEscCancel = 0, "静态区域结束后 Esc 回调已复位")
+elapsed := A_TickCount - t0
+
+Check(bmp != 0, "静态区域返回位图")
+Check(bmp && Gdip_GetImageWidth(bmp) = 300 && Gdip_GetImageHeight(bmp) = 200, "静态区域应停在单帧原尺寸")
+Check(elapsed >= SCROLL_IDLE_MS, "静态区域应等静止阈值后才收尾（实际 " elapsed " ms）")
+Check(ScreenshotEscCancel = 0, "结束后 Esc 回调已复位")
+Check(GuiCount() = before, "结束后提示条/缩略条窗口不残留")
 if bmp
     Gdip_DisposeImage(bmp)
 
-try gv1.Destroy()
-gv1 := 0
-
 ; ------------------------------------------------------------------
-; 2) 可滚动内容：自动滚轮应拼出高于选区的长图，定时触发 Esc 提前结束
+; 2) 取消路径：Esc 回调触发后立即返回 0
 ; ------------------------------------------------------------------
-text := ""
-loop 200
-    text .= "line " A_Index " - abcdefghijklmnopqrstuvwxyz`n"
-
-gv2 := Gui("+AlwaysOnTop -Caption +Border")
-gv2.SetFont("s10", "Consolas")
-gv2.Add("Edit", "x0 y0 w300 h200 +Multi +VScroll +ReadOnly -Wrap", text)
-gv2.Show("x" (wl + 40) " y" (wt + 40) " w300 h200")
-Sleep 300
-
 region2 := RegionSetting()
 region2.SetRegionRect(wl + 41, wt + 41, 300, 200)
-
-stopTimerFired := false
-SetTimer(StopTimer2, 1200)
+SetTimer(CancelSoon, -600)
 bmp2 := RunScrollCapture(region2)
-SetTimer(StopTimer2, 0)
+SetTimer(CancelSoon, 0)
 
-StopTimer2() {
-    global ScreenshotEscCancel, stopTimerFired
-    if ScreenshotEscCancel {
-        SetTimer StopTimer2, 0
-        stopTimerFired := true
+CancelSoon() {
+    global ScreenshotEscCancel
+    if ScreenshotEscCancel
         ScreenshotEscCancel.Call()
-    }
 }
 
-Check(bmp2 != 0, "可滚动区域 RunScrollCapture 返回位图")
-Check(bmp2 && Gdip_GetImageWidth(bmp2) = 300, "长图宽度与选区一致")
-Check(bmp2 && Gdip_GetImageHeight(bmp2) > 200, "自动滚动后长图高度应大于选区")
-Check(stopTimerFired, "Esc 在自动滚动期间可提前结束")
-Check(ScreenshotEscCancel = 0, "可滚动区域结束后 Esc 回调已复位")
-
-if bmp2
-    Gdip_DisposeImage(bmp2)
+Check(bmp2 = 0, "取消路径应返回 0")
+Check(ScreenshotEscCancel = 0, "取消后 Esc 回调已复位")
+Check(GuiCount() = before, "取消后提示条/缩略条窗口不残留")
 
 _Cleanup()
 try FileDelete(tmpPng)
 
-FileAppend "DONE failCount=" failCount "`n", resultFile
-try FileAppend FileRead(resultFile), "*"
-try FileDelete(resultFile)
-ExitApp failCount ? 1 : 0
+if failCount {
+    try FileAppend "RESULT: FAIL (" failCount ")`n", resultFile
+    ExitApp 1
+}
+try FileAppend "RESULT: PASS`n", resultFile
+ExitApp 0

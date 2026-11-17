@@ -344,9 +344,9 @@ SelectRegionToCapture() {
                 FinishSelectionOverlays(false, true)
                 DebugLog("Screenshot: 已钉屏")
             case "scroll":
-                ; 滚动截图：拆掉选区内透明拦截层与动作工具栏（自动滚动由 RunScrollCapture 投递
-                ; 滚轮消息，光标保持不动，不会挡住目标窗口），保留蒙版/边框作区域指示；
-                ; RunScrollCapture 阻塞直到自动到底或用户 Esc/右键结束并返回长图；
+                ; 滚动截图：拆掉选区内透明拦截层与动作工具栏（滚动由用户自己操作，
+                ; 程序不投递任何输入），保留蒙版/边框作区域指示；
+                ; RunScrollCapture 阻塞到「完成」/画面静止/超时，Esc 或右键取消，返回长图；
                 ; 完成后销毁覆盖层，交给标注编辑窗（独立路径：覆盖层新建，不走继承）
                 ovs := ScreenshotSelOverlays
                 ScreenshotSelOverlays := 0
