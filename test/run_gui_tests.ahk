@@ -33,6 +33,7 @@ tests := [
     "Screenshot\test_scroll_flow.ahk",
     "Screenshot\test_dblclick_copy.ahk",
     "Screenshot\test_window_visible_rect.ahk",
+    "Screenshot\test_window_list.ahk",             ; 窗口列表缓存 / 过滤 / 候选链（悬停拾取）
     "Screenshot\test_freeze_frame.ahk",
     ; 选区 → 编辑 → 钉屏 全流程
     "Screenshot\test_selection_cancel.ahk",

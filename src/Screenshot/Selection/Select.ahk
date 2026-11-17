@@ -107,6 +107,10 @@ _SelectionCreate(region, state) {
         ScreenshotBorderHwnds.Push(b.Hwnd)
     ScreenshotSelHwnd := selGui.Hwnd
 
+    ; 窗口列表每会话只枚举一次（含过滤：穿透层/全透明/被 cloaked/桌面），
+    ; 之后悬停是纯算术命中，不再每次鼠标位移 EnumWindows 一遍（见 WindowList.ahk）
+    WindowListRefresh(_BuildOverlaySkipSet())
+
     ; 初始即高亮鼠标下的窗口（z-order 从底到顶：拦截层 → 蒙版 → 4 条边框 → 角标 → 徽标）
     GetWindowRegionFromMouse(region)
     ; ⚠️ 必须带 NA：本窗口是挖洞内的透明拦截层，任何一次激活都会让别的窗口失活 ——
@@ -173,9 +177,15 @@ _SelectionCrossCursor(wParam, lParam, msg, hwnd) {
 
 ; 等待左键按下（进入拖动阶段）：返回 true=已按下，false=取消/超时
 _SelectionWaitPress(state, region, ovl, deadline) {
-    global SelectionHud
+    global SelectionHud, ScreenshotHoverCtx
     hoverFunc := 0
     try {
+        ; 滚轮切层级（悬停预览阶段专用）：向上滚 = 收到更深的子控件，向下滚 = 放大到父窗口/显示器。
+        ; 只在按下之前注册 —— 拖框后选区已定，滚轮还给系统，避免无故吞掉用户的滚动。
+        ScreenshotHoverCtx := {state: state, region: region, borders: ovl.borders, selGui: ovl.selGui
+            , mask: ovl.mask, selLast: ovl.selLast}
+        try Hotkey "*WheelUp", (*) => HoverLevelStep(-1), "On"
+        try Hotkey "*WheelDown", (*) => HoverLevelStep(1), "On"
         ; 悬停更新：鼠标移动超过阈值时重新检测窗口（10ms 高频刷新，蒙版跟随更平滑减少跳帧闪烁）
         hoverFunc := () => _HoverUpdate(state, region, ovl.borders, ovl.selGui, ovl.mask, ovl.selLast)
         SetTimer hoverFunc, 10
@@ -196,6 +206,9 @@ _SelectionWaitPress(state, region, ovl, deadline) {
         }
         return false
     } finally {
+        try Hotkey "*WheelUp", "Off"
+        try Hotkey "*WheelDown", "Off"
+        ScreenshotHoverCtx := 0
         if hoverFunc
             SetTimer hoverFunc, 0
     }
@@ -361,6 +374,32 @@ _HoverUpdate(state, region, borders, selGui, maskOv, selLast) {
         state.hoverX := tx
         state.hoverY := ty
     }
+}
+
+; ------------------------------------------------------------------
+; 滚轮切层级（悬停预览阶段）：d<0 收到更深的子控件，d>0 放大到父窗口/显示器
+; 为什么需要：默认只吸附光标下的顶层窗口，按钮/输入框这类小块选不到；
+;   层级切换挂在滚轮上（与 sniplite 一致），不额外占按钮，也不改鼠标手势。
+; 注意：切完要自己重画一次覆盖层 —— 悬停定时器只在鼠标「移动」时刷新，
+;   而滚轮可能是在光标静止时滚的，不主动刷新就会「层级变了但框没动」。
+; ------------------------------------------------------------------
+HoverLevelStep(d) {
+    global ScreenshotHoverCtx, SEL_PREVIEW_BORDER
+    ctx := ScreenshotHoverCtx
+    if !IsObject(ctx) || ctx.state.canceled
+        return
+    MouseGetPos &mx, &my
+    ; 先用当前光标位置对齐候选链（光标可能在窗口内移动过，链已过期）
+    WindowChainRefresh(mx, my)
+    if !WindowChainStep(d)
+        return
+    WindowChainApply(ctx.region, mx, my)
+    ctx.region.GetRegionRect(&rx, &ry, &rw, &rh)
+    if (rw < 1 || rh < 1)
+        return
+    _MoveSelectLayers(ctx.borders, ctx.selGui, ctx.region, ctx.selLast, SEL_PREVIEW_BORDER)
+    MaskOverlayHole(ctx.mask, rx, ry, rw, rh)
+    ctx.state.hoverX := mx, ctx.state.hoverY := my   ; 同步基准点，避免定时器再重复检测一次
 }
 
 ; 拖动更新回调（已按下：标准宽度边框 + 四角角标 = 「正在定稿」）

@@ -27,6 +27,7 @@
 #Include "Editor.ahk"
 #Include "Scroll\ScrollCapture.ahk"  ; 滚动截图（自动滚轮 + 自动抓帧拼接），依赖 Editor/Pin 的 Esc 分发
 #Include "Selection\WindowFind.ahk"
+#Include "Selection\WindowList.ahk"  ; 窗口列表缓存 + 候选链（悬停不再每次 EnumWindows）
 #Include "Selection\Hud.ahk"      ; 选区 HUD（尺寸/坐标徽标 + 首次使用提示条）
 #Include "Selection\Select.ahk"
 
@@ -48,6 +49,7 @@ global ScreenshotEscCancel := 0     ; 截图选区阶段的 Esc 取消回调（�
 global ScreenshotSelOverlays := 0   ; 选区确认后保留的覆盖层（{mask, borders, selGui, toolbar}）；
                                     ; 蒙版/边框由后续流程接管（编辑器就地升级 / 钉屏），拦截层与工具栏按动作销毁
 global ScreenshotAdjustCtx := 0     ; 选区微调阶段上下文（{region, borders, selGui, maskGui, mx/my/mw/mh, state, toolbar, drag}），消息钩子/定时器共享
+global ScreenshotHoverCtx := 0      ; 悬停预览阶段上下文（{state, region, borders, selGui, mask, selLast}），滚轮切层级时重画覆盖层用
 global ScreenshotSaveFilename := "" ; 选区保存确认的保存路径（SelectRegion 内确认后交外层落盘；取消保存不设置）
 global ScreenshotSaveBitmap := 0    ; 选区保存确认时已定格的截图位图（SelectRegion 内先抓图再弹框，交外层落盘并释放；取消保存不设置）
 global SelectionHud := 0            ; 选区 HUD 对象（尺寸/坐标徽标 + 首次提示条；Selection\Hud.ahk 创建，_DestroyOverlays 销毁）
