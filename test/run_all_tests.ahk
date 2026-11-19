@@ -27,6 +27,7 @@ tests := [
     "Screenshot\test_unit_overlay.ahk",
     "Indicator\test_unit_ime.ahk",
     "Indicator\test_unit_indicator.ahk",
+    "InputSwitch\test_unit_capslock.ahk",   ; CapsLock 松开分支表（纯函数，无窗口）
     "Splash\test_unit_splash.ahk",
 ]
 

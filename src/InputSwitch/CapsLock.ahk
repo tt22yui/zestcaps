@@ -1,167 +1,171 @@
 ; ==================================================================
-; CapsLock 键行为实现 —— 短按切换输入法 / 长按切换大小写
-; 热键定义（CapsLock::）在主程序 Main.ahk 中
+; CapsLock 键行为 —— 短按切输入法 / 长按切大写（非阻塞状态机）
+; 热键定义在 Main.ahk：*$CapsLock::HandleCapsLock() / *$CapsLock up::HandleCapsLockUp()
+;
+; 判定模型：
+;   按下 → 挂一个 -CAPS_HOLD_MS 的单次定时器，立刻返回（不 KeyWait、不阻塞）；
+;   按满 CAPS_HOLD_MS（手还按着）→ 切大写并闪指示器；
+;   松开 → 走 CapsDecide() 的分支表：
+;          过短（远端补发）= 忽略 / 按满 或 带 Shift = 切大写（兜底）/
+;          大写已开着 = 只解锁（对齐 macOS）/ 其余 = 切输入法。
+;
+; 为什么不再用 KeyWait 阻塞：
+;   ① 切输入法（或某些 IME）会刷新按键状态，KeyWait 会误判「已松开」，按住时的每个
+;      自动重复都会再切一次；② 阻塞等待期间热键可重入，于是不得不加 capsBusy 防重入、
+;      看门狗兜底、强制释放修饰键这一串补丁。换成定时器后这些补丁全部消失。
+;
+; 依赖：Config.ahk（CAPS_HOLD_MS / CAPS_MIN_TAP_MS / CAPS_REPEAT_GAP_MS）
+;       Indicator\IME.ahk（ReadIMEState / IMEIsChinese / SetIMEMode / 跟踪状态）
+;       Indicator\Indicator.ahk（ShowInputIndicator）
 ; ==================================================================
 
-; 防重入标志（全局）：CapsLock 处理（含 KeyWait 等待期）未结束时忽略新的按下；
-; capsBusySince 记录 capsBusy 置位时刻（A_TickCount），供看门狗判断是否超时卡死
-global capsBusy := false
-global capsBusySince := 0
+global CapsDown := false      ; 是否处于「已按下、尚未松开」
+global CapsHeld := false      ; 本次按下是否已经切过大写（长按定时器跑过）
+global CapsShift := false     ; 按下瞬间 Shift 是否按着
+global CapsDownAt := 0        ; 按下时刻（毫秒，QPC）
+global CapsLastDown := 0      ; 最近一次按下 / 自动重复的时刻
 
-; 处理 CapsLock 热键：按按压时间分发到不同功能
+; ==================================================================
+; 按下：只记状态 + 挂单次定时器，立刻返回
+; ==================================================================
 HandleCapsLock() {
-    global capsBusy, capsBusySince
-    ; 快速连按会在 KeyWait 等待期间触发新的热键线程（AHK 允许 KeyWait 重入），
-    ; 多个并发线程会各自发送 Ctrl+Space，可能造成重复切换，或在发送中途被打断而遗留
-    ; Ctrl 按下状态（表现为 Ctrl 卡住）。故增加此标志，同一时刻只允许一个处理流程。
-    if capsBusy {
-        DebugLog("CapsLock: 上次处理未完成，忽略本次按下")
+    global CapsDown, CapsHeld, CapsShift, CapsDownAt, CapsLastDown
+    now := CapsNowMs()
+    ; 按住不放的自动重复：上一次按下后一直没等到松开事件，视为同一次按下
+    if (CapsDown && now - CapsLastDown < CAPS_REPEAT_GAP_MS) {
+        CapsLastDown := now
         return
     }
-    capsBusy := true
-    capsBusySince := A_TickCount
-    try {
-        ; 快速连按冷却：距上次同热键触发不足 CAPS_COOLDOWN_MS 毫秒则忽略
-        ; 防止连按时 IME 状态震荡（偶数次切换 = 回到原位）
-        if (A_PriorHotkey = "CapsLock" && A_TimeSincePriorHotkey < CAPS_COOLDOWN_MS) {
-            DebugLog("CapsLock: 冷却中，忽略 (" A_TimeSincePriorHotkey "ms < " CAPS_COOLDOWN_MS "ms)")
-            return
-        }
-        ; 检测按键按压时间：
-        ; - 短按(0.3秒内释放)：切换输入法
-        ; - 长按(超过0.3秒)：切换大小写状态
-        DebugLog("CapsLock: 按下，等待释放判定...")
-        if KeyWait("CapsLock", "T" CAPS_SHORT_PRESS) {
-            DebugLog("CapsLock: 短按 -> IME_Switch")
-            IME_Switch()    ; 短按：调用输入法切换函数
-        }
-        else {
-            DebugLog("CapsLock: 长按 -> CAPS_Switch")
-            CAPS_Switch()   ; 长按：调用大小写切换函数
-        }
-    } finally {
-        capsBusy := false
-        capsBusySince := 0
+    CapsDown := true
+    CapsHeld := false
+    CapsShift := GetKeyState("Shift")
+    CapsDownAt := now
+    CapsLastDown := now
+    SetTimer CapsHoldTimer, -CAPS_HOLD_MS   ; 负值 = 只触发一次
+    DebugLog("CapsLock: 按下，挂 " CAPS_HOLD_MS "ms 长按定时器")
+}
+
+; ==================================================================
+; 长按定时器：到点时仍按着 → 切大写（每次按下只切一次）
+; ==================================================================
+CapsHoldTimer() {
+    global CapsDown, CapsHeld
+    if (!CapsDown || CapsHeld)
+        return
+    CapsHeld := true
+    CAPS_Switch()
+    DebugLog("CapsLock: 按满 " CAPS_HOLD_MS "ms -> 切大写")
+}
+
+; ==================================================================
+; 松开：按分支表决定做什么
+; ==================================================================
+HandleCapsLockUp() {
+    global CapsDown, CapsHeld, CapsShift, CapsDownAt
+    if !CapsDown
+        return                              ; 脚本启动前就按着、或本次已处理过
+    CapsDown := false
+    SetTimer CapsHoldTimer, 0               ; 取消尚未触发的长按定时器
+    if CapsHeld
+        return                              ; 长按已切过，松开不再做事
+
+    pressed := CapsNowMs() - CapsDownAt
+    action := CapsDecide(pressed, CapsShift, GetKeyState("CapsLock", "T"))
+    switch action {
+        case "ignore":
+            DebugLog("CapsLock: 按下 " Round(pressed) "ms < " CAPS_MIN_TAP_MS "ms，视为远端软件补发，忽略")
+        case "caps":
+            ; 定时器没来得及跑（主线程忙）或按着 Shift：按长按处理
+            CAPS_Switch()
+            DebugLog("CapsLock: 按满 " Round(pressed) "ms 或带 Shift -> 切大写")
+        case "unlock":
+            SetCapsLockState false
+            ShowInputIndicator()
+            DebugLog("CapsLock: 大写状态下短按 -> 只解锁，不切输入法")
+        default:
+            DebugLog("CapsLock: 短按 " Round(pressed) "ms -> IME_Switch")
+            IME_Switch()
     }
 }
 
 ; ==================================================================
-; 看门狗：capsBusy 超时自愈（防假死）
-; 原理：HandleCapsLock 正常最长约 1.3s 内结束（短按判定 0.3s + 释放等待上限 1s），
-;       若处理线程因外部原因挂起（如 SendInput/DllCall 异常卡住）走不到 finally，
-;       capsBusy 会永久置位导致 CapsLock 功能失效（软假死）。本定时器周期检测，
-;       超过 CAPS_BUSY_TIMEOUT_MS 未释放则强制复位，并释放可能残留的修饰键。
+; 纯函数（便于单测，见 test\InputSwitch\test_unit_capslock.ahk）
+;   pressed 按下到松开的毫秒数；shift 按下瞬间是否按着 Shift；nativeOn 松手时大写是否开着
+;   返回 "ignore" / "caps" / "unlock" / "ime"
 ; ==================================================================
-SetTimer WatchdogCapsBusy, CAPS_WATCHDOG_INTERVAL_MS
-
-WatchdogCapsBusy() {
-    global capsBusy, capsBusySince, CAPS_BUSY_TIMEOUT_MS
-    if !capsBusy || !capsBusySince
-        return
-    elapsed := A_TickCount - capsBusySince
-    if elapsed > CAPS_BUSY_TIMEOUT_MS {
-        DebugLog("Watchdog: capsBusy 超时(" elapsed "ms > " CAPS_BUSY_TIMEOUT_MS "ms)，强制复位并释放修饰键")
-        capsBusy := false
-        capsBusySince := 0
-        ForceReleaseModifiers()
-    }
+CapsDecide(pressed, shift, nativeOn) {
+    global CAPS_MIN_TAP_MS, CAPS_HOLD_MS
+    if (pressed < CAPS_MIN_TAP_MS)
+        return "ignore"                     ; 远端软件补发的那一次极短 CapsLock
+    if (shift || pressed >= CAPS_HOLD_MS)
+        return "caps"                       ; Shift+CapsLock 老行为，或定时器没来得及跑
+    if nativeOn
+        return "unlock"                     ; 方案A：大写开着时短按只解锁
+    return "ime"
 }
 
-; 切换 CapsLock 大小写状态
+; ==================================================================
+; 切大写：翻转 + 指示器反馈
+; ==================================================================
 CAPS_Switch() {
-    ; 等待CapsLock按键释放，加超时防止假死（最多等 CAPS_RELEASE_TIMEOUT 秒）
-    if KeyWait("CapsLock", "T" CAPS_RELEASE_TIMEOUT) {
-        DebugLog("CAPS_Switch: CapsLock 已释放")
-    } else {
-        DebugLog("CAPS_Switch: KeyWait 超时(" CAPS_RELEASE_TIMEOUT "s)，CapsLock 可能未释放！")
-    }
-
-    ; 检查当前CapsLock状态并切换
-    if GetKeyState("CapsLock", "T") {
-        SetCapsLockState false
-        DebugLog("CAPS_Switch: 关闭 CapsLock")
-    }
-    else {
-        SetCapsLockState true
-        DebugLog("CAPS_Switch: 开启 CapsLock")
-    }
+    on := !GetKeyState("CapsLock", "T")
+    SetCapsLockState on
     ShowInputIndicator()
+    DebugLog("CAPS_Switch: 大写 " (on ? "开" : "关"))
 }
 
-; 切换中英文输入法
+; ==================================================================
+; 切中英：直接下发 WM_IME_CONTROL，不再伪造 Ctrl+Space
+; ==================================================================
 IME_Switch() {
-    if GetKeyState("CapsLock", "T") {
-        ; CapsLock 开启时短按：只关掉 CapsLock，不切输入法
-        SetCapsLockState false
-        ShowInputIndicator()
-        return
-    }
-    ; 记录本次切换窗口的稳定跟踪键（进程名），供 _UpdateIndicator 读取同一键
     activeKey := GetActiveProcKey()
-
-    ; CapsLock 关闭时短按：切换中英文输入法
-    _SendIMEConvertToggle()
-    ; 记录本次切换：翻转该窗口自己的跟踪状态
-    ; 关键：全新窗口(无历史记录)一律从 false(英文) 起算，绝不继承全局/上一窗口状态，
-    ; 否则会把前面窗口的 中/英 带过来且在 TSF 窗口切反（Tauri 场景）。
-    cur := GetIMEWindowState(activeKey)
-    newState := !cur
-    SetIMEChinese(newState)
-    SetIMEWindowState(activeKey, newState)
-    ; 非阻塞延迟刷新指示器，等待 IME 完成切换
-    SetTimer ShowInputIndicator, -100
+    state := ReadIMEState()                 ; 读数优先（真实状态）
+    cur := state ? IMEIsChinese(state.Open, state.Conv) : GetIMEWindowState(activeKey)
+    target := !cur
+    SetIMEMode(target)
+    SetIMEChinese(target)
+    SetIMEWindowState(activeKey, target)
+    SetTimer ShowInputIndicator, -100       ; 等 IME 完成切换后再刷新指示器
+    DebugLog("IME: 切到" (target ? "中文" : "英文") " (" activeKey ")")
 }
 
-; 发送一次「输入法中/英转换」切换（Ctrl+Space），供短按切换与自动复位共用
-; 先确保 Ctrl 为释放态，发送期间用 Critical 禁止被其他热键/定时器打断，
-; 防止 ^{Space} 发到一半被打断而留下没有对应 Ctrl up 的 Ctrl down（表现为 Ctrl 卡住）
-_SendIMEConvertToggle() {
-    DebugLog("IME: 前置释放 Ctrl 并发送 ^{Space}")
-    Critical
-    try {
-        SendInput "{Ctrl up}"
-        SendInput "^{Space}"
-        ; 发送后再次确保 Ctrl 已释放
-        Sleep 10
-        SendInput "{Ctrl up}"
-    } finally {
-        Critical "Off"
-    }
-    DebugLog("IME: 后置释放 Ctrl，完成")
-}
-
+; ==================================================================
 ; 定向把当前窗口输入法复位为英文（自动复位功能用，见 InputSwitch\AutoResetEnglish.ahk）
-; 与 IME_Switch 的「无条件翻转」不同：仅当检测为中文时才发送一次切换，绝不把英文误切中文；
-; 复位成功返回 true。中文状态依赖 IME_isChinese（由指示器定时器实时维护）
+; 与 IME_Switch 的「翻转」不同：只在检测为中文时写一次英文，绝不把英文误切中文
+; ==================================================================
 ResetIMEToEnglish() {
     if !GetIMEChinese()
         return false
     activeKey := GetActiveProcKey()
-    _SendIMEConvertToggle()
+    SetIMEMode(false)
     SetIMEChinese(false)
     SetIMEWindowState(activeKey, false)
     DebugLog("自动复位: 中文 -> 英文 (" activeKey ")")
     return true
 }
 
-; 强制释放全部修饰键并关闭 CapsLock（看门狗 / OnExit 共用）
+; ==================================================================
+; 高分辨率毫秒数：A_TickCount 精度只有 10~16ms，分辨不出 CAPS_MIN_TAP_MS 这种量级
+; ==================================================================
+CapsNowMs() {
+    static freq := 0
+    if !freq
+        DllCall("QueryPerformanceFrequency", "int64*", &freq)
+    counter := 0
+    DllCall("QueryPerformanceCounter", "int64*", &counter)
+    return counter * 1000 / freq
+}
+
+; ==================================================================
+; 退出时释放可能残留的修饰键（Main.ahk 顶层 OnExit 注册）
+; 说明：改造后不再注入 Ctrl+Space，正常路径不会残留修饰键；此处仅作退出兜底。
+; ==================================================================
 ForceReleaseModifiers() {
     SendInput "{Ctrl up}{Alt up}{Shift up}{LWin up}{RWin up}"
     SetCapsLockState false
 }
 
-; 脚本退出时强制释放所有修饰键，防止按键卡死（通过 OnExit 注册）
 ReleaseAllModifiers(ExitReason, ExitCode) {
     DebugLog("OnExit: 释放所有修饰键 (reason=" ExitReason ", code=" ExitCode ")")
-    ; 记录当前修饰键状态，方便问题分析
-    ctrlState := GetKeyState("Ctrl")
-    altState := GetKeyState("Alt")
-    shiftState := GetKeyState("Shift")
-    lwinState := GetKeyState("LWin")
-    rwinState := GetKeyState("RWin")
-    DebugLog("OnExit: 退出前修饰键状态 Ctrl=" ctrlState " Alt=" altState " Shift=" shiftState " LWin=" lwinState " RWin=" rwinState)
-    ; 强制释放所有修饰键
     ForceReleaseModifiers()
-    Sleep 50
-    DebugLog("OnExit: 修饰键释放完成")
 }

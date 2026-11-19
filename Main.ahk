@@ -11,11 +11,11 @@
 ; 函数体定义在 src\RecycleBin\RecycleBin.ahk（解析期已可用；worker 不依赖 Config 的全局）
 ; ==================================================================
 if (A_Args.Length >= 2 && A_Args[1] = "--recycle-clean") {
-    ; ⚠ 必须先挂起全部热键，再进清理：CapsLock:: 这类热键是**脚本解析期就注册**的，
+    ; ⚠ 必须先挂起全部热键，再进清理：`*$CapsLock::` 这类热键是**脚本解析期就注册**的，
     ;   与自动执行段的执行顺序无关。本分支在自动执行段里提前 ExitApp，被 #Include 的
-    ;   模块顶层语句（例如 CapsLock.ahk 的 `global capsBusy := false`）从未执行过，
+    ;   模块顶层语句（例如 CapsLock.ahk 的 `global CapsDown := false`）从未执行过，
     ;   于是 worker 仍持有 CapsLock 热键：用户一按就进 HandleCapsLock() → 读未赋值的
-    ;   capsBusy → 弹「This global variable has not been assigned a value」模态框，
+    ;   CapsDown 等全局 → 弹「This global variable has not been assigned a value」模态框，
     ;   而这个模态框会把清理进程整个卡死（跑不完 → LastRun 不写回 → 下次启动继续补清）。
     ;   Suspend 只挂起热键，不影响 SetTimer / Run / COM，worker 照常干活。
     Suspend(true)
@@ -63,8 +63,12 @@ DebugLog("=== 脚本启动 v" APP_VERSION "（总加载耗时 " (A_TickCount - S
 ; ==================================================================
 
 ; 热键名称: CapsLock
-; 功能描述: 短按切换输入法 / 长按切换大小写（固定热键，不可配置）
-CapsLock::HandleCapsLock()
+; 功能描述: 短按切换输入法（大写开着时只解锁）/ 长按切换大写（固定热键，不可配置）
+;   * = 按着修饰键也捕获（远程桌面软件会补发 Alt+CapsLock）；$ = 走键盘钩子，
+;       否则单键热键会走系统 RegisterHotkey，拦不住 CapsLock 自己的原生切换。
+;   按下 / 松开两段分别注册：判定用单次定时器，不阻塞，见 src\InputSwitch\CapsLock.ahk
+*$CapsLock::HandleCapsLock()
+*$CapsLock up::HandleCapsLockUp()
 
 ; 其余快捷键（剪贴板列表 / 区域截图）均可自定义：见 src\Hotkeys\Hotkeys.ahk，
 ; 动态注册，配置存 config.ini [Hotkeys] 段，设置窗口「快捷键」文本框直接填写 AHK 原生格式

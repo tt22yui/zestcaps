@@ -109,3 +109,80 @@ DetectIMEByConversion(hwnd) {
         return -1
     return out & 0x01
 }
+
+; ------------------------------------------------------------------
+; 写侧：直接设置当前窗口的中/英模式（替代伪造 Ctrl+Space）
+; ------------------------------------------------------------------
+; 为什么不再伪造 Ctrl+Space：
+;   ① 依赖用户把切换热键配成 Ctrl+Space；② ^{Space} 发到一半被打断会留下没有对应 up 的
+;   Ctrl（表现为 Ctrl 卡住）；③ 按键发往远程桌面窗口时切的是本机。直接下发 WM_IME_CONTROL
+;   没有这三类问题，也不依赖任何热键配置。
+;
+; 常量（imm.h）：IMC_GETCONVERSIONMODE=1  IMC_SETCONVERSIONMODE=2
+;                IMC_GETOPENSTATUS=5      IMC_SETOPENSTATUS=6
+; 中/英判据：中文 = 已打开 且 转换模式含 IME_CMODE_NATIVE(1)。
+; 两个都要写：微信输入法这类只认 open/close，只改转换模式它的中/英指示器不动。
+; 顺序：开时先开再设模式（有的 IME 打开时会重置模式）；关时先设模式再关。
+
+; 读指定窗口（默认前台）的 {Open, Conv}；拿不到 IME 窗口或超时返回 ""
+ReadIMEState(hwnd := 0) {
+    if !hwnd
+        hwnd := WinExist("A")
+    if !hwnd
+        return ""
+    imeWnd := DllCall("imm32\ImmGetDefaultIMEWnd", "ptr", hwnd, "ptr")
+    if !imeWnd
+        return ""
+    open := IMEControlSend(imeWnd, 5)          ; IMC_GETOPENSTATUS
+    conv := IMEControlSend(imeWnd, 1)          ; IMC_GETCONVERSIONMODE
+    if (open < 0 || conv < 0)
+        return ""
+    return {Open: open, Conv: conv}
+}
+
+; 纯函数（便于单测）：某读数是否处于中文
+IMEIsChinese(open, conv) {
+    return (open = 1 && (conv & 0x01)) ? true : false
+}
+
+; 纯函数（便于单测）：切到 chinese 时应写回的 {Open, Conv}
+IMETargetState(open, conv, chinese) {
+    if chinese
+        return {Open: 1, Conv: conv | 0x01}
+    return {Open: 0, Conv: conv & ~0x01}
+}
+
+; 纯函数（便于单测）：写回的 [命令, 值] 顺序
+IMEWriteSteps(target) {
+    if target.Open
+        return [[6, 1], [2, target.Conv]]      ; 先 IMC_SETOPENSTATUS(1)，再设转换模式
+    return [[2, target.Conv], [6, 0]]          ; 先设转换模式，再 IMC_SETOPENSTATUS(0)
+}
+
+; 把指定窗口（默认前台）切到 chinese；成功下发返回 true
+SetIMEMode(chinese, hwnd := 0) {
+    if !hwnd
+        hwnd := WinExist("A")
+    if !hwnd
+        return false
+    imeWnd := DllCall("imm32\ImmGetDefaultIMEWnd", "ptr", hwnd, "ptr")
+    if !imeWnd
+        return false
+    before := ReadIMEState(hwnd)               ; 读不到（TSF-only）时按「未打开、无模式位」起步
+    target := IMETargetState(before ? before.Open : 0, before ? before.Conv : 0, chinese)
+    ok := false
+    for step in IMEWriteSteps(target) {
+        if (IMEControlSend(imeWnd, step[1], step[2]) != -1)
+            ok := true
+    }
+    return ok
+}
+
+; 发送一次 WM_IME_CONTROL；失败（目标卡死/超时）返回 -1
+IMEControlSend(imeWnd, cmd, value := 0) {
+    out := 0
+    ; SMTO_ABORTIFHUNG=2：目标窗口卡死时立即返回；超时 100ms 防止脚本冻结
+    ok := DllCall("user32\SendMessageTimeout", "ptr", imeWnd, "uint", 0x0283, "ptr", cmd, "ptr", value
+        , "uint", 2, "uint", 100, "ptr*", &out, "ptr")
+    return ok ? out : -1
+}

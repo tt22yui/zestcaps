@@ -25,9 +25,9 @@ class ConfigUnitTest {
     }
 
     test_CapsLock参数合理() {
-        Yunit.Assert(CAPS_SHORT_PRESS > 0 && CAPS_SHORT_PRESS < CAPS_RELEASE_TIMEOUT, "短按阈值应在 (0, 释放超时) 之间，实际: " CAPS_SHORT_PRESS)
-        Yunit.Assert(CAPS_COOLDOWN_MS > 0, "冷却时间应 > 0")
-        Yunit.Assert(CAPS_WATCHDOG_INTERVAL_MS > 0, "看门狗周期应 > 0")
+        Yunit.Assert(CAPS_HOLD_MS > 0 && CAPS_HOLD_MS <= 1000, "长按阈值应在 (0, 1000] 毫秒，实际: " CAPS_HOLD_MS)
+        Yunit.Assert(CAPS_MIN_TAP_MS > 0 && CAPS_MIN_TAP_MS < CAPS_HOLD_MS, "远端补发阈值应为正且小于长按阈值，实际: " CAPS_MIN_TAP_MS)
+        Yunit.Assert(CAPS_REPEAT_GAP_MS > CAPS_HOLD_MS, "自动重复判定间隔应大于长按阈值，实际: " CAPS_REPEAT_GAP_MS)
     }
 
     test_闪屏派生时长计算() {
