@@ -23,7 +23,7 @@ tests := [
     "Settings\test_unit_settings.ahk",
     "Screenshot\test_unit_dblclick.ahk",
     "Screenshot\test_unit_scroll.ahk",
-    "Ocr\test_ocr.ahk",            ; 文字识别（系统 OCR，无窗口）
+    "Ocr\test_ocr.ahk",            ; 文字识别（双引擎：系统 OCR 打底 + 内置模块可选；无窗口）
     "Screenshot\test_unit_overlay.ahk",
     "Indicator\test_unit_ime.ahk",
     "Indicator\test_unit_indicator.ahk",

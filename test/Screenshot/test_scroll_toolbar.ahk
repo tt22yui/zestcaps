@@ -17,6 +17,13 @@ resultFile := A_Temp "\_tmp_scroll_toolbar.txt"
 if FileExist(resultFile)
     try FileDelete(resultFile)
 
+; row1 悬停命中列表的期望按钮数 —— 用具名常量而不是裸数字：
+; 每次往 row1 加/删按钮都要改这里，并把下面的清单同步更新（否则下一个人只看到魔数 12 又要数一遍）。
+; 当前清单（Editor/Toolbar.ahk，按创建顺序）：
+;   6 个工具（矩形/箭头/椭圆/文本/马赛克/画笔）+ 文字识别 + 滚动截图 + 保存/钉屏/复制 + 撤销 = 12
+; 分隔线只是画线、不进 HoverState.btns，所以不计数（它的存在感在下方「槽位不左移」的断言里体现）。
+global ROW1_BTN_COUNT := 12
+
 #Include "..\..\src\Config\Config.ahk"
 #Include "..\..\src\DebugLog\DebugLog.ahk"
 #Include "..\..\src\Screenshot\Screenshot.ahk"
@@ -69,7 +76,10 @@ Check(IsObject(t1) && t1 = EditorToolbar, "选区建 row1 成功")
 Check(IsObject(EditorScrollButton), "选区 row1 含滚动截图按钮")
 hs := t1.HoverState
 nBtns0 := hs.btns.Length
-Check(nBtns0 = 11, "row1 按钮数=11（6 工具 + 滚动截图 + 撤销 + 保存/钉屏/复制），实际 " nBtns0)
+; row1 第 7 槽位之前新增「文字识别」按钮：Editor/Toolbar.ahk 里
+; tb.HoverState.AddVectorIcon(tb, "ocr", ToolbarOcrClick, "文字识别")，位于分隔线之后、滚动截图之前
+; （两阶段都在，不做槽位互斥，故工具栏宽度与阶段切换时的位置都不受影响）
+Check(nBtns0 = ROW1_BTN_COUNT, "row1 按钮数=" ROW1_BTN_COUNT "，实际 " nBtns0)
 ; 通过 tooltip 文本定位「保存」按钮（不再有 EditorScrollAfterCtrls 可查）
 saveCtrl := 0
 for c, tip in hs.tips
