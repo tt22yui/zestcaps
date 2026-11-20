@@ -2,7 +2,7 @@
 
 > **[简体中文](README.md) | English**
 
-> v0.4.11 — [AGPL-3.0](LICENSE)
+> v0.4.12 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -14,7 +14,7 @@ The CapsLock-based input method switching on macOS has always been a great exper
 
 ## Features
 
-> Except for the CapsLock enhancement, all other features are **off by default** on first run; enable them in the settings window as needed.
+> Except for the CapsLock enhancement and the launcher hotkey, all other features are **off by default** on first run; enable them in the settings window as needed.
 
 ### 1. CapsLock Enhancement
 
@@ -92,6 +92,13 @@ The CapsLock-based input method switching on macOS has always been a great exper
 - When enabled (the input-state indicator must also be on), after the keyboard is idle beyond the configured duration it automatically **turns CapsLock off and switches back to English**, avoiding a stuck Chinese/uppercase state that breaks shortcuts; the duration offers three fixed options — `10 minutes / 30 minutes / 60 minutes` — defaulting to `10 minutes`
 - The indicator flashes once as feedback on reset; only keyboard idle time triggers it (mouse movement does not count), and a single idle period resets only once
 - Disabled by default
+
+### 11. App Launcher (Alt+Space, prototype)
+
+- Press `Alt+Space` to open an input box; typing a name fuzzy-matches Start Menu apps (word initials work too, e.g. `vsc`). `↑↓` to select, `Enter` to run, `Esc` to close; a leading `>` runs a command directly
+- If another program already owns the hotkey, it falls back to `Ctrl+Alt+Space` (the key actually registered is written to the log)
+- Extra entries can be added under `[LauncherApps]` in `config.ini`: `name=program path / full command line / URL`
+- Currently a **prototype**: plain single-column list, no icons, no Microsoft Store (UWP) apps (so "Terminal" or "Calculator" may not be found), and not yet exposed in the settings window (cannot be toggled like other features)
 
 ## Input Method Detection Principle
 

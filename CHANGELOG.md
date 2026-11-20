@@ -2,6 +2,16 @@
 
 本文件记录 ZestCaps 各版本的更新内容。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.4.12] - 2026-11-20
+
+### 新增
+
+- **应用启动器（原型）**：按 `Alt+Space` 弹出输入框，输入名称即可模糊匹配开始菜单里的应用
+  （词首字母也能命中，如 `vsc` → Visual Studio Code）；`↑↓` 选择、`Enter` 运行、`Esc` 关闭，
+  以 `>` 开头可直接执行命令。热键被其他程序占用时自动回退 `Ctrl+Alt+Space`；也可在 `config.ini`
+  的 `[LauncherApps]` 段手写「名称=程序路径 / 整条命令行 / 网址」。原型阶段为纯文本单列、无图标、
+  不含应用商店（UWP）应用，暂未接入设置页。
+
 ## [0.4.11] - 2026-11-12
 
 ### 变更
