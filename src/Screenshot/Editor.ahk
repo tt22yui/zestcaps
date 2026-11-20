@@ -4,7 +4,7 @@
 ; 未选工具时左键拖动可移动截图区域；选择工具后绘制矩形/箭头/椭圆/马赛克标注，
 ; 支持清除，以及复制到剪贴板 / 保存 PNG / 钉屏置顶
 ;
-; 依赖：Gdip 库（src\Common\Gdip_All_v2.ahk，由 Screenshot.ahk 先行引入）
+; 依赖：Gdip 库（src\Lib\Gdip_All_v2.ahk，由 Screenshot.ahk 先行引入）
 ; 入口：ShowEditor(pBitmap) —— 接管 pBitmap 生命周期，编辑窗关闭时释放
 ;
 ; 坐标约定：标注坐标一律存「图片空间」（原图像素坐标），渲染时按缩放系数换算，

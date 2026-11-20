@@ -106,9 +106,12 @@ Keyboard layout fallback (non-Chinese layout → English)
 ## File Structure
 
 ```text
-Main.ahk              Main entry: loads modules (fixed CapsLock hotkey + configurable hotkey registration)
+Main.ahk              Main entry: only #Include list and startup orchestration (hotkeys/worker dispatch live in src\App\)
 config.ini            Feature toggles and configurable hotkeys (created on first run, written back on settings save)
 src\
+├── App\
+│   ├── Entry.ahk       Background worker dispatch (--recycle-clean, runs first, exits when handled)
+│   └── Boot.ahk        Fixed hotkey definitions + startup orchestration (AppStart: hotkeys/clipboard/launcher/update)
 ├── Config\
 │   └── Config.ahk      Configuration (params & toggles, read from config.ini)
 ├── DebugLog\
@@ -140,6 +143,10 @@ src\
 │       ├── Reorder.ahk Pin-reorder slide animation
 │       ├── Edit.ahk    Edit-mode enter/leave + paste exit
 │       └── Events.ahk  Click callbacks + keyboard / wheel / mouse / focus events
+├── Launcher\
+│   ├── Launcher.ahk    App launcher (prototype: input box + result list + hotkey/focus/idle handling)
+│   ├── Match.ahk       Name scoring and top-N selection (pure functions)
+│   └── Index.ahk       Index: Start Menu .lnk + [LauncherApps] manual entries
 ├── RecycleBin\
 │   └── RecycleBin.ahk  Scheduled recycle bin cleanup (keep N days, daily fixed time)
 ├── Hotkeys\
@@ -173,8 +180,9 @@ src\
 │       ├── Overlay.ahk     Shared overlay component (mask cut-out + 4 borders)
 │       ├── FreezeFrame.ahk Freeze frame (full-desktop snapshot on hotkey, static selection canvas)
 │       └── ToolbarUI.ahk   Shared toolbar component (color swatches / flat buttons / hover)
+├── Lib\
+│   └── Gdip_All_v2.ahk Third-party GDI+ library (screenshot/splash; all third-party code lives here)
 ├── Common\
-│   ├── Gdip_All_v2.ahk Gdip library (screenshot/splash; the only third-party dependency)
 │   ├── Monitor.ahk     Monitor/work-area queries (shared by screenshot and the clipboard window)
 │   ├── Theme.ahk       Light/dark detection + palette (single source for window/toolbar/tip)
 │   ├── Anim.ahk        Tween & easing curves (window morph, pin reorder, toolbar transition)
@@ -187,7 +195,9 @@ scripts\read-version.ps1 Version parsing (shared by build.bat and CI, so rules n
 test\                   Tests: Yunit unit tests / GUI regression / load smoke / sandbox runner
 ```
 
-> Convention: the entry `Main.ahk` lives in the repository root, and that is where the fixed CapsLock hotkey is defined; other hotkeys are dynamically registered (configurable) in `src\Hotkeys\Hotkeys.ahk`; each feature lives in `src\<module-name>\` for easy extension and maintenance.
+> Convention: the entry `Main.ahk` lives in the repository root and only lists `#Include`s; the fixed CapsLock hotkey
+> is defined in `src\App\Boot.ahk`, other hotkeys are dynamically registered (configurable) in `src\Hotkeys\Hotkeys.ahk`;
+> each feature lives in `src\<module-name>\`; third-party libraries go to `src\Lib\`, self-written shared helpers to `src\Common\`.
 >
 > Runtime data sits next to the entry and is never committed: `config.ini` (toggles & hotkeys), `Data\` (clipboard history, plain text), `Log\` (debug log). Older versions kept them under `src\`; they are migrated to the root automatically on first start.
 

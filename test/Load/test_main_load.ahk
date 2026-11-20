@@ -5,6 +5,10 @@
 ; 完整加载链测试：按 Main.ahk 的真实 #Include 顺序加载全部模块
 ; 验证启动耗时打点（SCRIPT_LOAD_START + DebugLog）加载无错误
 ; 测试期间屏蔽日志写入、跳过闪屏，避免污染正式日志与弹窗
+; ⚠️ 不 include src\App\Boot.ahk：它会在顶层调用 AppStart()（真注册热键、开始剪贴板监听、
+;    触发更新检查），那是「真启动」的行为，不属于加载检查；Main 的完整链路由
+;    test\Load\validate_main.ahk 用 /validate 静态覆盖
+#Include "..\..\src\App\Entry.ahk"            ; 与 Main 一致：worker 分流最先（无参数时为空操作）
 #Include "..\..\src\Config\Config.ahk"
 DEBUG_LOG_ENABLED := false     ; 屏蔽日志写入，避免污染正式日志
 SplashEnabled := false         ; 跳过闪屏窗口
@@ -17,6 +21,7 @@ SplashEnabled := false         ; 跳过闪屏窗口
 #Include "..\..\src\InputSwitch\CapsLock.ahk"
 #Include "..\..\src\Clipboard\Clipboard.ahk"   ; 剪贴板模块（历史列表：Text/Store/History/ListUI）
 #Include "..\..\src\Screenshot\Screenshot.ahk"
+#Include "..\..\src\Launcher\Launcher.ahk"     ; 应用启动器（原型：索引 + 匹配 + 浮窗）
 #Include "..\..\src\Hotkeys\Hotkeys.ahk"       ; 自定义快捷键（注册/校验）
 #Include "..\..\src\Settings\Settings.ahk"
 #Include "..\..\src\Updater\Updater.ahk"        ; GitHub 自动更新（仅编译 exe 生效）

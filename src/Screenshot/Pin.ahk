@@ -9,7 +9,7 @@
 ;   画面原地保留并注册为钉屏会话 —— 见 Editor.ahk 的 EditorPinInPlace()；
 ;   选区工具栏点「钉屏」则经 PinCreateAsync 直接建窗（见 Screenshot.ahk）
 ;
-; 依赖：Gdip 库（src\Common\Gdip_All_v2.ahk，由 Screenshot.ahk 先行引入）
+; 依赖：Gdip 库（src\Lib\Gdip_All_v2.ahk，由 Screenshot.ahk 先行引入）
 ; ==================================================================
 
 ; ------------------------------------------------------------------

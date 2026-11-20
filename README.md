@@ -116,9 +116,12 @@ macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大�
 ## 文件结构
 
 ```text
-Main.ahk              主入口：加载模块（CapsLock 固定热键 + 可配置热键注册）
+Main.ahk              主入口：只有 #Include 与启动编排（热键/worker 分流在 src\App\）
 config.ini            功能开关与可配置快捷键（首次运行自动生成，设置窗口保存时写回）
 src\
+├── App\
+│   ├── Entry.ahk       后台 worker 分流（--recycle-clean，最先执行，命中即跑完退出）
+│   └── Boot.ahk        固定热键定义 + 启动编排（AppStart：注册热键 / 剪贴板 / 启动器 / 更新检查）
 ├── Config\
 │   └── Config.ahk      配置（参数与功能开关，从 config.ini 读取）
 ├── DebugLog\
@@ -150,6 +153,10 @@ src\
 │       ├── Reorder.ahk 置顶重排滑动动画
 │       ├── Edit.ahk    编辑态进出 + 粘贴出口
 │       └── Events.ahk  点击回调 + 键盘 / 滚轮 / 鼠标 / 焦点事件
+├── Launcher\
+│   ├── Launcher.ahk    应用启动器（原型：输入框 + 结果列表 + 热键/失焦/空闲兜底）
+│   ├── Match.ahk       名称打分与取前 N（纯函数）
+│   └── Index.ahk       索引：开始菜单 .lnk + [LauncherApps] 手写项
 ├── RecycleBin\
 │   └── RecycleBin.ahk  定时清空回收站（保留 N 天，每日固定时刻触发）
 ├── Hotkeys\
@@ -183,8 +190,9 @@ src\
 │       ├── Overlay.ahk     覆盖层共享组件（蒙版挖洞 + 4 条边框）
 │       ├── FreezeFrame.ahk 冻结帧（按下热键抓整屏快照，选区期间画面定格）
 │       └── ToolbarUI.ahk   工具栏通用组件（色块/扁平按钮/悬停）
+├── Lib\
+│   └── Gdip_All_v2.ahk 第三方 GDI+ 库（截图/闪屏；第三方库统一放这里，不与自研工具混放）
 ├── Common\
-│   ├── Gdip_All_v2.ahk  Gdip 库（截图/闪屏，唯一第三方依赖）
 │   ├── Monitor.ahk     显示器/工作区查询（截图与剪贴板浮窗共用）
 │   ├── Theme.ahk       深浅色判定 + 调色板（浮窗/工具栏/提示条共用的单一来源）
 │   ├── Anim.ahk        补间与缓动曲线（窗口形变、置顶滑动、工具栏过渡共用）
@@ -197,7 +205,9 @@ scripts\read-version.ps1 版本号解析（build.bat 与 CI 共用，避免解�
 test\                    测试：Yunit 单测 / GUI 回归 / 加载冒烟 / 沙箱运行器（见「测试」一节）
 ```
 
-> 约定：入口 `Main.ahk` 位于仓库根目录；CapsLock 固定热键即定义在其中，其余快捷键在 `src\Hotkeys\Hotkeys.ahk` 动态注册（可配置）；各功能实现放在 `src\<模块名>\` 文件夹内，便于后续扩展与维护。
+> 约定：入口 `Main.ahk` 位于仓库根目录，只做 `#Include`；CapsLock 固定热键定义在 `src\App\Boot.ahk`，
+> 其余快捷键在 `src\Hotkeys\Hotkeys.ahk` 动态注册（可配置）；各功能实现放在 `src\<模块名>\` 文件夹内，
+> 第三方库统一进 `src\Lib\`，自研共享工具进 `src\Common\`。
 >
 > 运行期数据与入口同级，均不入库：`config.ini`（开关与快捷键）、`Data\`（剪贴板历史明文）、`Log\`（调试日志）。旧版本把它们放在 `src\` 下，首次启动会自动搬迁到根目录。
 

@@ -24,7 +24,7 @@ DEBUG_LOG_ENABLED := false                 ; 屏蔽日志写入
 #Include "..\..\src\Updater\Updater.ahk"   ; 更新按钮依赖待下载状态与按钮文字
 #Include "..\..\src\Clipboard\Clipboard.ahk"
 #Include "..\..\src\Screenshot\Screenshot.ahk"
-#Include "..\..\src\Common\Gdip_All_v2.ahk"
+#Include "..\..\src\Lib\Gdip_All_v2.ahk"
 #Include "..\..\src\Settings\Settings.ahk"
 
 ; 看门狗：15 秒强制关闭窗口并退出（防止窗口残留/卡死打扰用户）

@@ -27,7 +27,7 @@ if FileExist(resultFile)
 #Include "..\..\src\Config\Config.ahk"
 DEBUG_LOG_ENABLED := false
 #Include "..\..\src\DebugLog\DebugLog.ahk"
-#Include "..\..\src\Common\Gdip_All_v2.ahk"
+#Include "..\..\src\Lib\Gdip_All_v2.ahk"
 #Include "..\..\src\Ocr\Ocr.ahk"
 
 ; 沙箱里要测真实外部模块时，用环境变量把模块目录指过去（默认值仍来自 Config）

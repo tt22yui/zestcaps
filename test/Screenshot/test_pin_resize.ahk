@@ -15,7 +15,7 @@ if FileExist(resultFile)
     try FileDelete(resultFile)
 
 #Include "..\..\src\Config\Config.ahk"
-#Include "..\..\src\Common\Gdip_All_v2.ahk"
+#Include "..\..\src\Lib\Gdip_All_v2.ahk"
 #Include "..\..\src\Screenshot\Common\Overlay.ahk"
 #Include "..\..\src\Screenshot\Pin.ahk"
 

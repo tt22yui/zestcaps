@@ -27,7 +27,7 @@ if FileExist(resultFile)
 #Include "..\..\src\Config\Config.ahk"
 DEBUG_LOG_ENABLED := false
 #Include "..\..\src\DebugLog\DebugLog.ahk"
-#Include "..\..\src\Common\Gdip_All_v2.ahk"
+#Include "..\..\src\Lib\Gdip_All_v2.ahk"
 #Include "..\..\src\Screenshot\Common\ToolbarUI.ahk"
 
 token := Gdip_Startup()

@@ -3,7 +3,7 @@
 ; 热键由 Hotkeys.ahk 动态注册（可配置，见 src\Hotkeys\Hotkeys.ahk）
 ; 可通过设置窗口或 config.ini 的 ScreenshotEnabled 开关
 ;
-; 依赖：Gdip 库（src\Common\Gdip_All_v2.ahk）
+; 依赖：Gdip 库（src\Lib\Gdip_All_v2.ahk，第三方）
 ;   来源：mmikeww/AHKv2-Gdip（已适配 AHK v2），仅用于屏幕截图与剪贴板
 ;
 ; 交互流程：
@@ -19,7 +19,7 @@
 ;      保存/钉屏/复制 → 直接输出到剪贴板/文件/置顶，取消由 Esc / 右键承担
 ; ==================================================================
 
-#Include "..\Common\Gdip_All_v2.ahk"
+#Include "..\Lib\Gdip_All_v2.ahk"
 #Include "..\Ocr\Ocr.ahk"             ; 文字识别（系统 Windows.Media.Ocr）
 #Include "..\Common\Anim.ahk"       ; 补间与缓动（工具栏「选区→编辑」过渡；与剪贴板浮窗形变 / 重排同一来源）
 #Include "Common\Overlay.ahk"    ; 覆盖层共享组件（全屏挖洞蒙版 + 4 条边框），选区/编辑器/钉屏三阶段复用

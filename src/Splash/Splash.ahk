@@ -2,11 +2,11 @@
 ; 启动闪屏动画 —— GDI+ 分层窗口，纯代码绘制，无图片资源
 ; 画面：深色毛玻璃圆角卡片（高不透明冷调深灰蓝，深/浅主题都醒目）+ 标题/副标题 + 底部 中/英/A 状态芯片循环点亮（柔和绿/蓝/橙）
 ; 流程：淡入 → 停留 → 淡出 → 自动销毁；定时器驱动，不阻塞热键注册
-; 依赖：Config.ahk（SPLASH_* 参数、SPLASH_ACCENT_* 闪屏专属三色）、Common\Gdip_All_v2.ahk
+; 依赖：Config.ahk（SPLASH_* 参数、SPLASH_ACCENT_* 闪屏专属三色）、Lib\Gdip_All_v2.ahk（第三方库）
 ; 注意：本文件顶层严禁使用 return —— #Include 文件的顶层 return 会终止
 ;       主脚本后续加载（托盘菜单/热键等全部失效），开关判断用 if 块包裹
 ; ==================================================================
-#Include "..\Common\Gdip_All_v2.ahk"
+#Include "..\Lib\Gdip_All_v2.ahk"
 
 ; 声明依赖的全局配置（消除静态分析误报）
 global SPLASH_WIDTH, SPLASH_HEIGHT, SPLASH_RADIUS, SPLASH_DURATION_MS, SPLASH_FADE_MS, SPLASH_FPS

@@ -32,14 +32,35 @@ ReadRBTime(hourEdit, minEdit) {
 }
 
 ; 保存设置并重启脚本（「保存并重启」按钮回调）
-; editPasteKey/editShotKey：两个快捷键文本框（AHK 原生格式，如 ^v / F1）
-; rbOn / editKeepDays / editTimeHour / editTimeMin：回收站页开关、保留天数、每日清空时刻（时/分两个 UpDown 编辑框）
-; autoResetOn / ddlReset：指示器页「空闲自动复位到英文」开关与空闲时间固定档下拉
-; editClipLimit：剪贴板页「普通历史条数」可编辑下拉（置顶项属收藏，不计入该上限）
-; ddlClipKeep：剪贴板页「保留时间」固定档下拉；按选中索引从 CLIP_KEEP_DAYS_OPTIONS 取回天数
-SaveSettings(GuiObj, IndicatorOn, PasteOn, ScreenshotOn, StartupOn, SplashOn, DesktopShortcutOn, AutoUpdateOn, editPasteKey, editShotKey, rbOn, editKeepDays, editTimeHour, editTimeMin, autoResetOn, ddlReset, editClipLimit, ddlClipKeep) {
+; 参数统一收成控件集合 c（由 Settings\Window.ahk 的各页签构建器填充）。
+; 为什么不再用位置参数：原来 18 个形参、调用点又按同一顺序手写一遍，新增一个开关要同时改
+;   签名、注释与调用点，任一处漏改都会静默错位（比如把「保留天数」写进「执行时刻」）。
+;   收成对象后，新增开关 = 构建器里加控件 + 这里加一行别名 + 一行 IniWrite。
+; 别名映射（控件 → 本地值）：
+;   cbIndicator/cbPaste/cbScreenshot/cbStartup/cbSplash/cbDesktopShortcut/cbAutoUpdate/cbAutoReset 开关
+;   editPasteKey/editShotKey 快捷键文本框（AHK 原生格式，如 ^v / F1）
+;   rbCheck 回收站开关；editKeepDays 保留天数；editTimeHour/editTimeMin 每日清空时刻（时/分）
+;   ddlReset 空闲复位档位；editClipLimit 剪贴板条数；ddlClipKeep 剪贴板保留时间档位
+SaveSettings(GuiObj, c) {
     global CONFIG_FILE
     global CLIP_LIMIT_MIN, CLIP_LIMIT_MAX, CLIP_KEEP_DAYS_OPTIONS, AUTO_RESET_SECONDS_OPTIONS
+    IndicatorOn := c.cbIndicator.Value
+    PasteOn := c.cbPaste.Value
+    ScreenshotOn := c.cbScreenshot.Value
+    StartupOn := c.cbStartup.Value
+    SplashOn := c.cbSplash.Value
+    DesktopShortcutOn := c.cbDesktopShortcut.Value
+    AutoUpdateOn := c.cbAutoUpdate.Value
+    editPasteKey := c.editPasteKey
+    editShotKey := c.editShotKey
+    rbOn := c.rbCheck.Value
+    editKeepDays := c.editKeepDays
+    editTimeHour := c.editTimeHour
+    editTimeMin := c.editTimeMin
+    autoResetOn := c.cbAutoReset.Value
+    ddlReset := c.ddlReset
+    editClipLimit := c.editClipLimit
+    ddlClipKeep := c.ddlClipKeep
     ; 快捷键冲突校验（非法 / CapsLock / 两功能相同均在此拦截）
     err := ValidateHotkeyPair(editPasteKey.Value, editShotKey.Value, "剪贴板列表", "区域截图")
     if err != "" {

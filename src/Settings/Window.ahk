@@ -35,7 +35,7 @@ OpenSettings() {
     ; ---- 页签外：底部按钮 ----
     tabCtl.UseTab()    ; 回到页签外，底部按钮不受页签切换影响
     btnSave := settingsGui.Add("Button", "x210 y264 w116 h28", "保存并重启")
-    btnSave.OnEvent("Click", (*) => SaveSettings(settingsGui, c.cbIndicator.Value, c.cbPaste.Value, c.cbScreenshot.Value, c.cbStartup.Value, c.cbSplash.Value, c.cbDesktopShortcut.Value, c.cbAutoUpdate.Value, c.editPasteKey, c.editShotKey, c.rbCheck.Value, c.editKeepDays, c.editTimeHour, c.editTimeMin, c.cbAutoReset.Value, c.ddlReset, c.editClipLimit, c.ddlClipKeep))
+    btnSave.OnEvent("Click", (*) => SaveSettings(settingsGui, c))
     btnCancel := settingsGui.Add("Button", "x326 y264 w56 h28", "取消")
     btnCancel.OnEvent("Click", (*) => CloseSettings(settingsGui))
 

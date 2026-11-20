@@ -3,7 +3,7 @@
 ; 覆盖：BuildClockTime（纯函数）、ValidateRecycleBin、IniReadInt（整数配置读取）
 ;
 ; 重点回归（本文件的 include 特意包含 Gdip）：
-;   src\Common\Gdip_All_v2.ahk 曾自定义 IsNumber/IsInteger 并**覆盖 AHK 内置同名函数**
+;   src\Lib\Gdip_All_v2.ahk 曾自定义 IsNumber/IsInteger 并**覆盖 AHK 内置同名函数**
 ;   （只认数字类型、不认 "09" 这类数字字符串），曾导致两个真实故障：
 ;     1) 设置窗口点「保存并重启」总是报「清空时刻格式错误」（ReadRBTime 用 IsNumber 判断控件文本）；
 ;     2) ini 里的整数配置被静默替换成默认值（IniReadInt 同样用了 IsNumber）。
@@ -34,7 +34,7 @@ DEBUG_LOG_ENABLED := false     ; 屏蔽日志写入
 ; 二是避免 Hotkeys.ahk 里对 ClipboardListToggle/SelectRegionToCapture 的跨模块误报告警
 #Include "..\..\src\Clipboard\Clipboard.ahk"
 #Include "..\..\src\Screenshot\Screenshot.ahk"
-#Include "..\..\src\Common\Gdip_All_v2.ahk"   ; 显式引入 Gdip（验证它不再覆盖内置 IsNumber/IsInteger）
+#Include "..\..\src\Lib\Gdip_All_v2.ahk"   ; 显式引入 Gdip（验证它不再覆盖内置 IsNumber/IsInteger）
 #Include "..\..\src\Settings\Settings.ahk"
 
 class SettingsUnitTest {

@@ -27,7 +27,7 @@ ZestCaps 项目自身代码以 [GNU Affero General Public License v3.0](LICENSE)
 
 - 组件：GDI+ standard library by tic (Tariq Porter) 及后续维护者
   （Rseding91、fincs、nnnik、Bartlomiej Uliasz、ysquare 等，详见文件内修订记录）
-- 位置：`src/Common/Gdip_All_v2.ahk`
+- 位置：`src/Lib/Gdip_All_v2.ahk`
 - 许可：原作者声明可自由用于商业与非商业分发（"can be distributed for
   commercial and non-commercial use"）；原文件未随附正式许可文本。
 - 上游参考：<https://www.autohotkey.com/boards/viewtopic.php?t=6517>
