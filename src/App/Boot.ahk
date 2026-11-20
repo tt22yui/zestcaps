@@ -27,16 +27,14 @@ DebugLog("=== 脚本启动 v" APP_VERSION "（总加载耗时 " (A_TickCount - S
 
 ; ==================================================================
 ; 启动动作（顺序即依赖顺序）
-;   RegisterCustomHotkeys —— 剪贴板列表 / 区域截图等可配置热键，见 src\Hotkeys\Hotkeys.ahk
+;   RegisterCustomHotkeys —— 剪贴板列表 / 区域截图 / 应用启动器等可配置热键，见 src\Hotkeys\Hotkeys.ahk
 ;   InitClipboardHistory  —— 载入落盘历史并监听；显式调用而非模块顶层自执行，
 ;                            否则单测/include 模块会连带注册 OnClipboardChange
-;   InitLauncherHotkey    —— 启动器（原型）Alt+Space，被占用时回退 Ctrl+Alt+Space
 ;   InitStartupUpdateCheck—— 仅编译版 + 开关开启时静默检查更新，不阻塞启动
 ; ==================================================================
 AppStart() {
     RegisterCustomHotkeys()
     InitClipboardHistory()
-    InitLauncherHotkey()
     InitStartupUpdateCheck()
 }
 

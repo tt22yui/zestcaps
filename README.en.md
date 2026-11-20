@@ -93,12 +93,12 @@ The CapsLock-based input method switching on macOS has always been a great exper
 - The indicator flashes once as feedback on reset; only keyboard idle time triggers it (mouse movement does not count), and a single idle period resets only once
 - Disabled by default
 
-### 11. App Launcher (Alt+Space, prototype)
+### 11. App Launcher (Ctrl+Shift+Space, prototype)
 
-- Press `Alt+Space` to open an input box; typing a name fuzzy-matches Start Menu apps (word initials work too, e.g. `vsc`). `↑↓` to select, `Enter` to run, `Esc` to close; a leading `>` runs a command directly
-- If another program already owns the hotkey, it falls back to `Ctrl+Alt+Space` (the key actually registered is written to the log)
+- Press `Ctrl+Shift+Space` to open an input box; typing a name fuzzy-matches Start Menu apps (word initials work too, e.g. `vsc`). `↑↓` to select, `Enter` to run, `Esc` to close; a leading `>` runs a command directly
+- The hotkey is configurable on the "Launcher" tab in the settings window in AHK-native format and takes effect after a restart; if another program owns it, it is simply not registered and the failing key is written to the log
 - Extra entries can be added under `[LauncherApps]` in `config.ini`: `name=program path / full command line / URL`
-- Currently a **prototype**: plain single-column list, no icons, no Microsoft Store (UWP) apps (so "Terminal" or "Calculator" may not be found), and not yet exposed in the settings window (cannot be toggled like other features)
+- Currently a **prototype**: plain single-column list, no icons, no Microsoft Store (UWP) apps (so "Terminal" or "Calculator" may not be found), and it has no separate on/off switch yet (the configured hotkey is registered at startup)
 
 ## Input Method Detection Principle
 
@@ -217,7 +217,7 @@ test\                   Tests: Yunit unit tests / GUI regression / load smoke / 
     - `[Clipboard]`: `Limit` (clipboard history item limit, 10–500, applies to regular history only), `KeepDays` (retention time, `0` = unlimited, cleans regular history only)
     - `[RecycleBin]`: `KeepDays` (retention days), `Time` (daily execution time `HH:mm`)
     - `[AutoReset]`: `IdleSeconds` (idle-reset seconds; only the 10/30/60-minute tiers 600/1800/3600 are accepted, and other values are normalized to the nearest tier)
-  - Configurable hotkeys (`[Hotkeys]` section: `ClipList`, `Screenshot`), fill in AHK-native format directly in the settings window "hotkeys" text boxes (e.g. `^v`, `F1`); effective after save & restart
+  - Configurable hotkeys (`[Hotkeys]` section: `ClipList`, `Screenshot`, `Launcher`), fill in AHK-native format directly in the settings window's hotkey text boxes (e.g. `^v`, `F1`, `^+Space`); effective after save & restart
 - `src\Config\Config.ahk`: remaining hardcoded parameters
   - Menu text (`MENU_TITLE`, `MENU_SETTINGS`, `MENU_RESTART`, `MENU_EXIT`)
   - Indicator text/colors/size/offset/font (`IND_*`)

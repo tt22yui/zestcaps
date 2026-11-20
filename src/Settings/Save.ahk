@@ -38,7 +38,7 @@ ReadRBTime(hourEdit, minEdit) {
 ;   收成对象后，新增开关 = 构建器里加控件 + 这里加一行别名 + 一行 IniWrite。
 ; 别名映射（控件 → 本地值）：
 ;   cbIndicator/cbPaste/cbScreenshot/cbStartup/cbSplash/cbDesktopShortcut/cbAutoUpdate/cbAutoReset 开关
-;   editPasteKey/editShotKey 快捷键文本框（AHK 原生格式，如 ^v / F1）
+;   editPasteKey/editShotKey/editLauncherKey 快捷键文本框（AHK 原生格式，如 ^v / F1 / ^+Space）
 ;   rbCheck 回收站开关；editKeepDays 保留天数；editTimeHour/editTimeMin 每日清空时刻（时/分）
 ;   ddlReset 空闲复位档位；editClipLimit 剪贴板条数；ddlClipKeep 剪贴板保留时间档位
 SaveSettings(GuiObj, c) {
@@ -53,6 +53,7 @@ SaveSettings(GuiObj, c) {
     AutoUpdateOn := c.cbAutoUpdate.Value
     editPasteKey := c.editPasteKey
     editShotKey := c.editShotKey
+    editLauncherKey := c.editLauncherKey
     rbOn := c.rbCheck.Value
     editKeepDays := c.editKeepDays
     editTimeHour := c.editTimeHour
@@ -61,8 +62,9 @@ SaveSettings(GuiObj, c) {
     ddlReset := c.ddlReset
     editClipLimit := c.editClipLimit
     ddlClipKeep := c.ddlClipKeep
-    ; 快捷键冲突校验（非法 / CapsLock / 两功能相同均在此拦截）
-    err := ValidateHotkeyPair(editPasteKey.Value, editShotKey.Value, "剪贴板列表", "区域截图")
+    ; 快捷键冲突校验（非法 / CapsLock / 三个功能互相重复均在此拦截）
+    err := ValidateHotkeySet([editPasteKey.Value, editShotKey.Value, editLauncherKey.Value]
+        , ["剪贴板列表", "区域截图", "应用启动器"])
     if err != "" {
         MsgBox err, "设置", "IconX"
         return
@@ -123,6 +125,7 @@ SaveSettings(GuiObj, c) {
         ; 快捷键配置写回（重启后由 Hotkeys.ahk 读取并动态注册）
         IniWrite editPasteKey.Value, CONFIG_FILE, "Hotkeys", "ClipList"
         IniWrite editShotKey.Value, CONFIG_FILE, "Hotkeys", "Screenshot"
+        IniWrite editLauncherKey.Value, CONFIG_FILE, "Hotkeys", "Launcher"
         ; 同步开机启动快捷方式（config.ini 状态与系统启动项保持一致）
         SetStartup(StartupOn)
         ; 同步桌面快捷方式（config.ini 状态与桌面快捷方式保持一致）

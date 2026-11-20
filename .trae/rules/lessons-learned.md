@@ -68,6 +68,11 @@ alwaysApply: true
 
 - **`::` 热键在脚本加载期就注册，与自动执行段的执行顺序无关**：把主程序复用成「子命令进程」（本项目 `--recycle-clean` worker 用自身 exe 副本拉起）时，哪怕分支写在所有 `#Include` 之前、命中后立刻 `ExitApp`，`CapsLock::HandleCapsLock()` 也已经注册好了 —— 而它依赖的模块顶层初始化（`global capsBusy := false`）在 `#Include` 位置，**永远执行不到**。于是 worker 运行期间（本机回收站 11 万项，枚举要 80 秒）用户一按 CapsLock 就进 `HandleCapsLock()` 读未赋值变量，弹 `This global variable has not been assigned a value`。两条必做：① 分支第一件事 `Suspend(true)`（只挂起热键，不影响 `SetTimer` / `Run` / COM）；② `OnError(...)` 兜底 —— 无 UI 的后台进程一旦弹出模态框，整条任务就卡死（本项目表现为清理跑不完 → `LastRun` 不写回 → 下次启动继续补清）。排查线索：错误框标题是**副本 exe 名**（`zc-clean.exe`）而不是主程序名，call stack 顶帧正是那个静态热键。
 
+- **`Tab3` 页签条的宽度按字体算，多一个页签就可能超出控件宽**：本机实测 9pt 微软雅黑下，
+  2 字页签约 54–56px、3 字页签约 57px（内边距占大头，改短标签几乎不省空间）；设置窗口 7 个页签
+  总宽 392px > `w360`，末尾「关于」会被裁掉。正解是页签条单独用 8pt（实测 350px）或同步加宽窗口；
+  改完后用 `TCM_GETITEMRECT(0x130A)` 读最后一项右边界核对，别只靠目测。
+
 ## Windows 平台行为（不是本仓库的 bug）
 
 - **全屏置顶覆盖层会让 Explorer 重绘任务栏一帧，把「压在任务栏后面的窗口」短暂露出来**：现象是桌面有个窗口下边缘被任务栏压住（实测某个 Electron 窗口 `y=-9、高 1048`，底边 1039 > 任务栏顶 1030，被压 9px），按下 F1 时它“闪一下”。用 `SetWinEventHook` 抓 F1 全程（`FOREGROUND`/`SHOW`/`HIDE`/`REORDER`）后确认：**我们没激活任何窗口（`FOREGROUND` 0 次）、没有让任何第三方窗口显隐、任务栏也没有被重排（`REORDER` 0 次）**——窗口始终在原位，是任务栏那一帧没画出来才透出了它。**Windows 自带的 Win+Shift+S 在同样场景下也会闪**（日志里 `Windows.UI.Core.CoreWindow '屏幕截图'` 抢前台），所以这是系统级合成行为，别再当本仓库的 bug 追。

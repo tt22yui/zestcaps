@@ -54,9 +54,11 @@ try {
 }
 
 ; 验证自定义快捷键动态注册（真实模块 + 真实注册函数）
-; 注意：两项功能默认都关闭，全新环境（CI 无 config.ini → 生成全 0）下注册函数会跳过二者。
+; 注意：剪贴板 / 截图两项默认都关闭，全新环境（CI 无 config.ini → 生成全 0）下注册函数会跳过二者。
 ; 若沿用默认值，本段就会退化成「只验证 RegisterCustomHotkeys 没抛异常」——真正的注册逻辑回归会溜过去。
 ; 故显式把两个开关打开再注册，确保走到 Hotkey(...) 注册路径（与第 10 行强制 SplashEnabled 同款思路）。
+; 启动器没有独立开关（始终注册），但注册失败只写日志、不抛出，故这里只校验配置的键合法，
+; 不探测是否注册成功（测试机 / CI 上该键可能被别的程序占用，探测会让用例随机失败）。
 ClipboardListEnabled := true
 ScreenshotEnabled := true
 try {
@@ -64,7 +66,9 @@ try {
     ; 已注册的热键可用 Hotkey 开关指令探测（未注册会抛错）
     Hotkey ClipListKey, "On"
     Hotkey ScreenshotKey, "On"
-    FileAppend "OK: 自定义快捷键注册成功 (" ClipListKey " / " ScreenshotKey ")`n", testFile
+    if !IsValidHotkey(LauncherKey)
+        throw Error("LauncherKey 非法: [" LauncherKey "]")
+    FileAppend "OK: 自定义快捷键注册成功 (" ClipListKey " / " ScreenshotKey " / 启动器 " LauncherKey ")`n", testFile
 } catch as err {
     failCount += 1
     FileAppend "FAIL: 自定义快捷键注册失败: " err.Message " @" err.Line "`n", testFile

@@ -20,9 +20,13 @@ OpenSettings() {
     settingsGui.OnEvent("Escape", (*) => CloseSettings(settingsGui))
     settingsGui.SetFont("s9", "Microsoft YaHei")
 
-    ; 页签分组：通用（启动相关）/ 指示器 / 剪贴板（粘贴）/ 截图（开关）/ 回收站 / 关于
+    ; 页签分组：通用（启动相关）/ 指示器 / 剪贴板（粘贴）/ 截图（开关）/ 回收站 / 启动器 / 关于
     ; 各功能模块开关归入各自页签，对应快捷键跟随所在页签，新增模块只需加页签
-    tabCtl := settingsGui.Add("Tab3", "x14 y12 w360 h240", ["通用", "指示器", "剪贴板", "截图", "回收站", "关于"])
+    ; ⚠️ 页签条单独用 8pt：7 个页签在 9pt 下实测总宽 392px > 控件宽 360px，末尾的「关于」会被裁掉；
+    ;    8pt 实测 350px 可放下。页签内控件立刻恢复 9pt，正文观感不变。
+    settingsGui.SetFont("s8", "Microsoft YaHei")
+    tabCtl := settingsGui.Add("Tab3", "x14 y12 w360 h240", ["通用", "指示器", "剪贴板", "截图", "回收站", "启动器", "关于"])
+    settingsGui.SetFont("s9", "Microsoft YaHei")
 
     c := {}   ; 控件引用集合：各页签构建器写入，底部「保存并重启」按钮回调读取
     _SettingsBuildGeneral(settingsGui, tabCtl, c)
@@ -30,6 +34,7 @@ OpenSettings() {
     _SettingsBuildClipboard(settingsGui, tabCtl, c)
     _SettingsBuildScreenshot(settingsGui, tabCtl, c)
     _SettingsBuildRecycleBin(settingsGui, tabCtl, c)
+    _SettingsBuildLauncher(settingsGui, tabCtl, c)
     _SettingsBuildAbout(settingsGui, tabCtl, c)
 
     ; ---- 页签外：底部按钮 ----
@@ -56,6 +61,19 @@ _SettingsBuildGeneral(gui, tabCtl, c) {
     c.cbSplash.Value := SplashEnabled
     c.cbDesktopShortcut := gui.Add("CheckBox", "x44 y112 w306", "创建桌面快捷方式")
     c.cbDesktopShortcut.Value := DesktopShortcutEnabled
+}
+
+; ---- 启动器页：快捷键（原型，暂无独立开关）----
+_SettingsBuildLauncher(gui, tabCtl, c) {
+    global LauncherKey
+    tabCtl.UseTab(6)
+    gui.Add("GroupBox", "x28 y40 w332 h140", "应用启动器（原型）")
+    gui.Add("Text", "x44 y64 w306 h18", "输入应用名运行；以 > 开头直接执行命令")
+    gui.Add("Text", "x44 y96 w64 h20", "快捷键")
+    ; 文本框直接填 AHK 原生格式（默认 ^+Space），保存后由 Hotkeys.ahk 重新注册
+    c.editLauncherKey := gui.Add("Edit", "x110 y92 w208 h22", LauncherKey)
+    gui.Add("Text", "x44 y124 w300 h18", "AHK 原生格式（如 ^+Space），保存后重启生效")
+    gui.Add("Text", "x44 y146 w300 h18", "被其他程序占用时不会注册，日志里会写明")
 }
 
 ; ---- 指示器页 ----
@@ -143,7 +161,7 @@ _SettingsBuildRecycleBin(gui, tabCtl, c) {
 ; ---- 关于页：版本信息 + 自动更新（精简文字，沿用 x28/x44 对齐网格）----
 _SettingsBuildAbout(gui, tabCtl, c) {
     global APP_VERSION, AutoUpdateEnabled
-    tabCtl.UseTab(6)
+    tabCtl.UseTab(7)
     ; 版本信息分组（一行精简）
     gui.Add("GroupBox", "x28 y40 w332 h64", "版本信息")
     gui.Add("Text", "x44 y62 w44 h20", "版本")

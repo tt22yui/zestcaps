@@ -85,6 +85,23 @@ Check(IsObject(resetCtrl), "指示器页存在「空闲时间」下拉且回显 
 freezeCtrl := FindCtrlByText(winHwnd, "冻结屏幕画面（按下热键即定格）")
 Check(!IsObject(freezeCtrl), "截图页不再提供「冻结屏幕画面」开关")
 
+; ---- 启动器页：分组存在，快捷键输入框回显当前配置 ----
+; Edit 的文本用 .Value 读（.Text 对 Edit 不保证返回内容），故这里单独遍历控件
+launcherGroup := FindCtrlByText(winHwnd, "应用启动器（原型）")
+Check(IsObject(launcherGroup), "启动器页存在「应用启动器（原型）」分组")
+launcherEditCtrl := ""
+for launcherHwnd in WinGetControlsHwnd("ahk_id " winHwnd) {
+    launcherCtrl := ""
+    try launcherCtrl := GuiCtrlFromHwnd(launcherHwnd)
+    if !IsObject(launcherCtrl)
+        continue
+    launcherVal := ""
+    try launcherVal := launcherCtrl.Value
+    if (launcherCtrl.Type = "Edit" && launcherVal = LauncherKey)
+        launcherEditCtrl := launcherCtrl
+}
+Check(IsObject(launcherEditCtrl), "启动器快捷键输入框回显 [" LauncherKey "]")
+
 ; ---- 默认态：无待下载更新时按钮为「检查更新」----
 ; 注意：本文件顶层变量都是脚本级全局（与 src 内所有模块同处一个作用域），
 ; 命名必须避开 src 里的局部变量名（如 btn），否则触发 #Warn 的 LocalSameAsGlobal 告警

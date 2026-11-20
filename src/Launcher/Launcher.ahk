@@ -1,6 +1,7 @@
 ; ==================================================================
 ; 启动器（原型）—— 一个输入框 + 一个结果列表
 ; 交互：热键开关；输入即过滤；↑↓ 选择、Enter 运行、Esc / 失焦 / 空闲自动关闭
+; 热键由 src\Hotkeys\Hotkeys.ahk 统一注册（默认 Ctrl+Shift+Space，设置窗口可改）
 ; 刻意保持最小的部分（正式化时再逐项决定）：
 ;   - 索引只在首次打开时建一次（本机 407 个 .lnk 约 68ms），新装程序需重载脚本
 ;   - 无图标、无 UWP、无拼音首字母、无 frecency、无动作面板、无设置页开关
@@ -40,26 +41,7 @@ LauncherResults := []    ; 当前匹配结果
 LauncherSel     := 0     ; 当前选中行（1 起；0 = 无）
 LauncherIdle    := 0     ; 最后一次交互的时刻（A_TickCount）
 
-; ------------------------------------------------------------------
-; 热键注册（Main.ahk 调用）：默认 Alt+Space；被占用（本机 ALTRun 就占着这个键）
-; 时回退 Ctrl+Alt+Space —— 注册失败只写日志，不影响启动
-; ------------------------------------------------------------------
-InitLauncherHotkey() {
-    try {
-        Hotkey("!Space", (*) => LauncherToggle(), "On")
-        DebugLog("启动器: 热键 Alt+Space 已注册")
-        return
-    } catch as err {
-        DebugLog("启动器: Alt+Space 注册失败（可能被 ALTRun 等占用）- " err.Message)
-    }
-    try {
-        Hotkey("^!Space", (*) => LauncherToggle(), "On")
-        DebugLog("启动器: 回退热键 Ctrl+Alt+Space 已注册")
-    } catch as err {
-        DebugLog("启动器: 回退热键 Ctrl+Alt+Space 注册失败 - " err.Message)
-    }
-}
-
+; 热键回调（注册在 src\Hotkeys\Hotkeys.ahk）：已开则关，未开则开
 LauncherToggle() {
     global LauncherGui
     if LauncherGui
