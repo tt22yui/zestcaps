@@ -63,17 +63,21 @@ _SettingsBuildGeneral(gui, tabCtl, c) {
     c.cbDesktopShortcut.Value := DesktopShortcutEnabled
 }
 
-; ---- 启动器页：快捷键（原型，暂无独立开关）----
+; ---- 启动器页：开关 + 快捷键（开关关闭时快捷键输入框置灰）----
 _SettingsBuildLauncher(gui, tabCtl, c) {
-    global LauncherKey
+    global LauncherKey, LauncherEnabled
     tabCtl.UseTab(6)
-    gui.Add("GroupBox", "x28 y40 w332 h140", "应用启动器（原型）")
-    gui.Add("Text", "x44 y64 w306 h18", "输入应用名运行；以 > 开头直接执行命令")
-    gui.Add("Text", "x44 y96 w64 h20", "快捷键")
+    gui.Add("GroupBox", "x28 y40 w332 h150", "应用启动器")
+    c.cbLauncher := gui.Add("CheckBox", "x44 y62 w306", "启用应用启动器")
+    c.cbLauncher.Value := LauncherEnabled
+    gui.Add("Text", "x44 y94 w64 h20", "快捷键")
     ; 文本框直接填 AHK 原生格式（默认 ^+Space），保存后由 Hotkeys.ahk 重新注册
-    c.editLauncherKey := gui.Add("Edit", "x110 y92 w208 h22", LauncherKey)
-    gui.Add("Text", "x44 y124 w300 h18", "AHK 原生格式（如 ^+Space），保存后重启生效")
-    gui.Add("Text", "x44 y146 w300 h18", "被其他程序占用时不会注册，日志里会写明")
+    c.editLauncherKey := gui.Add("Edit", "x110 y90 w208 h22", LauncherKey)
+    gui.Add("Text", "x44 y122 w300 h18", "输入应用名运行；以 > 开头直接执行命令")
+    gui.Add("Text", "x44 y144 w300 h18", "AHK 原生格式（如 ^+Space），保存后重启生效")
+    ; 关闭时把快捷键输入框置灰：不注册热键，填了也不会生效（与指示器页的联动同款写法）
+    c.editLauncherKey.Enabled := LauncherEnabled
+    c.cbLauncher.OnEvent("Click", (*) => _ToggleLauncherEnabled(c.cbLauncher.Value, c.editLauncherKey))
 }
 
 ; ---- 指示器页 ----
@@ -189,4 +193,9 @@ _SettingsBuildAbout(gui, tabCtl, c) {
 _ToggleAutoResetEnabled(On, cbAutoReset, ddlReset) {
     cbAutoReset.Enabled := On
     ddlReset.Enabled := On
+}
+
+; 启动器开关联动：关闭时禁用快捷键输入框（不注册热键，填了也不会生效）
+_ToggleLauncherEnabled(On, editLauncherKey) {
+    editLauncherKey.Enabled := On
 }

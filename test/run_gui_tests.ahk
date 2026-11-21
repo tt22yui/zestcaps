@@ -42,6 +42,8 @@ tests := [
     "Screenshot\test_pin_resize.ahk",
     ; 设置窗口
     "Settings\test_settings_gui.ahk",
+    ; 应用启动器浮窗（图标 / 主题底色 / 状态行 / Esc）
+    "Launcher\test_launcher_gui.ahk",
     ; 剪贴板历史列表浮窗
     "Clipboard\test_clip_list_gui.ahk",
     ; 加载 / 冒烟（执行各模块顶层代码，补上此前无人聚合的孤儿用例）

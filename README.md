@@ -103,15 +103,23 @@ macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大�
 - 复位时闪一下输入状态指示器反馈；仅在「键盘」空闲时触发（鼠标移动不算输入），同一段空闲只复位一次
 - 默认关闭
 
-### 11. 应用启动器（Ctrl+Shift+Space，原型）
+### 11. 应用启动器（Ctrl+Shift+Space，可在设置里关闭）
 
-- 按 `Ctrl+Shift+Space` 弹出输入框，输入名称即可模糊匹配开始菜单里的应用（词首字母也能命中，如 `vsc`）；
+- 按 `Ctrl+Shift+Space` 弹出输入框，输入名称即可模糊匹配：开始菜单快捷方式、`[LauncherApps]` 手写项，
+  以及开始菜单里的应用商店（UWP）应用（「终端」「计算器」「设置」这类也搜得到）；词首字母也能命中（如 `vsc`）；
   `↑↓` 选择、`Enter` 运行、`Esc` 关闭，以 `>` 开头可直接执行命令
-- 快捷键可在设置窗口「启动器」页修改（AHK 原生格式，保存后重启生效）；被其他程序占用时
-  不会注册，日志里会写明实际失败的键
+- **最近使用**：输入框为空时列出最近用过的 8 个应用（按使用次数 + 新鲜度加权：近 3 天 / 近 14 天分级加分），
+  常用应用在同一匹配档位里自动提前；记录存在 `Data\launcher_usage.ini`，只记应用名与次数，不含任何输入内容
+- **图标与深色**：每个应用带自身图标（图标取自快捷方式目标；取不到就只显示文字）；
+  界面跟随系统深浅色，深色下窗口、列表、输入框统一上暗色（Win10 上列表选中条可能仍是系统蓝）
+- **底部状态行**：左侧显示选中项的「来源 · 路径」（来源为 开始菜单 / 手写 / UWP / 命令，路径过长按像素截断），
+  右侧固定显示 `↑↓ 选择 · Enter 运行 · Esc 关闭`；查询没命中时左侧显示「没有匹配项」，
+  首次打开（还没有使用记录、输入框为空）显示「输入应用名开始搜索，用过的应用会出现在这里」
+- 开关与快捷键在设置窗口「启动器」页：关掉「启用应用启动器」后**不再注册热键**（快捷键输入框同时置灰），
+  被其他程序占用时不会注册，日志里会写明实际失败的键；快捷键为 AHK 原生格式，保存后重启生效
 - 可在 `config.ini` 的 `[LauncherApps]` 段手写条目：`名称=程序路径 / 整条命令行 / 网址`
-- 当前为**原型**：纯文本单列、无图标、不含应用商店（UWP）应用（「终端」「计算器」等可能搜不到），
-  也还没有独立开关（启动时按配置的热键注册）
+- 应用商店（UWP）应用清单由 `scripts\list-start-apps.ps1`（`Get-StartApps`）生成，缓存在 `Data\launcher_uwp.txt`；
+  缓存缺失或超过 7 天才在后台刷新一次（不阻塞打开），所以**新装的应用**要等缓存刷新或删掉该文件后才出现
 
 ## 输入法检测原理
 
@@ -164,9 +172,10 @@ src\
 │       ├── Edit.ahk    编辑态进出 + 粘贴出口
 │       └── Events.ahk  点击回调 + 键盘 / 滚轮 / 鼠标 / 焦点事件
 ├── Launcher\
-│   ├── Launcher.ahk    应用启动器（原型：输入框 + 结果列表 + 热键/失焦/空闲兜底）
-│   ├── Match.ahk       名称打分与取前 N（纯函数）
-│   └── Index.ahk       索引：开始菜单 .lnk + [LauncherApps] 手写项
+│   ├── Launcher.ahk    应用启动器（输入框 + 结果列表 + 图标 + 深浅色 + 底部状态行）
+│   ├── Match.ahk       名称打分与取前 N（纯函数；支持最近使用加权）
+│   ├── Index.ahk       索引：开始菜单 .lnk + [LauncherApps] 手写项 + UWP 清单缓存与后台刷新
+│   └── Usage.ahk       最近使用（frecency）存储与加分（纯函数可单测）
 ├── RecycleBin\
 │   └── RecycleBin.ahk  定时清空回收站（保留 N 天，每日固定时刻触发）
 ├── Hotkeys\
@@ -212,6 +221,7 @@ src\
     └── TrayMenu.ahk     托盘菜单初始化（设置/重启/退出）
 build.bat                编译脚本（输出 output\zestcaps_v<版本>.exe）
 scripts\read-version.ps1 版本号解析（build.bat 与 CI 共用，避免解析规则漂移）
+scripts\list-start-apps.ps1 应用清单（Get-StartApps → 「名称<TAB>AppID」，启动器 UWP 缓存用）
 test\                    测试：Yunit 单测 / GUI 回归 / 加载冒烟 / 沙箱运行器（见「测试」一节）
 ```
 
@@ -226,7 +236,8 @@ test\                    测试：Yunit 单测 / GUI 回归 / 加载冒烟 / 沙
 - `config.ini`：功能开关与可配置快捷键
   - 功能开关初始状态，设置窗口保存时自动写回（注意分段：`IndicatorEnabled` 在 `[Indicator]` 段，其余开关在 `[Features]` 段，回收站与剪贴板参数各有独立段）：
     - `[Indicator]` 段：`IndicatorEnabled`
-    - `[Features]` 段：`ClipboardListEnabled`、`ScreenshotEnabled`、`SplashEnabled`、`StartupEnabled`、`DesktopShortcutEnabled`、`RecycleBinEnabled`、`AutoUpdateEnabled`、`AutoResetEnglishEnabled`
+    - `[Features]` 段：`ClipboardListEnabled`、`ScreenshotEnabled`、`SplashEnabled`、`StartupEnabled`、`DesktopShortcutEnabled`、`RecycleBinEnabled`、`AutoUpdateEnabled`、`AutoResetEnglishEnabled`、`LauncherEnabled`（应用启动器，**默认 1**，关闭后不注册热键）
+    - `[LauncherApps]` 段：手写启动项，一行一个 `名称=目标`（目标可填程序路径、整条命令行或网址；`;` / `#` 开头的行视为注释）
     - `[Clipboard]` 段：`Limit`（剪贴板历史条数上限，10-500，只限制普通历史）、`KeepDays`（保留时间，`0` = 不限，只清理普通历史）
     - `[RecycleBin]` 段：`KeepDays`（保留天数）、`Time`（每日执行时刻 `HH:mm`）
     - `[AutoReset]` 段：`IdleSeconds`（空闲复位秒数，仅接受 10/30/60 分钟档位即 600/1800/3600，非档位取值归一到最接近的档位）

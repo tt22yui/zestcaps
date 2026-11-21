@@ -17,6 +17,7 @@ tests := [
     "Config\test_unit_config.ahk",
     "DebugLog\test_unit_debuglog.ahk",
     "Hotkeys\test_unit_hotkeys.ahk",
+    "Launcher\test_unit_launcher.ahk",   ; 启动器：打分档位 / 取前 N / frecency / UWP 清单解析（纯函数）
     "Clipboard\test_unit_clipboard.ahk",
     "Updater\test_unit_updater.ahk",
     "RecycleBin\test_unit_recyclebin.ahk",

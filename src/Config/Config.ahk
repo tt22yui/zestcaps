@@ -113,6 +113,7 @@ RecycleBinEnabled       := IniReadText(CONFIG_FILE, "Features", "RecycleBinEnabl
 AutoUpdateEnabled       := IniReadText(CONFIG_FILE, "Features", "AutoUpdateEnabled", 0) = "1"             ; 自动检查更新：1=开 0=关（默认关，仅编译版生效）
 AutoResetEnglishEnabled := IniReadText(CONFIG_FILE, "Features", "AutoResetEnglishEnabled", 0) = "1"          ; 空闲自动复位到英文：1=开 0=关（默认关，依赖输入状态指示器）
 ClipboardListEnabled    := IniReadText(CONFIG_FILE, "Features", "ClipboardListEnabled", 0) = "1"            ; 剪贴板列表（默认 Ctrl+Shift+V，热键可配置）：1=开 0=关（默认关）
+LauncherEnabled         := IniReadText(CONFIG_FILE, "Features", "LauncherEnabled", 1) = "1"                ; 应用启动器（默认 Ctrl+Shift+Space，热键可配置）：1=开 0=关（默认开，保持既有行为）
 ; ==================================================================
 ; 剪贴板列表参数（条数上限在设置页可调；其余硬编码）
 ; ==================================================================
@@ -495,6 +496,8 @@ if !FileExist(CONFIG_FILE) {
         IniWrite 0, CONFIG_FILE, "Features", "AutoUpdateEnabled"
         IniWrite 0, CONFIG_FILE, "Features", "AutoResetEnglishEnabled"
         IniWrite 0, CONFIG_FILE, "Features", "ClipboardListEnabled"
+        ; 启动器是唯一「默认开启」的额外功能（既有行为：装上就能用），故这里写 1
+        IniWrite 1, CONFIG_FILE, "Features", "LauncherEnabled"
         IniWrite CLIP_LIMIT_DEFAULT, CONFIG_FILE, "Clipboard", "Limit"
         IniWrite CLIP_KEEP_DAYS_DEFAULT, CONFIG_FILE, "Clipboard", "KeepDays"
     } catch as configErr {

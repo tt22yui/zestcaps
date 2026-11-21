@@ -38,6 +38,7 @@ ReadRBTime(hourEdit, minEdit) {
 ;   收成对象后，新增开关 = 构建器里加控件 + 这里加一行别名 + 一行 IniWrite。
 ; 别名映射（控件 → 本地值）：
 ;   cbIndicator/cbPaste/cbScreenshot/cbStartup/cbSplash/cbDesktopShortcut/cbAutoUpdate/cbAutoReset 开关
+;   cbLauncher 启动器开关
 ;   editPasteKey/editShotKey/editLauncherKey 快捷键文本框（AHK 原生格式，如 ^v / F1 / ^+Space）
 ;   rbCheck 回收站开关；editKeepDays 保留天数；editTimeHour/editTimeMin 每日清空时刻（时/分）
 ;   ddlReset 空闲复位档位；editClipLimit 剪贴板条数；ddlClipKeep 剪贴板保留时间档位
@@ -51,6 +52,7 @@ SaveSettings(GuiObj, c) {
     SplashOn := c.cbSplash.Value
     DesktopShortcutOn := c.cbDesktopShortcut.Value
     AutoUpdateOn := c.cbAutoUpdate.Value
+    LauncherOn := c.cbLauncher.Value
     editPasteKey := c.editPasteKey
     editShotKey := c.editShotKey
     editLauncherKey := c.editLauncherKey
@@ -62,9 +64,18 @@ SaveSettings(GuiObj, c) {
     ddlReset := c.ddlReset
     editClipLimit := c.editClipLimit
     ddlClipKeep := c.ddlClipKeep
-    ; 快捷键冲突校验（非法 / CapsLock / 三个功能互相重复均在此拦截）
-    err := ValidateHotkeySet([editPasteKey.Value, editShotKey.Value, editLauncherKey.Value]
-        , ["剪贴板列表", "区域截图", "应用启动器"])
+    ; 快捷键冲突校验（非法 / CapsLock / 互相重复均在此拦截）
+    ; ⚠️ 校验集合按开关动态拼：启动器关闭时不注册它的热键，也不该拿它去和别的键判重 ——
+    ;    否则「关掉启动器 → 把截图改成 ^+Space → 保存」会被拦（提示和启动器冲突），
+    ;    而那时快捷键输入框已置灰，用户没法就地改，只能先重新打开开关。
+    ;    剩余两项恒 ≥2，满足 ValidateHotkeySet 的参数要求。
+    keys := [editPasteKey.Value, editShotKey.Value]
+    labels := ["剪贴板列表", "区域截图"]
+    if LauncherOn {
+        keys.Push(editLauncherKey.Value)
+        labels.Push("应用启动器")
+    }
+    err := ValidateHotkeySet(keys, labels)
     if err != "" {
         MsgBox err, "设置", "IconX"
         return
@@ -113,6 +124,8 @@ SaveSettings(GuiObj, c) {
         IniWrite (rbOn ? 1 : 0), CONFIG_FILE, "Features", "RecycleBinEnabled"
         IniWrite (AutoUpdateOn ? 1 : 0), CONFIG_FILE, "Features", "AutoUpdateEnabled"
         IniWrite (autoResetOn ? 1 : 0), CONFIG_FILE, "Features", "AutoResetEnglishEnabled"
+        ; 启动器开关写回（重启后由 Config.ahk 读取，Hotkeys.ahk 据此决定是否注册热键）
+        IniWrite (LauncherOn ? 1 : 0), CONFIG_FILE, "Features", "LauncherEnabled"
         ; 回收站参数配置写回（重启后由 Config.ahk 读取，RecycleBin.ahk 生效）
         IniWrite Integer(editKeepDays.Text), CONFIG_FILE, "RecycleBin", "KeepDays"
         IniWrite ReadRBTime(editTimeHour, editTimeMin), CONFIG_FILE, "RecycleBin", "Time"

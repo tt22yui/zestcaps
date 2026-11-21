@@ -5,7 +5,7 @@
 ; 当前可配置热键：
 ;   ClipListKey    —— 剪贴板列表（默认 ^+v = Ctrl+Shift+V）
 ;   ScreenshotKey —— 区域截图（默认 F1）
-;   LauncherKey   —— 应用启动器（默认 ^+Space = Ctrl+Shift+Space；原型阶段无独立开关，始终注册）
+;   LauncherKey   —— 应用启动器（默认 ^+Space = Ctrl+Shift+Space；由 [Features] LauncherEnabled 控制是否注册）
 ; ==================================================================
 
 ; ----- 默认热键（内置兜底：ini 缺失/非法时回退） -----
@@ -34,7 +34,7 @@ if !IsValidHotkey(LauncherKey)
 ; 注册失败（如被系统/其他程序占用）仅记日志，不中断启动
 ; ==================================================================
 RegisterCustomHotkeys() {
-    global ClipboardListEnabled, ScreenshotEnabled, LauncherKey
+    global ClipboardListEnabled, ScreenshotEnabled, LauncherEnabled, LauncherKey
     ; AHK v2 约定：Hotkey 回调必须能接收热键名参数，0 参数函数（如 ClipboardListToggle /
     ; SelectRegionToCapture）需用变参闭包 `(*) => 函数()` 包裹，否则抛
     ; "Invalid callback function" 导致注册静默失败
@@ -54,11 +54,14 @@ RegisterCustomHotkeys() {
             DebugLog("快捷键注册失败: " ScreenshotKey " → " err.Message)
     } else
         DebugLog("截图功能已关闭，跳过注册快捷键 " ScreenshotKey)
-    ; 启动器（原型）没有独立开关，始终注册；被占用时只记日志、不中断启动
-    ; （实际注册了哪个键可在设置窗口「通用 → 应用启动器」里改）
-    try Hotkey(LauncherKey, (*) => LauncherToggle(), "On")
-    catch as launchErr
-        DebugLog("快捷键注册失败: " LauncherKey " → 应用启动器 - " launchErr.Message)
+    ; 启动器由设置页「启用应用启动器」控制：关闭时不注册该键（不注册即恢复系统/应用原生行为，
+    ; 注册着等于把该键吞掉，与剪贴板/截图同策略）；被占用时只记日志、不中断启动
+    if LauncherEnabled {
+        try Hotkey(LauncherKey, (*) => LauncherToggle(), "On")
+        catch as launchErr
+            DebugLog("快捷键注册失败: " LauncherKey " → 应用启动器 - " launchErr.Message)
+    } else
+        DebugLog("启动器已关闭，跳过注册 " LauncherKey)
 }
 
 ; ==================================================================

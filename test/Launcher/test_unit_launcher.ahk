@@ -1,0 +1,236 @@
+; ==================================================================
+; 单元测试：Launcher 模块 —— 打分档位 / 取前 N / 最近使用加权（frecency）/ UWP 清单解析
+; 覆盖纯函数：
+;   Match.ahk  —— LauncherScore、LauncherRank、LauncherRankRecent
+;   Usage.ahk  —— LauncherUsageParseValue / ParseSection / BoostFor / DaysSince / Record / Load
+;   Index.ahk  —— LauncherUwpParse / LauncherUwpStampOf / LauncherUwpFresh
+; 单跑：AutoHotkey64 test\Launcher\test_unit_launcher.ahk
+; 聚合：AutoHotkey64 test\run_all_tests.ahk
+; 判定：失败数 > 0 时退出码非 0；详细结果见 junit_unit_launcher.xml 与 stdout
+; ==================================================================
+#Requires AutoHotkey v2.0
+#SingleInstance Force
+#ErrorStdOut
+#Warn All, StdOut
+
+#Include "..\lib\Yunit\Yunit.ahk"
+#Include "..\lib\Yunit\Stdout.ahk"
+#Include "..\lib\Yunit\JUnit.ahk"
+#Include "..\..\src\Config\Config.ahk"
+DEBUG_LOG_ENABLED := false                 ; 屏蔽日志写入，避免污染正式日志
+#Include "..\..\src\DebugLog\DebugLog.ahk"
+#Include "..\..\src\Launcher\Match.ahk"
+#Include "..\..\src\Launcher\Index.ahk"
+#Include "..\..\src\Launcher\Usage.ahk"
+
+; 测试用的 usage 文件：指到临时目录，绝不碰用户真实的 Data\launcher_usage.ini
+LAUNCHER_USAGE_FILE := A_Temp "\_tmp_launcher_usage_unit.ini"
+
+; 测试用的 boost 表与 boost 函数
+; ⚠️ 必须是具名函数 + global：箭头函数里读模块全局会被当成未赋值的局部变量
+TestBoostTable := Map()
+TestBoostOf(item) {
+    global TestBoostTable
+    return TestBoostTable.Get(item.name, 0)
+}
+
+; 造一个假索引项（字段与 Index.ahk 真实产出保持一致）
+MakeFakeItem(name) {
+    item := {name: name, path: "C:\fake\" name ".lnk", kind: "app"}
+    item.key := StrLower(name)
+    item.initials := LauncherInitials(name)
+    return item
+}
+
+class LauncherUnitTest {
+    ; ---- 打分档位：100 完全相同 / 90 前缀 / 80 首字母串 / 75 词前缀 / 60 包含 / 30 顺序字母 / 0 不匹配 ----
+    test_打分档位() {
+        exact := MakeFakeItem("code")
+        Yunit.Assert(LauncherScore("code", exact) = 100, "完全相同应为 100，实际 " LauncherScore("code", exact))
+        prefix := MakeFakeItem("codeblocks")
+        Yunit.Assert(LauncherScore("code", prefix) = 90, "前缀应为 90，实际 " LauncherScore("code", prefix))
+        initials := MakeFakeItem("Visual Studio Code")
+        Yunit.Assert(LauncherScore("vsc", initials) = 80, "首字母串应为 80，实际 " LauncherScore("vsc", initials))
+        wordPrefix := MakeFakeItem("Visual Studio Code")
+        Yunit.Assert(LauncherScore("studio", wordPrefix) = 75, "词前缀应为 75，实际 " LauncherScore("studio", wordPrefix))
+        containsHit := MakeFakeItem("Visual Studio Code")
+        Yunit.Assert(LauncherScore("isual", containsHit) = 60, "包含应为 60，实际 " LauncherScore("isual", containsHit))
+        subsequence := MakeFakeItem("notepad")
+        Yunit.Assert(LauncherScore("npd", subsequence) = 30, "顺序字母应为 30，实际 " LauncherScore("npd", subsequence))
+        Yunit.Assert(LauncherScore("zzz", subsequence) = 0, "不匹配应为 0")
+    }
+
+    ; ---- 取前 N：结果条数不超过 limit，且按分数降序 ----
+    test_rank_limit() {
+        items := []
+        Loop 30
+            items.Push(MakeFakeItem(Format("app{:02}", A_Index)))
+        limited := LauncherRank(items, "app", 5)
+        Yunit.Assert(limited.Length = 5, "limit=5 应只返回 5 条，实际 " limited.Length)
+        Yunit.Assert(LauncherRank(items, "app", 8).Length = 8, "limit=8 应返回 8 条")
+        Yunit.Assert(LauncherRank(items, "zzz", 8).Length = 0, "无匹配应返回空数组")
+        ; 分数确实降序：把结果换算回分数逐对比较
+        ranked := LauncherRank(items, "app1", 8)
+        Loop ranked.Length - 1 {
+            cur := LauncherScore("app1", ranked[A_Index])
+            nxt := LauncherScore("app1", ranked[A_Index + 1])
+            Yunit.Assert(cur >= nxt, "结果应按分数降序（第 " A_Index " 名 " cur " < 第 " (A_Index + 1) " 名 " nxt "）")
+        }
+    }
+
+    ; ---- boost 只做同档位加权：加分后能改序，但不该跨两个档位翻盘 ----
+    test_boost排序() {
+        global TestBoostTable
+        lowUsed := MakeFakeItem("appalpha")      ; 名字更长，同分时应排后
+        highUsed := MakeFakeItem("appbeta")
+        TestBoostTable := Map("appalpha", 0, "appbeta", 30)
+        ranked := LauncherRank([lowUsed, highUsed], "app", 8, TestBoostOf)
+        Yunit.Assert(ranked.Length = 2, "两条都应命中")
+        Yunit.Assert(ranked[1].name = "appbeta", "常用项应排第一，实际 " ranked[1].name)
+        ; 百分档不会被 30 分 boost 的两档差距翻过去：100 分（无 boost）仍压过 90 分 + 30
+        exact := MakeFakeItem("app")
+        nearHit := MakeFakeItem("myappx")
+        TestBoostTable := Map("myappx", 30)
+        ranked2 := LauncherRank([nearHit, exact], "app", 8, TestBoostOf)
+        Yunit.Assert(ranked2[1].name = "app", "完全匹配应仍排第一，实际 " ranked2[1].name)
+    }
+
+    ; ---- 空查询 = 最近使用：按 boost 降序、无记录返回空数组 ----
+    test_空查询最近使用() {
+        global TestBoostTable
+        a := MakeFakeItem("WeChat")
+        b := MakeFakeItem("Terminal")
+        c := MakeFakeItem("Typora")
+        TestBoostTable := Map("WeChat", 12, "Terminal", 30)
+        recent := LauncherRank([a, b, c], "", 8, TestBoostOf)
+        Yunit.Assert(recent.Length = 2, "只用有记录的项，实际 " recent.Length)
+        Yunit.Assert(recent[1].name = "Terminal", "boost 高的应排第一，实际 " recent[1].name)
+        Yunit.Assert(recent[2].name = "WeChat", "boost 低的排第二，实际 " recent[2].name)
+        Yunit.Assert(LauncherRank([a, b, c], "", 8, 0).Length = 0, "没有 boostFn 时应返回空数组")
+        TestBoostTable := Map()
+        Yunit.Assert(LauncherRank([a, b, c], "", 8, TestBoostOf).Length = 0, "全部无记录时应返回空数组")
+        ; limit 同样生效
+        TestBoostTable := Map("WeChat", 12, "Terminal", 30, "Typora", 6)
+        Yunit.Assert(LauncherRank([a, b, c], "", 1, TestBoostOf).Length = 1, "limit=1 应只返回 1 条")
+    }
+
+    ; ---- usage 解析：格式化成对、非法段各自丢弃 ----
+    test_usage解析() {
+        entry := LauncherUsageParseValue("3|20261120213000")
+        Yunit.Assert(entry.count = 3, "次数解析失败：" entry.count)
+        Yunit.Assert(entry.last = "20261120213000", "时刻解析失败：" entry.last)
+        bad := LauncherUsageParseValue("abc")
+        Yunit.Assert(bad.count = 0 && bad.last = "", "非法值应回落到 0 / 空串")
+        onlyCount := LauncherUsageParseValue("7")
+        Yunit.Assert(onlyCount.count = 7 && onlyCount.last = "", "只有次数时时刻应为空")
+        badStamp := LauncherUsageParseValue("7|2026")
+        Yunit.Assert(badStamp.count = 7 && badStamp.last = "", "时刻形状不对应丢弃时刻")
+        Yunit.Assert(LauncherUsageFormatValue(5, "20261120213000") = "5|20261120213000", "格式化输出不符")
+
+        section := "微信=2|20261120213000`nTypora=1|20261119213000`n坏行没有等号`n; 注释行`n=无键"
+        parsed := LauncherUsageParseSection(section)
+        Yunit.Assert(parsed.Count = 2, "段解析应得 2 条，实际 " parsed.Count)
+        Yunit.Assert(parsed.Has("微信"), "中文名应转小写后仍存在")
+        Yunit.Assert(parsed["typora"].count = 1, "大小写归一化后应能取到 typora")
+        ; ini 危险字符在键里被替换成空格（否则写进 ini 会破坏格式）
+        Yunit.Assert(LauncherUsageKey("a=b;c") = "a b c", "危险字符替换失败：" LauncherUsageKey("a=b;c"))
+    }
+
+    ; ---- usage 加分：近 3 天 +20 / 近 14 天 +10 / 次数 ×2，总上限 30 ----
+    test_usage加分() {
+        now := "20261120213000"
+        Yunit.Assert(LauncherUsageBoostFor(0, now, now) = 20, "刚用过 +20")
+        Yunit.Assert(LauncherUsageBoostFor(5, now, now) = 30, "5 次 (10) + 20 = 30，不应超上限")
+        Yunit.Assert(LauncherUsageBoostFor(20, now, now) = 30, "次数加分封顶后仍受总上限约束")
+        Yunit.Assert(LauncherUsageBoostFor(0, "20261110213000", now) = 10, "10 天前应为 +10")
+        Yunit.Assert(LauncherUsageBoostFor(3, "20261110213000", now) = 16, "10 天前 + 3 次 = 10 + 6")
+        Yunit.Assert(LauncherUsageBoostFor(0, "20260101000000", now) = 0, "很久以前不加新鲜度分")
+        Yunit.Assert(LauncherUsageBoostFor(4, "20260101000000", now) = 8, "很久以前只算次数")
+        Yunit.Assert(LauncherUsageBoostFor(0, "", now) = 0, "时刻缺失不加新鲜度分")
+        Yunit.Assert(LauncherUsageDaysSince("", now) = LAUNCHER_USAGE_DAYS_UNKNOWN, "时刻缺失应按「很久以前」处理")
+        Yunit.Assert(LauncherUsageDaysSince(now, now) = 0, "同刻应为 0 天")
+        Yunit.Assert(LauncherUsageDaysSince("20261121213000", now) = 0, "未来时刻按 0 天（改过系统时间）")
+    }
+
+    ; ---- 记录读写：次数累加、中文名可回读、非法名不写 ----
+    test_usage记录读写() {
+        global LAUNCHER_USAGE_FILE
+        if FileExist(LAUNCHER_USAGE_FILE)
+            try FileDelete(LAUNCHER_USAGE_FILE)
+        Yunit.Assert(LauncherUsageRecord("Typora"), "第一次记录应成功")
+        Yunit.Assert(LauncherUsageRecord("Typora"), "第二次记录应成功")
+        Yunit.Assert(LauncherUsageRecord("微信"), "中文名记录应成功")
+        loaded := LauncherUsageLoad()
+        Yunit.Assert(loaded.Count = 2, "应有 2 条记录，实际 " loaded.Count)
+        Yunit.Assert(loaded["typora"].count = 2, "Typora 次数应为 2，实际 " loaded["typora"].count)
+        Yunit.Assert(StrLen(loaded["微信"].last) = 14, "最后使用时刻应为 14 位时间戳")
+        Yunit.Assert(!LauncherUsageRecord("   "), "空名不应写入")
+        if FileExist(LAUNCHER_USAGE_FILE)
+            try FileDelete(LAUNCHER_USAGE_FILE)
+    }
+
+    ; ---- 手写项：回归「整段读取传空 Key 会抛错，导致 [LauncherApps] 永远不生效」----
+    ; 该 bug 在原型阶段一直存在（异常被 try 吞掉、表现为「配了也不出现」），必须钉住
+    test_手写项解析() {
+        global CONFIG_FILE
+        original := CONFIG_FILE
+        tempIni := A_Temp "\_tmp_launcher_config_unit.ini"
+        if FileExist(tempIni)
+            try FileDelete(tempIni)
+        try {
+            IniWrite "https://example.com", tempIni, "LauncherApps", "项目主页"
+            IniWrite "\" A_WinDir "\System32\notepad.exe", tempIni, "LauncherApps", "记事本"
+            CONFIG_FILE := tempIni
+            items := []
+            seen := Map()
+            LauncherLoadManual(&items, seen)
+            Yunit.Assert(items.Length = 2, "应读到 2 条手写项，实际 " items.Length)
+            Yunit.Assert(items[1].kind = "manual", "手写项 kind 应为 manual")
+            Yunit.Assert(seen.Has("项目主页"), "手写项应登记到去重集合（小写）")
+            ; 与索引其它来源同名时只留先到者：已占用的名字不应重复加入
+            items2 := []
+            seen2 := Map("记事本", true)
+            LauncherLoadManual(&items2, seen2)
+            Yunit.Assert(items2.Length = 1, "已占用的名字应被跳过，实际 " items2.Length)
+        } finally {
+            CONFIG_FILE := original
+            if FileExist(tempIni)
+                try FileDelete(tempIni)
+        }
+    }
+
+    ; ---- UWP 清单解析：首行时间戳、TSV、坏行跳过、同名去重 ----
+    test_uwp清单解析() {
+        text := "#20261120213000`n"
+            . "计算器`tMicrosoft.WindowsCalculator_8wekyb3d8bbwe!App`n"
+            . "终端`tMicrosoft.WindowsTerminal_8wekyb3d8bbwe!App`n"
+            . "坏行没有制表符`n"
+            . "`t只有AppID`n"
+            . "计算器`t重复项应被去重`n"
+        items := LauncherUwpParse(text)
+        Yunit.Assert(items.Length = 2, "应解析出 2 条，实际 " items.Length)
+        Yunit.Assert(items[1].name = "计算器", "第一项名称不符：" items[1].name)
+        Yunit.Assert(items[1].appid = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "第一项 AppID 不符")
+        Yunit.Assert(items[2].name = "终端", "第二项名称不符：" items[2].name)
+        Yunit.Assert(LauncherUwpStampOf(text) = "20261120213000", "时间戳行解析失败")
+        Yunit.Assert(LauncherUwpStampOf("计算器`tX!App") = "", "首行不是时间戳时应返回空串")
+        Yunit.Assert(LauncherUwpParse("").Length = 0, "空文本应得空数组")
+    }
+
+    ; ---- UWP 缓存新鲜度：7 天内算新，缺失/非法/超期算过期 ----
+    test_uwp缓存新鲜度() {
+        Yunit.Assert(LauncherUwpFresh("20261120213000", "20261121000000", 7), "1 天内应算新鲜")
+        Yunit.Assert(LauncherUwpFresh("20261120213000", "20261127000000", 7), "6 天多应算新鲜")
+        Yunit.Assert(!LauncherUwpFresh("20261120213000", "20261205000000", 7), "14 天应算过期")
+        Yunit.Assert(!LauncherUwpFresh("", "20261121000000", 7), "时间戳缺失应算过期")
+        Yunit.Assert(!LauncherUwpFresh("2026", "20261121000000", 7), "时间戳非法应算过期")
+        Yunit.Assert(LauncherUwpFresh("20261120213000", "20261119000000", 7), "时间戳在未来应按新鲜处理")
+    }
+}
+
+; ---- 运行入口（单跑或由 run_all_tests.ahk 调用）----
+YunitJUnit.OutputFile := A_ScriptDir "\junit_unit_launcher.xml"
+tester := Yunit.Use(YunitStdOut, YunitJUnit)
+tester.Test(LauncherUnitTest)
+YunitJUnit.Last.WriteXml()   ; ExitApp 不触发 __Delete，需显式落盘 XML
+ExitApp YunitJUnit.Last.tests.fail ? 1 : 0

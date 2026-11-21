@@ -85,10 +85,17 @@ Check(IsObject(resetCtrl), "指示器页存在「空闲时间」下拉且回显 
 freezeCtrl := FindCtrlByText(winHwnd, "冻结屏幕画面（按下热键即定格）")
 Check(!IsObject(freezeCtrl), "截图页不再提供「冻结屏幕画面」开关")
 
-; ---- 启动器页：分组存在，快捷键输入框回显当前配置 ----
+; ---- 启动器页：分组 + 「启用应用启动器」开关（回显当前值）+ 快捷键输入框 ----
+launcherGroup := FindCtrlByText(winHwnd, "应用启动器")
+Check(IsObject(launcherGroup), "启动器页存在「应用启动器」分组")
+launcherToggleCtrl := FindCtrlByText(winHwnd, "启用应用启动器")
+Check(IsObject(launcherToggleCtrl), "启动器页存在「启用应用启动器」复选框")
+if IsObject(launcherToggleCtrl) {
+    Check(launcherToggleCtrl.Type = "CheckBox", "「启用应用启动器」应为复选框（实际 " launcherToggleCtrl.Type "）")
+    Check(launcherToggleCtrl.Value = LauncherEnabled
+        , "「启用应用启动器」应回显当前配置 [" (LauncherEnabled ? 1 : 0) "]，实际 [" launcherToggleCtrl.Value "]")
+}
 ; Edit 的文本用 .Value 读（.Text 对 Edit 不保证返回内容），故这里单独遍历控件
-launcherGroup := FindCtrlByText(winHwnd, "应用启动器（原型）")
-Check(IsObject(launcherGroup), "启动器页存在「应用启动器（原型）」分组")
 launcherEditCtrl := ""
 for launcherHwnd in WinGetControlsHwnd("ahk_id " winHwnd) {
     launcherCtrl := ""
@@ -101,6 +108,32 @@ for launcherHwnd in WinGetControlsHwnd("ahk_id " winHwnd) {
         launcherEditCtrl := launcherCtrl
 }
 Check(IsObject(launcherEditCtrl), "启动器快捷键输入框回显 [" LauncherKey "]")
+; ⚠️ AHK 的 Tab3 会禁用「非活动页」上的控件（实测：默认停在第 1 页时，第 6 页上的 Edit
+;    读回来 Enabled 恒为 0），所以断言联动前必须先把页签切到「启动器」页。
+settingsTabCtrl := ""
+for settingsTabHwnd in WinGetControlsHwnd("ahk_id " winHwnd) {
+    settingsTab := ""
+    try settingsTab := GuiCtrlFromHwnd(settingsTabHwnd)
+    if !IsObject(settingsTab)
+        continue
+    if InStr(settingsTab.ClassNN, "SysTabControl32")
+        settingsTabCtrl := settingsTab
+}
+Check(IsObject(settingsTabCtrl), "设置窗口存在页签控件")
+if IsObject(settingsTabCtrl) {
+    settingsTabCtrl.Value := 6        ; 第 6 页 = 启动器
+    Sleep 150
+}
+if IsObject(launcherEditCtrl) {
+    ; 开关关闭时快捷键输入框应置灰（初值联动，与 _ToggleLauncherEnabled 一致）
+    Check(launcherEditCtrl.Enabled = LauncherEnabled
+        , "快捷键输入框可用性应跟随开关（开关=" (LauncherEnabled ? 1 : 0) "，输入框=" (launcherEditCtrl.Enabled ? 1 : 0) "）")
+    ; 联动函数本身：关 → 置灰、开 → 恢复
+    _ToggleLauncherEnabled(false, launcherEditCtrl)
+    Check(!launcherEditCtrl.Enabled, "关闭开关后联动函数应把快捷键输入框置灰")
+    _ToggleLauncherEnabled(true, launcherEditCtrl)
+    Check(launcherEditCtrl.Enabled, "重新开启后联动函数应恢复快捷键输入框")
+}
 
 ; ---- 默认态：无待下载更新时按钮为「检查更新」----
 ; 注意：本文件顶层变量都是脚本级全局（与 src 内所有模块同处一个作用域），

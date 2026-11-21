@@ -93,12 +93,15 @@ The CapsLock-based input method switching on macOS has always been a great exper
 - The indicator flashes once as feedback on reset; only keyboard idle time triggers it (mouse movement does not count), and a single idle period resets only once
 - Disabled by default
 
-### 11. App Launcher (Ctrl+Shift+Space, prototype)
+### 11. App Launcher (Ctrl+Shift+Space, can be turned off in settings)
 
-- Press `Ctrl+Shift+Space` to open an input box; typing a name fuzzy-matches Start Menu apps (word initials work too, e.g. `vsc`). `↑↓` to select, `Enter` to run, `Esc` to close; a leading `>` runs a command directly
-- The hotkey is configurable on the "Launcher" tab in the settings window in AHK-native format and takes effect after a restart; if another program owns it, it is simply not registered and the failing key is written to the log
+- Press `Ctrl+Shift+Space` to open an input box; typing a name fuzzy-matches Start Menu shortcuts, `[LauncherApps]` manual entries and Microsoft Store (UWP) apps from the Start Menu (so "Terminal", "Calculator", "Settings" are found too). Word initials work as well, e.g. `vsc`; `↑↓` to select, `Enter` to run, `Esc` to close, and a leading `>` runs a command directly
+- **Recently used**: with an empty query the launcher lists the 8 most recently used apps, weighted by use count plus recency (extra points for the last 3 / 14 days), so frequently used apps move up within the same match tier. Records live in `Data\launcher_usage.ini` and store only names and counts — never any typed input
+- **Icons and dark theme**: every app shows its own icon (taken from the shortcut target; text only when unavailable); the UI follows the system light/dark setting, and in dark mode the window, list and input box all turn dark (the list selection bar may stay system blue on Windows 10)
+- **Status line**: the bottom-left shows the selected row's "source · path" (source is Start Menu / Manual / UWP / Command, the path is truncated by pixel width), the bottom-right always shows `↑↓ 选择 · Enter 运行 · Esc 关闭`; when a query matches nothing the left side shows "没有匹配项", and on the very first open (no history yet, empty query) it shows "输入应用名开始搜索，用过的应用会出现在这里"
+- The on/off switch and the hotkey live on the "Launcher" tab of the settings window: turning "启用应用启动器" off **stops registering the hotkey** (the hotkey field is greyed out at the same time); if another program owns the key it is simply not registered and the failing key is written to the log. The hotkey uses AHK-native format and takes effect after a restart
 - Extra entries can be added under `[LauncherApps]` in `config.ini`: `name=program path / full command line / URL`
-- Currently a **prototype**: plain single-column list, no icons, no Microsoft Store (UWP) apps (so "Terminal" or "Calculator" may not be found), and it has no separate on/off switch yet (the configured hotkey is registered at startup)
+- The Microsoft Store (UWP) app list is produced by `scripts\list-start-apps.ps1` (`Get-StartApps`) and cached in `Data\launcher_uwp.txt`; the cache is refreshed in the background only when missing or older than 7 days (never blocking the open), so **newly installed apps** appear after a cache refresh or after deleting that file
 
 ## Input Method Detection Principle
 
@@ -151,9 +154,10 @@ src\
 │       ├── Edit.ahk    Edit-mode enter/leave + paste exit
 │       └── Events.ahk  Click callbacks + keyboard / wheel / mouse / focus events
 ├── Launcher\
-│   ├── Launcher.ahk    App launcher (prototype: input box + result list + hotkey/focus/idle handling)
-│   ├── Match.ahk       Name scoring and top-N selection (pure functions)
-│   └── Index.ahk       Index: Start Menu .lnk + [LauncherApps] manual entries
+│   ├── Launcher.ahk    App launcher (input box + result list + icons + light/dark theme + status line)
+│   ├── Match.ahk       Name scoring and top-N selection (pure functions; supports recency weighting)
+│   ├── Index.ahk       Index: Start Menu .lnk + [LauncherApps] manual entries + UWP cache & background refresh
+│   └── Usage.ahk       Recently-used (frecency) storage and bonus scoring (pure functions, unit-tested)
 ├── RecycleBin\
 │   └── RecycleBin.ahk  Scheduled recycle bin cleanup (keep N days, daily fixed time)
 ├── Hotkeys\
@@ -199,6 +203,7 @@ src\
     └── TrayMenu.ahk    Tray menu initialization (settings / restart / exit)
 build.bat               Build script (outputs output\zestcaps_v<version>.exe)
 scripts\read-version.ps1 Version parsing (shared by build.bat and CI, so rules never drift)
+scripts\list-start-apps.ps1 App list (`Get-StartApps` → "name<TAB>AppID", used for the launcher's UWP cache)
 test\                   Tests: Yunit unit tests / GUI regression / load smoke / sandbox runner
 ```
 
@@ -213,7 +218,8 @@ test\                   Tests: Yunit unit tests / GUI regression / load smoke / 
 - `config.ini`: feature toggles and configurable hotkeys
   - Initial feature toggle states, written back automatically when saving in the settings window (note the sections: `IndicatorEnabled` lives in `[Indicator]`, the rest in `[Features]`, while recycle bin and clipboard params have their own sections):
     - `[Indicator]`: `IndicatorEnabled`
-    - `[Features]`: `ClipboardListEnabled`, `ScreenshotEnabled`, `SplashEnabled`, `StartupEnabled`, `DesktopShortcutEnabled`, `RecycleBinEnabled`, `AutoUpdateEnabled`, `AutoResetEnglishEnabled`
+    - `[Features]`: `ClipboardListEnabled`, `ScreenshotEnabled`, `SplashEnabled`, `StartupEnabled`, `DesktopShortcutEnabled`, `RecycleBinEnabled`, `AutoUpdateEnabled`, `AutoResetEnglishEnabled`, `LauncherEnabled` (app launcher, **defaults to 1**; when off the hotkey is not registered)
+    - `[LauncherApps]`: manual launcher entries, one `name=target` per line (target may be a program path, a full command line or a URL; lines starting with `;` / `#` are comments)
     - `[Clipboard]`: `Limit` (clipboard history item limit, 10–500, applies to regular history only), `KeepDays` (retention time, `0` = unlimited, cleans regular history only)
     - `[RecycleBin]`: `KeepDays` (retention days), `Time` (daily execution time `HH:mm`)
     - `[AutoReset]`: `IdleSeconds` (idle-reset seconds; only the 10/30/60-minute tiers 600/1800/3600 are accepted, and other values are normalized to the nearest tier)
