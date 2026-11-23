@@ -209,6 +209,18 @@ LauncherOpen() {
     LauncherIdleTouch()
     SetTimer(LauncherIdleCheck, 1000)
     LauncherRefresh()
+    ; 索引可能是上次打开时建的，而刚装的软件会在开始菜单新增 .lnk：
+    ; 开窗后立刻检查一次，过期就重建并刷新列表（不阻塞首屏，重建约 60ms）
+    SetTimer(LauncherIndexDeferredRefresh, -1)
+}
+
+; 开窗后的后台索引刷新（仅当开始菜单变过、或距上次构建超过 TTL）
+LauncherIndexDeferredRefresh() {
+    global LauncherGui, LauncherIndexAutoRefresh
+    if !LauncherIndexAutoRefresh || !LauncherGui
+        return
+    if LauncherIndexMaybeRefresh()
+        LauncherRefresh()
 }
 
 LauncherClose() {

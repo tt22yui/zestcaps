@@ -31,6 +31,7 @@ LAUNCHER_UWP_CACHE := A_Temp "\_tmp_tray_uwp.txt"
 LauncherUwpAutoRefresh := false
 LAUNCHER_FILE_CACHE := A_Temp "\_tmp_tray_files.txt"
 LauncherFileAutoStart := false
+LauncherIndexAutoRefresh := false   ; 不自动重建索引（否则会覆盖用例注入的假条目）
 LauncherEverythingEnabled := false
 if FileExist(LAUNCHER_USAGE_FILE)
     try FileDelete(LAUNCHER_USAGE_FILE)

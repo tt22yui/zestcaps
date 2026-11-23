@@ -31,6 +31,16 @@ LauncherUwpStartedAt    := 0      ; 本轮开始时刻（A_TickCount）
 LauncherUwpTmpFile      := ""     ; 本轮输出文件（PowerShell 写这里，完成后改名）
 LauncherUwpDoneCallback := 0      ; 刷新成功后的回调（Launcher.ahk 在模块加载时挂上，0 = 无）
 
+; ----- 应用索引的过期判定（新装软件不重启也能搜到）-----
+; 回归背景：开始菜单里新增的 .lnk（安装程序创建）不会触发任何通知，索引只在首次打开时建一次，
+; 于是「刚装完软件立刻搜」= 没有匹配项。两个判据：
+;   1) 两个 Programs 目录的修改时间变了（直接放在 Programs 根下的快捷方式，覆盖绝大多数安装器）；
+;   2) 距上次构建超过 TTL（子目录里的快捷方式不改父目录 mtime，只能靠时间兜底）。
+LAUNCHER_INDEX_TTL_MS     := 300000  ; 5 分钟兜底重建一次（重建 62ms 左右，可接受）
+LauncherIndexAutoRefresh  := true    ; 总开关：GUI 测试注入假索引后必须置 false，否则会被重建覆盖
+LauncherIndexBuiltAt      := 0       ; 上次构建时刻（A_TickCount）
+LauncherIndexStamp        := ""      ; 上次构建时两个 Programs 目录的 mtime 签名
+
 ; ------------------------------------------------------------------
 ; 纯函数：解析 / 新鲜度
 ; ------------------------------------------------------------------
@@ -380,12 +390,52 @@ LauncherMergeUwp(&out, seen) {
 }
 
 ; 建索引：当前用户开始菜单 → 公共开始菜单 → 手写项 → UWP
+; 两个 Programs 目录的 mtime 签名（"时间戳|时间戳"）：目录里「直接」增删 .lnk 会改它
+LauncherIndexSignature() {
+    sig := ""
+    for root in [A_StartMenu "\Programs", A_StartMenuCommon "\Programs"] {
+        stamp := ""
+        try stamp := FileGetTime(root, "M")
+        sig .= stamp "|"
+    }
+    return sig
+}
+
+; 索引是否该重建（判据见 LAUNCHER_INDEX_TTL_MS 上方注释）
+LauncherIndexStale() {
+    global LauncherIndexBuiltAt, LauncherIndexStamp, LAUNCHER_INDEX_TTL_MS
+    if (LauncherIndexBuiltAt = 0)
+        return true
+    if (A_TickCount - LauncherIndexBuiltAt > LAUNCHER_INDEX_TTL_MS)
+        return true
+    return LauncherIndexStamp != LauncherIndexSignature()
+}
+
+; 需要时重建索引；返回是否真的重建了（调用方据此刷新列表）
+LauncherIndexMaybeRefresh() {
+    global LauncherItems
+    if !LauncherIndexStale()
+        return false
+    started := A_TickCount
+    try LauncherItems := LauncherBuildIndex()
+    catch as err {
+        DebugLog("启动器: 刷新索引失败 - " err.Message)
+        return false
+    }
+    DebugLog("启动器: 索引已刷新 " LauncherItems.Length " 项，耗时 " (A_TickCount - started) " ms")
+    return true
+}
+
 LauncherBuildIndex() {
+    global LauncherIndexStamp, LauncherIndexBuiltAt
     items := []
     seen := Map()
     LauncherScanShortcuts(A_StartMenu, &items, seen)
     LauncherScanShortcuts(A_StartMenuCommon, &items, seen)
     LauncherLoadManual(&items, seen)
     LauncherMergeUwp(&items, seen)
+    ; 记录构建时刻与目录签名：打开启动器时据此判断要不要重建（新装软件不重启也能搜到）
+    LauncherIndexStamp := LauncherIndexSignature()
+    LauncherIndexBuiltAt := A_TickCount
     return items
 }

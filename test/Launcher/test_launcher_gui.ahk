@@ -37,6 +37,7 @@ LauncherUwpAutoRefresh := false
 ; 文件搜索：不扫真盘、不读真缓存、不探测本机 Everything（索引由下文注入）
 LAUNCHER_FILE_CACHE := A_Temp "\_tmp_launcher_files_gui.txt"
 LauncherFileAutoStart := false
+LauncherIndexAutoRefresh := false   ; 不自动重建索引（否则会覆盖用例注入的假条目）
 LauncherEverythingEnabled := false
 if FileExist(LAUNCHER_USAGE_FILE)
     try FileDelete(LAUNCHER_USAGE_FILE)
