@@ -10,9 +10,20 @@ if logDir != "" && !DirExist(logDir)
     DirCreate(logDir)
 
 DebugLog(msg) {
+    DebugLogWrite(msg, false)
+}
+
+; 无视 DEBUG_LOG_ENABLED 强制写一行 —— 只给「全局未捕获异常」这类必须留痕的路径用，
+; 别当后门滥用：正式版用户可能把调试日志关掉，但异常本身必须能追溯，否则出问题时
+; 程序彻底静默，连排障入口都没有（参考 ALTRun 的 ErrorHandler）
+DebugLogAlways(msg) {
+    DebugLogWrite(msg, true)
+}
+
+DebugLogWrite(msg, force) {
     global DEBUG_LOG_ENABLED, DEBUG_LOG_FILE, DEBUG_LOG_MAX_SIZE_KB
     static writeCount := 0
-    if !DEBUG_LOG_ENABLED
+    if !force && !DEBUG_LOG_ENABLED
         return
     try {
         ; 毫秒级时间戳（A_MSec 取当前毫秒并补零三位），用于定位启动/退出时序瓶颈

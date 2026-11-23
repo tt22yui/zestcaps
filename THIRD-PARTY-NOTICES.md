@@ -31,3 +31,16 @@ ZestCaps 项目自身代码以 [GNU Affero General Public License v3.0](LICENSE)
 - 许可：原作者声明可自由用于商业与非商业分发（"can be distributed for
   commercial and non-commercial use"）；原文件未随附正式许可文本。
 - 上游参考：<https://www.autohotkey.com/boards/viewtopic.php?t=6517>
+
+## 4. pinyin-data（拼音数据，仅提取读音）
+
+- 组件：pinyin-data（汉字拼音数据），版本 v0.16.0
+- 许可：MIT License
+- 上游与数据源：<https://github.com/mozillazg/pinyin-data>
+  原始数据文件：<https://raw.githubusercontent.com/mozillazg/pinyin-data/master/pinyin.txt>
+- 本项目用它生成的文件：`src/Launcher/PinyinData.ahk`
+  （生成脚本 `scripts/gen-pinyin-data.ps1`；改数据请改脚本重跑，勿手工编辑产物）
+- 用途与提取范围：**只提取「汉字 → 第一个读音」的读音数据**，生成时去掉声调、把 ü 写作 v、
+  只保留 GB2312 常用字（6763 个），供应用启动器做拼音首字母（`wx` → 微信）与全拼（`weixin`）搜索。
+  未包含上游仓库的代码、文档或其它数据文件，也未对读音内容作语义修改（仅做上述格式归一化）。
+- 许可全文：<https://github.com/mozillazg/pinyin-data/blob/master/LICENSE>

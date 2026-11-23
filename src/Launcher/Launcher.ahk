@@ -5,12 +5,14 @@
 ; 设置页「启用应用启动器」关闭时不注册）
 ; 能力：
 ;   - 索引：开始菜单 .lnk + config.ini [LauncherApps] 手写项 + AppsFolder 应用（UWP）
+;   - 中文名支持拼音：全拼（weixin → 微信）与首字母（wx → 微信），纯英文名行为不变
 ;   - 空查询显示「最近使用」（frecency，见 Usage.ahk）；有查询时基础分 + 使用加权
 ;   - 每项带应用图标（Image List；.lnk 直接取不到时解析 TargetPath 再取，失败只是没图标）
 ;   - 跟随系统深浅色：窗口底色 + ListView 三色 + 输入框（WM_CTLCOLOREDIT 自绘底色）
 ;   - 底部状态行：左侧「来源 · 路径」（按像素截断），右侧固定操作提示
-; 仍未做（属下一阶段）：拼音首字母、动作面板、打开即切英文输入法
-; 依赖：Config.ahk（CONFIG_FILE）、DebugLog.ahk、Match.ahk、Index.ahk、Usage.ahk、
+; 仍未做（属下一阶段）：动作面板、打开即切英文输入法
+; 依赖：Config.ahk（CONFIG_FILE）、DebugLog.ahk、Pinyin.ahk（拼音表与派生）、
+;       PinyinData.ahk（拼音数据）、Match.ahk、Index.ahk、Usage.ahk、
 ;       Common\Theme.ahk（深浅色判定与调色板）、
 ;       Common\Monitor.ahk（按光标所在显示器工作区落位）、Common\UiKit.ahk（取光标）
 ; ==================================================================
@@ -18,6 +20,8 @@
 #Include "..\Common\Theme.ahk"
 #Include "..\Common\Monitor.ahk"
 #Include "..\Common\UiKit.ahk"
+#Include "Pinyin.ahk"      ; 必须先于 PinyinData.ahk：数据文件用顶层调用往它里面追加音节
+#Include "PinyinData.ahk"
 #Include "Match.ahk"
 #Include "Index.ahk"
 #Include "Usage.ahk"
@@ -411,10 +415,13 @@ LauncherItemBoost(item) {
 }
 
 ; ">" 前缀的伪条目：直接交给 cmd 执行整条命令
+; 拼音字段置空：命令是用户手打的，不该被拼音档位命中（它本身就是原文精确匹配）
 LauncherCommandItem(cmd) {
     item := {name: "运行命令：" cmd, path: cmd, kind: "cmd"}
     item.key := ""
     item.initials := ""
+    item.pyFull := ""
+    item.pyInitials := ""
     return item
 }
 

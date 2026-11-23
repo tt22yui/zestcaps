@@ -1,9 +1,11 @@
 ; ==================================================================
-; 单元测试：Launcher 模块 —— 打分档位 / 取前 N / 最近使用加权（frecency）/ UWP 清单解析
+; 单元测试：Launcher 模块 —— 打分档位 / 取前 N / 最近使用加权（frecency）/ UWP 清单解析 /
+;           中文拼音（查表、全拼与首字母派生、拼音打分档位）
 ; 覆盖纯函数：
-;   Match.ahk  —— LauncherScore、LauncherRank、LauncherRankRecent
-;   Usage.ahk  —— LauncherUsageParseValue / ParseSection / BoostFor / DaysSince / Record / Load
-;   Index.ahk  —— LauncherUwpParse / LauncherUwpStampOf / LauncherUwpFresh
+;   Match.ahk   —— LauncherScore、LauncherScoreText、LauncherScorePinyin、LauncherRank、LauncherRankRecent
+;   Pinyin.ahk  —— LauncherPinyinEnsure / PinyinOf / HasCjk / IsPinyinQuery / PinyinFields
+;   Index.ahk   —— LauncherApplyPinyin / LauncherUwpParse / LauncherUwpStampOf / LauncherUwpFresh
+;   Usage.ahk   —— LauncherUsageParseValue / ParseSection / BoostFor / DaysSince / Record / Load
 ; 单跑：AutoHotkey64 test\Launcher\test_unit_launcher.ahk
 ; 聚合：AutoHotkey64 test\run_all_tests.ahk
 ; 判定：失败数 > 0 时退出码非 0；详细结果见 junit_unit_launcher.xml 与 stdout
@@ -19,6 +21,8 @@
 #Include "..\..\src\Config\Config.ahk"
 DEBUG_LOG_ENABLED := false                 ; 屏蔽日志写入，避免污染正式日志
 #Include "..\..\src\DebugLog\DebugLog.ahk"
+#Include "..\..\src\Launcher\Pinyin.ahk"     ; 必须先于 PinyinData.ahk（与 Launcher.ahk 的 include 顺序一致）
+#Include "..\..\src\Launcher\PinyinData.ahk"
 #Include "..\..\src\Launcher\Match.ahk"
 #Include "..\..\src\Launcher\Index.ahk"
 #Include "..\..\src\Launcher\Usage.ahk"
@@ -34,11 +38,13 @@ TestBoostOf(item) {
     return TestBoostTable.Get(item.name, 0)
 }
 
-; 造一个假索引项（字段与 Index.ahk 真实产出保持一致）
+; 造一个假索引项（字段与 Index.ahk 真实产出保持一致：key / initials / pyFull / pyInitials）
+; 拼音字段走 LauncherApplyPinyin（生产代码同一条路），避免测试自己另造一套口径
 MakeFakeItem(name) {
     item := {name: name, path: "C:\fake\" name ".lnk", kind: "app"}
     item.key := StrLower(name)
     item.initials := LauncherInitials(name)
+    LauncherApplyPinyin(item)
     return item
 }
 
@@ -225,6 +231,171 @@ class LauncherUnitTest {
         Yunit.Assert(!LauncherUwpFresh("", "20261121000000", 7), "时间戳缺失应算过期")
         Yunit.Assert(!LauncherUwpFresh("2026", "20261121000000", 7), "时间戳非法应算过期")
         Yunit.Assert(LauncherUwpFresh("20261120213000", "20261119000000", 7), "时间戳在未来应按新鲜处理")
+    }
+
+    ; ---- 拼音查表：常用字读音正确、多音字取第一读音、表外字返回空串且不抛 ----
+    test_拼音查表() {
+        Yunit.Assert(LauncherPinyinOf("微") = "wei", "微应为 wei，实际 [" LauncherPinyinOf("微") "]")
+        Yunit.Assert(LauncherPinyinOf("信") = "xin", "信应为 xin，实际 [" LauncherPinyinOf("信") "]")
+        Yunit.Assert(LauncherPinyinOf("算") = "suan", "算应为 suan，实际 [" LauncherPinyinOf("算") "]")
+        Yunit.Assert(LauncherPinyinOf("行") = "xing", "行应取第一读音 xing，实际 [" LauncherPinyinOf("行") "]")
+        Yunit.Assert(LauncherPinyinOf("重") = "zhong", "重应取第一读音 zhong，实际 [" LauncherPinyinOf("重") "]")
+        Yunit.Assert(LauncherPinyinOf("绿") = "lv", "ü 应写作 v（绿 → lv），实际 [" LauncherPinyinOf("绿") "]")
+        ; 表外字 / 非汉字 / 空串一律空串，且绝不能抛（生僻字是常态，不是异常）
+        Yunit.Assert(LauncherPinyinOf("丂") = "", "丂不在 GB2312 表内，应返回空串")
+        Yunit.Assert(LauncherPinyinOf("A") = "", "非汉字应返回空串")
+        Yunit.Assert(LauncherPinyinOf("") = "", "空串应返回空串")
+        ; 表规模：GB2312 常用字 6763 个（数据文件由 scripts\gen-pinyin-data.ps1 生成）
+        pinyinTable := LauncherPinyinEnsure()
+        Yunit.Assert(pinyinTable.Count = 6763, "拼音表应有 6763 个字，实际 " pinyinTable.Count)
+        Yunit.Assert(LauncherPinyinGroups.Length >= 390
+            , "音节分组数异常（应 ≥390），实际 " LauncherPinyinGroups.Length)
+        ; 汉字判定与「纯小写字母查询」判定
+        Yunit.Assert(LauncherHasCjk("记事本 Test"), "含汉字的名称应判为 true")
+        Yunit.Assert(!LauncherHasCjk("Visual Studio Code"), "纯英文名称应判为 false")
+        Yunit.Assert(!LauncherHasCjk(""), "空串应判为 false")
+        Yunit.Assert(LauncherIsPinyinQuery("wx"), "纯小写字母应判为拼音查询")
+        Yunit.Assert(!LauncherIsPinyinQuery("w x"), "带空格不应判为拼音查询")
+        Yunit.Assert(!LauncherIsPinyinQuery("WX"), "大写不应判为拼音查询")
+        Yunit.Assert(!LauncherIsPinyinQuery("微信"), "汉字不应判为拼音查询")
+        Yunit.Assert(!LauncherIsPinyinQuery(""), "空串不应判为拼音查询")
+    }
+
+    ; ---- 名称 → 全拼 / 首字母（含中英混排、生僻字与标点）----
+    test_拼音字段() {
+        pinyinFull := ""
+        pinyinInitials := ""
+        LauncherPinyinFields("微信", &pinyinFull, &pinyinInitials)
+        Yunit.Assert(pinyinFull = "weixin", "微信全拼应为 weixin，实际 [" pinyinFull "]")
+        Yunit.Assert(pinyinInitials = "wx", "微信首字母应为 wx，实际 [" pinyinInitials "]")
+
+        LauncherPinyinFields("微信 开发版", &pinyinFull, &pinyinInitials)
+        Yunit.Assert(pinyinFull = "weixinkaifaban", "全拼应忽略空格，实际 [" pinyinFull "]")
+        Yunit.Assert(pinyinInitials = "wxkfb", "首字母应为 wxkfb，实际 [" pinyinInitials "]")
+
+        ; 中英混排：英文全拼按小写追加，首字母只取每个英文词的第一个字母
+        LauncherPinyinFields("Axure 原型", &pinyinFull, &pinyinInitials)
+        Yunit.Assert(pinyinFull = "axureyuanxing", "混排全拼不符，实际 [" pinyinFull "]")
+        Yunit.Assert(pinyinInitials = "ayx", "混排首字母不符，实际 [" pinyinInitials "]")
+
+        ; 生僻字与标点被跳过，不影响其它字（丂 不在表内）
+        LauncherPinyinFields("丂测试 (测试)", &pinyinFull, &pinyinInitials)
+        Yunit.Assert(pinyinFull = "ceshiceshi", "生僻字/标点应被跳过，实际 [" pinyinFull "]")
+        Yunit.Assert(pinyinInitials = "cscs", "首字母应跳过生僻字，实际 [" pinyinInitials "]")
+
+        ; 纯英文名本函数也拼得出来，但生产路径（LauncherApplyPinyin）不会对它调用
+        LauncherPinyinFields("Visual Studio Code", &pinyinFull, &pinyinInitials)
+        Yunit.Assert(pinyinFull = "visualstudiocode", "英文全拼不符，实际 [" pinyinFull "]")
+        Yunit.Assert(pinyinInitials = "vsc", "英文首字母应为 vsc，实际 [" pinyinInitials "]")
+
+        ; 空名不应抛，两个输出参数都应是空串
+        LauncherPinyinFields("", &pinyinFull, &pinyinInitials)
+        Yunit.Assert(pinyinFull = "" && pinyinInitials = "", "空名应得两个空串")
+    }
+
+    ; ---- LauncherApplyPinyin：含汉字才算，纯英文条目 pyFull 留空（打分行为不变）----
+    test_拼音字段挂载() {
+        englishItem := MakeFakeItem("Visual Studio Code")
+        Yunit.Assert(englishItem.pyFull = "", "纯英文条目 pyFull 应为空，实际 [" englishItem.pyFull "]")
+        Yunit.Assert(englishItem.pyInitials = "", "纯英文条目 pyInitials 应为空")
+        chineseItem := MakeFakeItem("微信")
+        Yunit.Assert(chineseItem.pyFull = "weixin", "中文条目 pyFull 应为 weixin")
+        Yunit.Assert(chineseItem.pyInitials = "wx", "中文条目 pyInitials 应为 wx")
+    }
+
+    ; ---- 拼音打分档位：92 全拼相等 / 88 全拼前缀 / 87 首字母相等 / 85 首字母前缀 / 50 全拼包含 ----
+    test_拼音打分() {
+        shortCn := MakeFakeItem("微信")        ; pyFull=weixin      pyInitials=wx
+        longCn := MakeFakeItem("微信 测试")    ; pyFull=weixinceshi pyInitials=wxcs
+        Yunit.Assert(LauncherScore("weixin", shortCn) = 92
+            , "全拼完全相等应为 92，实际 " LauncherScore("weixin", shortCn))
+        Yunit.Assert(LauncherScore("weix", shortCn) = 88
+            , "全拼前缀应为 88，实际 " LauncherScore("weix", shortCn))
+        Yunit.Assert(LauncherScore("wx", shortCn) = 87
+            , "首字母完全相等应为 87，实际 " LauncherScore("wx", shortCn))
+        Yunit.Assert(LauncherScore("wx", longCn) = 85
+            , "首字母前缀应为 85，实际 " LauncherScore("wx", longCn))
+        Yunit.Assert(LauncherScore("weixin", longCn) = 88
+            , "全拼前缀也应为 88，实际 " LauncherScore("weixin", longCn))
+        Yunit.Assert(LauncherScore("ixince", longCn) = 50
+            , "全拼包含应为 50，实际 " LauncherScore("ixince", longCn))
+        Yunit.Assert(LauncherScore("wechat", shortCn) = 0
+            , "不相关查询不应命中中文条目，实际 " LauncherScore("wechat", shortCn))
+        ; 文本档位照旧：直接打汉字仍是「完全相同 / 前缀」
+        Yunit.Assert(LauncherScore("微信", shortCn) = 100
+            , "汉字完全相同仍应为 100，实际 " LauncherScore("微信", shortCn))
+        Yunit.Assert(LauncherScore("微信", longCn) = 90
+            , "汉字前缀仍应为 90，实际 " LauncherScore("微信", longCn))
+
+        ; 纯英文条目：拼音分恒为 0，文本档位一字不差
+        englishItem := MakeFakeItem("Visual Studio Code")
+        Yunit.Assert(LauncherScorePinyin("vsc", englishItem) = 0, "纯英文条目的拼音分应为 0")
+        Yunit.Assert(LauncherScore("vsc", englishItem) = 80
+            , "vsc 应仍为 80，实际 " LauncherScore("vsc", englishItem))
+        Yunit.Assert(LauncherScore("studio", englishItem) = 75
+            , "studio 应仍为 75，实际 " LauncherScore("studio", englishItem))
+        Yunit.Assert(LauncherScore("isual", englishItem) = 60
+            , "isual 应仍为 60，实际 " LauncherScore("isual", englishItem))
+
+        ; 查询不是纯小写字母时，拼音档位完全不参与
+        Yunit.Assert(LauncherScorePinyin("WX", shortCn) = 0, "大写查询不进拼音档位")
+        Yunit.Assert(LauncherScorePinyin("wx ", shortCn) = 0, "带空格查询不进拼音档位")
+
+        ; 端到端：wx 只命中中文条目，且排第一
+        phrase := MakeFakeItem("Visual Studio Code")
+        chineseItem := MakeFakeItem("微信")
+        pinyinRanked := LauncherRank([phrase, chineseItem], "wx", 8)
+        Yunit.Assert(pinyinRanked.Length = 1, "wx 应只命中中文条目，实际 " pinyinRanked.Length)
+        Yunit.Assert(pinyinRanked[1].name = "微信", "wx 应命中微信，实际 " pinyinRanked[1].name)
+    }
+
+    ; ---- 回归：索引项只带一半拼音字段时不许抛异常（QA 实测过的潜伏缺陷）----
+    ; 曾用 item.pyInitials 直接读，缺字段时抛
+    ;   「This value of type "Object" has no property named "pyInitials"」，
+    ; 而 LauncherScorePinyin 的注释承诺「历史索引项没带字段也不该抛错打断整次刷新」。
+    ; 缺一半 ⇒ 该字段按空串看待 ⇒ 拼音不参与这一档匹配，绝不能把整次刷新打断。
+    test_拼音字段缺失兜底() {
+        ; ① 只有 pyFull：全拼档仍可用（前缀/相等），首字母档按空串跳过
+        onlyFull := {name: "微信", path: "x", kind: "app", key: "微信", initials: "微信", pyFull: "weixin"}
+        caught := ""
+        wxCn := 0
+        try {
+            wxCn := LauncherScore("wx", onlyFull)
+        } catch as err {
+            caught := err.Message
+        }
+        Yunit.Assert(caught = "", "缺 pyInitials 不应抛异常，实际：" caught)
+        Yunit.Assert(wxCn = 0, "缺 pyInitials 时首字母档不参与（wx 应为 0），实际 " wxCn)
+        caught := ""
+        fullCn := 0
+        try {
+            fullCn := LauncherScore("weixin", onlyFull)
+        } catch as err {
+            caught := err.Message
+        }
+        Yunit.Assert(caught = "", "缺 pyInitials 时全拼查询不应抛异常，实际：" caught)
+        Yunit.Assert(fullCn = 92, "缺 pyInitials 不影响全拼档（weixin 应为 92），实际 " fullCn)
+        caught := ""
+        wxRanked := []
+        try {
+            wxRanked := LauncherRank([onlyFull], "wx", 8)
+        } catch as err {
+            caught := err.Message
+        }
+        Yunit.Assert(caught = "", "缺 pyInitials 时 LauncherRank 不应抛异常，实际：" caught)
+        Yunit.Assert(wxRanked.Length = 0, "缺 pyInitials 时 wx 应得空结果，实际 " wxRanked.Length)
+
+        ; ② 反向对照：只有 pyInitials 没有 pyFull —— pyFull 那条半边兜底必须继续成立
+        onlyInitials := {name: "微信", path: "x", kind: "app", key: "微信", initials: "微信", pyInitials: "wx"}
+        caught := ""
+        initialsScore := -1
+        try {
+            initialsScore := LauncherScore("wx", onlyInitials)
+        } catch as err {
+            caught := err.Message
+        }
+        Yunit.Assert(caught = "", "缺 pyFull 不应抛异常，实际：" caught)
+        Yunit.Assert(initialsScore = 0, "缺 pyFull 时拼音档整体不参与（wx 应为 0），实际 " initialsScore)
     }
 }
 

@@ -2,11 +2,15 @@
 ; 启动器 —— 名称匹配与排序（纯函数，无窗口、无全局状态）
 ; 打分分层是 Alfred / ALTRun 一类启动器的通用做法（只借思路，代码自写）：
 ;   100 完全相同 / 90 前缀 / 80 首字母串前缀 / 75 任一词前缀 / 60 包含 / 30 顺序字母
+; 拼音（中文名）另开一路，只对纯小写字母查询生效：92 全拼相等 / 88 全拼前缀 /
+;   87 首字母相等 / 85 首字母前缀 / 50 全拼包含；最终分取两路的最大值（见 LauncherScorePinyin）。
 ; 同分时短名优先、再按名称字母序 —— 保证同一输入的结果顺序稳定可复现。
 ; 最近使用（frecency）只做**同档位内的加权**：最终分 = 基础分 + boost（boost 上限 30），
 ;   匹配质量永远优先，使用习惯只在匹配档位相同时把常用的顶上来。
 ; 空查询走「最近使用」：只按 boost 降序取前 limit 条，无记录就是空结果。
 ; 这些函数都不读全局：boost 由调用方以函数对象传入（可为 0 = 不做加权），便于单测。
+; 唯一的例外是拼音档位 —— 它按需向 Pinyin.ahk 查「汉字 → 音节」表（首次建表后只读，
+; 不在这里缓存任何状态），所以本文件自身仍然没有状态，单测可以随便调。
 ; ==================================================================
 
 ; 归一化查询串：去首尾空白 + 转小写（索引项的 key 在建索引时用同一套规则）
@@ -41,9 +45,16 @@ LauncherIsSubsequence(q, text) {
 }
 
 ; 单项打分；q 与 item.key 均须已小写。0 表示不匹配（不进入结果）
+; 两路取最大：文本分（打看得见的字）与拼音分（打中文的读音）。纯英文条目拼音分为 0，
+; 于是 Max(文本分, 0) 与加拼音之前完全一致。
 LauncherScore(q, item) {
     if q = ""
         return 1
+    return Max(LauncherScoreText(q, item), LauncherScorePinyin(q, item))
+}
+
+; 文本分六档：100 完全相同 / 90 前缀 / 80 首字母串前缀 / 75 任一词前缀 / 60 包含 / 30 顺序字母
+LauncherScoreText(q, item) {
     name := item.key
     qLen := StrLen(q)
     if name = q
@@ -63,6 +74,42 @@ LauncherScore(q, item) {
     return 0
 }
 
+; 拼音分五档：全拼完全相等 92 / 全拼前缀 88 / 首字母完全相等 87 / 首字母前缀 85 / 全拼包含 50
+;
+; 为什么首字母（85/87）高于英文词首缩写（80）、低于文本前缀（90）：
+;   - 高于 80：中文名根本没有「字母文本」可打，wx 是用户唯一能敲出来的入口；
+;     而 80 那一档（Visual Studio Code → vsc）在长名称里同分项很多、歧义大，
+;     两者撞档会让「wx」被一堆英文缩写压住，中文应用永远排不到前面。
+;   - 低于 90：文本前缀是「用户确实在按看得见的字打」，确定性最高，不能被拼音顶掉 ——
+;     例如已有「Weibo」这类英文名应用时（key="weibo"，打 wei 命中文本前缀 90），
+;     应先出它，再出拼音为 weixin 的「微信」（全拼前缀 88）。
+;   - 全拼（88/92）比首字母（85/87）高半档：全拼更长、更具体，误命中概率更低。
+;   - 全拼包含 50 低于文本包含 60：拼音的「模糊包含」比文本更虚，故压在文本包含之下。
+; 只对纯小写字母查询生效：大写/带空格/带标点的查询仍只走文本档位（与加拼音前一致）。
+LauncherScorePinyin(q, item) {
+    if !LauncherIsPinyinQuery(q)
+        return 0
+    ; HasProp 兜底：万一有历史索引项没带这两个字段，也不该抛错打断整次刷新。
+    ; ⚠️ 两个字段都要兜底（QA 实测过只兜 pyFull 会抛
+    ;    「This value of type "Object" has no property named "pyInitials"」）
+    pyFull := item.HasProp("pyFull") ? item.pyFull : ""
+    if (pyFull = "")
+        return 0
+    pyInitials := item.HasProp("pyInitials") ? item.pyInitials : ""
+    qLen := StrLen(q)
+    if (pyFull = q)
+        return 92
+    if (SubStr(pyFull, 1, qLen) = q)
+        return 88
+    if (pyInitials = q)
+        return 87
+    if (SubStr(pyInitials, 1, qLen) = q)
+        return 85
+    if InStr(pyFull, q)
+        return 50
+    return 0
+}
+
 ; 排序优先关系：a 是否应排在 b 之前（分数高 → 名称短 → 字母序）
 LauncherEntryBetter(a, b) {
     if a.score != b.score
@@ -77,7 +124,7 @@ LauncherEntryBetter(a, b) {
 }
 
 ; 单项最终分：基础匹配分 + 使用习惯加权。boostFn 为 0 / 非函数时不加权。
-; boostFn 必须接收索引项（{name, path, kind, key, initials}）并返回整数。
+; boostFn 必须接收索引项（{name, path, kind, key, initials, pyFull, pyInitials}）并返回整数。
 LauncherScoreTotal(q, item, boostFn) {
     base := LauncherScore(q, item)
     if (base <= 0 || !boostFn)

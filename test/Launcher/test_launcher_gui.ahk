@@ -100,12 +100,14 @@ AddFakeItem(name, target, kind) {
     fake := {name: name, path: target, kind: kind}
     fake.key := StrLower(name)
     fake.initials := LauncherInitials(name)
+    LauncherApplyPinyin(fake)      ; 与 Index.ahk 三条建项路径走同一个入口（pyFull / pyInitials）
     LauncherItems.Push(fake)
 }
 
 AddFakeItem("记事本 Test", A_WinDir "\System32\notepad.exe", "app")   ; 有真实图标（IL_Add 可取）
 AddFakeItem("手写样例", "https://example.com", "manual")              ; 手写项，无图标
 AddFakeItem("UWP 样例", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "uwp")  ; UWP，无图标
+AddFakeItem("微信 测试", A_WinDir "\System32\notepad.exe", "app")      ; 拼音用例：中文名 → pyFull=weixinceshi / pyInitials=wxcs
 
 ; 最近使用：记事本记两次（次数加分更高），手写项记一次 → 空查询时应「记事本」在前
 LauncherUsageRecord("记事本 Test")
@@ -244,6 +246,40 @@ Check(LauncherResults.Length = 0, "无匹配查询应得空结果")
 Check(LauncherList.GetCount() = 0, "无匹配查询下列表应为空")
 Check(LauncherStatusLeft.Text = LAUNCHER_EMPTY_TEXT
     , "无匹配时左侧应显示 [" LAUNCHER_EMPTY_TEXT "]，实际 [" LauncherStatusLeft.Text "]")
+
+; ------------------------------------------------------------------
+; 拼音：中文条目用首字母 / 全拼都能搜到（纯英文条目行为不变）
+; ------------------------------------------------------------------
+Step("拼音命中断言")
+Check(LauncherItems.Length > 0, "索引应已注入合成项")
+lgCnItem := 0
+for lgItem in LauncherItems
+    if (lgItem.name = "微信 测试")
+        lgCnItem := lgItem
+Check(IsObject(lgCnItem), "应能找到注入的中文条目「微信 测试」")
+if IsObject(lgCnItem) {
+    Check(lgCnItem.pyFull = "weixinceshi", "中文条目应有全拼 weixinceshi，实际 [" lgCnItem.pyFull "]")
+    Check(lgCnItem.pyInitials = "wxcs", "中文条目应有首字母 wxcs，实际 [" lgCnItem.pyInitials "]")
+}
+; 首字母：wx → 命中「微信 测试」（85 档），不应命中任何英文名
+LauncherEdit.Value := "wx"
+LauncherRefresh()
+Sleep 100
+Check(LauncherResults.Length = 1, "查询 [wx] 应只命中 1 条，实际 " LauncherResults.Length)
+Check(LauncherResults.Length >= 1 && LauncherResults[1].name = "微信 测试"
+    , "首字母 wx 应命中「微信 测试」，实际 " (LauncherResults.Length ? LauncherResults[1].name : "（无结果）"))
+Check(LauncherList.GetCount() = LauncherResults.Length, "拼音命中后列表行数应与结果条数一致")
+; 全拼：weixin → 命中同一项（88 档：全拼前缀）
+LauncherEdit.Value := "weixin"
+LauncherRefresh()
+Sleep 100
+Check(LauncherResults.Length >= 1 && LauncherResults[1].name = "微信 测试"
+    , "全拼 weixin 应命中「微信 测试」，实际 " (LauncherResults.Length ? LauncherResults[1].name : "（无结果）"))
+; 拼音不能让纯英文查询多出命中：wechat 谁都不该命中
+LauncherEdit.Value := "wechat"
+LauncherRefresh()
+Sleep 100
+Check(LauncherResults.Length = 0, "wechat 不应命中任何条目，实际 " LauncherResults.Length)
 
 ; ------------------------------------------------------------------
 ; 深色分支：ThemeMode 强制 dark 后重开一次，验证窗口/列表/输入框都换到深色板

@@ -12,7 +12,7 @@
 ; 缓存文件格式（UTF-8）：
 ;   首行  #yyyyMMddHHmmss   —— 生成时刻，用于判定是否超过 7 天
 ;   其余  名称<TAB>AppID     —— 一行一个
-; 依赖：CONFIG_FILE（Config.ahk）、Match.ahk（LauncherInitials）、DebugLog.ahk
+; 依赖：CONFIG_FILE（Config.ahk）、Match.ahk（LauncherInitials）、Pinyin.ahk（拼音字段）、DebugLog.ahk
 ; ==================================================================
 
 ; ----- UWP 缓存与刷新参数（硬编码）-----
@@ -267,6 +267,23 @@ LauncherLinkName(base) {
     return RegExReplace(Trim(base), "(?i)\s*-\s*(快捷方式|shortcut)$", "")
 }
 
+; 给索引项挂上拼音字段（三条建项路径的唯一入口，别在各处自己算）。
+; 纯英文名不计算：pyFull / pyInitials 一律留空，Match.ahk 见到空串就不进拼音档位，
+; 从而保证「纯英文条目行为与加拼音之前完全一致」。
+; 是否算拼音只看显示名里有没有汉字（LauncherHasCjk），与 kind 无关。
+LauncherApplyPinyin(item) {
+    item.pyFull := ""
+    item.pyInitials := ""
+    if !LauncherHasCjk(item.name)
+        return item
+    full := ""
+    initials := ""
+    LauncherPinyinFields(item.name, &full, &initials)
+    item.pyFull := full
+    item.pyInitials := initials
+    return item
+}
+
 ; 明显不是「应用」的快捷方式：卸载器 / 说明文件 / 官网链接
 LauncherIsNoise(name) {
     return RegExMatch(name, "(?i)^(uninstall|卸载|readme|read me|help|帮助|website|官网)")
@@ -289,6 +306,7 @@ LauncherScanShortcuts(root, &out, seen) {
         item := {name: name, path: A_LoopFileFullPath, kind: "app"}
         item.key := key
         item.initials := LauncherInitials(name)
+        LauncherApplyPinyin(item)
         out.Push(item)
     }
 }
@@ -321,6 +339,7 @@ LauncherLoadManual(&out, seen) {
         item := {name: name, path: target, kind: "manual"}
         item.key := key
         item.initials := LauncherInitials(name)
+        LauncherApplyPinyin(item)
         out.Push(item)
     }
 }
@@ -338,6 +357,7 @@ LauncherMergeUwp(&out, seen) {
         item := {name: entry.name, path: entry.appid, kind: "uwp"}
         item.key := key
         item.initials := LauncherInitials(entry.name)
+        LauncherApplyPinyin(item)
         out.Push(item)
     }
 }

@@ -108,6 +108,8 @@ macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大�
 - 按 `Ctrl+Shift+Space` 弹出输入框，输入名称即可模糊匹配：开始菜单快捷方式、`[LauncherApps]` 手写项，
   以及开始菜单里的应用商店（UWP）应用（「终端」「计算器」「设置」这类也搜得到）；词首字母也能命中（如 `vsc`）；
   `↑↓` 选择、`Enter` 运行、`Esc` 关闭，以 `>` 开头可直接执行命令
+- **拼音**：中文应用不必切中文输入法，用拼音就能搜 —— 首字母（`wx` → 微信）与全拼（`weixin`）都支持，
+  中英混排的名称也能拼（`Axure 原型` → `ayx` / `axureyuanxing`）；纯英文应用的结果与匹配顺序不受影响
 - **最近使用**：输入框为空时列出最近用过的 8 个应用（按使用次数 + 新鲜度加权：近 3 天 / 近 14 天分级加分），
   常用应用在同一匹配档位里自动提前；记录存在 `Data\launcher_usage.ini`，只记应用名与次数，不含任何输入内容
 - **图标与深色**：每个应用带自身图标（图标取自快捷方式目标；取不到就只显示文字）；
@@ -144,7 +146,7 @@ src\
 │   └── Config.ahk      配置（参数与功能开关，从 config.ini 读取）
 ├── DebugLog\
 │   ├── DebugLog.ahk    调试日志
-│   └── GlobalError.ahk 全局未捕获错误处理（写日志、防弹框）
+│   └── GlobalError.ahk 全局未捕获错误处理（写日志、防弹框；同一位置重复错误只计数，日志关闭也留痕）
 ├── Startup\
 │   └── Startup.ahk     开机启动检测与切换
 ├── DesktopShortcut\
@@ -173,7 +175,9 @@ src\
 │       └── Events.ahk  点击回调 + 键盘 / 滚轮 / 鼠标 / 焦点事件
 ├── Launcher\
 │   ├── Launcher.ahk    应用启动器（输入框 + 结果列表 + 图标 + 深浅色 + 底部状态行）
-│   ├── Match.ahk       名称打分与取前 N（纯函数；支持最近使用加权）
+│   ├── Pinyin.ahk      拼音支持（汉字→音节查表、全拼/首字母派生；惰性建表，纯逻辑可单测）
+│   ├── PinyinData.ahk  拼音数据（GB2312 常用字 6763 个，按音节分组；由 scripts\gen-pinyin-data.ps1 生成）
+│   ├── Match.ahk       名称打分与取前 N（纯函数；文本档 + 拼音档 + 最近使用加权）
 │   ├── Index.ahk       索引：开始菜单 .lnk + [LauncherApps] 手写项 + UWP 清单缓存与后台刷新
 │   └── Usage.ahk       最近使用（frecency）存储与加分（纯函数可单测）
 ├── RecycleBin\
@@ -222,6 +226,7 @@ src\
 build.bat                编译脚本（输出 output\zestcaps_v<版本>.exe）
 scripts\read-version.ps1 版本号解析（build.bat 与 CI 共用，避免解析规则漂移）
 scripts\list-start-apps.ps1 应用清单（Get-StartApps → 「名称<TAB>AppID」，启动器 UWP 缓存用）
+scripts\gen-pinyin-data.ps1 生成拼音表（pinyin-data → src\Launcher\PinyinData.ahk，可重复跑）
 test\                    测试：Yunit 单测 / GUI 回归 / 加载冒烟 / 沙箱运行器（见「测试」一节）
 ```
 
