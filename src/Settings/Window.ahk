@@ -63,11 +63,11 @@ _SettingsBuildGeneral(gui, tabCtl, c) {
     c.cbDesktopShortcut.Value := DesktopShortcutEnabled
 }
 
-; ---- 启动器页：开关 + 快捷键（开关关闭时快捷键输入框置灰）----
+; ---- 启动器页：开关 + 快捷键 + 文件搜索（开关关闭时快捷键输入框置灰）----
 _SettingsBuildLauncher(gui, tabCtl, c) {
-    global LauncherKey, LauncherEnabled
+    global LauncherKey, LauncherEnabled, FileSearchEnabled
     tabCtl.UseTab(6)
-    gui.Add("GroupBox", "x28 y40 w332 h150", "应用启动器")
+    gui.Add("GroupBox", "x28 y40 w332 h196", "应用启动器")
     c.cbLauncher := gui.Add("CheckBox", "x44 y62 w306", "启用应用启动器")
     c.cbLauncher.Value := LauncherEnabled
     gui.Add("Text", "x44 y94 w64 h20", "快捷键")
@@ -75,6 +75,11 @@ _SettingsBuildLauncher(gui, tabCtl, c) {
     c.editLauncherKey := gui.Add("Edit", "x110 y90 w208 h22", LauncherKey)
     gui.Add("Text", "x44 y122 w300 h18", "输入应用名运行；以 > 开头直接执行命令")
     gui.Add("Text", "x44 y144 w300 h18", "AHK 原生格式（如 ^+Space），保存后重启生效")
+    ; 文件搜索：独立开关（关闭只影响 ' 前缀，不影响启动器本身的搜索/运行）
+    c.cbFileSearch := gui.Add("CheckBox", "x44 y168 w306", "启用文件搜索")
+    c.cbFileSearch.Value := FileSearchEnabled
+    ; 小字说明：文案较长（约 33 个汉字宽），给两行高度让它自然折行，避免被裁掉
+    gui.Add("Text", "x44 y190 w306 h34", "' 开头搜索文件；索引范围与深度在 config.ini 的 [FileSearch] 段")
     ; 关闭时把快捷键输入框置灰：不注册热键，填了也不会生效（与指示器页的联动同款写法）
     c.editLauncherKey.Enabled := LauncherEnabled
     c.cbLauncher.OnEvent("Click", (*) => _ToggleLauncherEnabled(c.cbLauncher.Value, c.editLauncherKey))

@@ -1,7 +1,7 @@
 ; ==================================================================
 ; 启动器 —— 名称匹配与排序（纯函数，无窗口、无全局状态）
 ; 打分分层是 Alfred / ALTRun 一类启动器的通用做法（只借思路，代码自写）：
-;   100 完全相同 / 90 前缀 / 80 首字母串前缀 / 75 任一词前缀 / 60 包含 / 30 顺序字母
+;   100 完全相同 / 90 前缀 / 80 首字母串前缀 / 75 任一词前缀 / 60 包含 / 30 顺序字母（相邻最多隔 3 字符）
 ; 拼音（中文名）另开一路，只对纯小写字母查询生效：92 全拼相等 / 88 全拼前缀 /
 ;   87 首字母相等 / 85 首字母前缀 / 50 全拼包含；最终分取两路的最大值（见 LauncherScorePinyin）。
 ; 同分时短名优先、再按名称字母序 —— 保证同一输入的结果顺序稳定可复现。
@@ -28,20 +28,40 @@ LauncherInitials(name) {
     return StrLower(out)
 }
 
-; q 的字符是否按顺序出现在 text 中（"vsc" → "Visual Studio Code"）
-LauncherIsSubsequence(q, text) {
+; q 的字符是否按顺序出现、且相邻命中之间最多跳过 gapMax 个字符。
+; ⚠️ 必须限制间隔：不加约束时，只要首字母相同，任何 3~4 个字母散落在长名称里都能命中 ——
+;    实测 "geek" 会以 30 分命中 "Git FAQs (Frequently Asked Questions)"（g…e…e…k 相隔二十多个字符），
+;    列表里只有这一条时非常误导。现在允许跳过 3 个字符（"npd" → "notepad" 仍可用），
+;    像 "geek" 这种要靠「frequently」里的 e 兜底的就不再匹配。
+LAUNCHER_SUBSEQ_GAP_MAX := 3
+LauncherIsSubsequence(q, text, gapMax := LAUNCHER_SUBSEQ_GAP_MAX) {
     qLen := StrLen(q)
+    textLen := StrLen(text)
     if qLen = 0
         return true
-    qi := 1
-    Loop StrLen(text) {
-        if SubStr(text, A_Index, 1) = SubStr(q, qi, 1) {
-            qi += 1
-            if qi > qLen
-                return true
+    if qLen > textLen
+        return false
+    pos := 0
+    Loop qLen {
+        ch := SubStr(q, A_Index, 1)
+        ; 第一个字母不限位置（"pad" → "notepad" 的 p 在第 5 位），之后每个字母必须在 gapMax 内
+        limit := (A_Index = 1) ? 0 : pos + gapMax + 1
+        found := 0
+        i := pos + 1
+        while (i <= textLen) {
+            if (limit && i > limit)
+                break
+            if SubStr(text, i, 1) = ch {
+                found := i
+                break
+            }
+            i += 1
         }
+        if !found
+            return false
+        pos := found
     }
-    return false
+    return true
 }
 
 ; 单项打分；q 与 item.key 均须已小写。0 表示不匹配（不进入结果）

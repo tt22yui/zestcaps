@@ -34,6 +34,10 @@ DEBUG_LOG_ENABLED := false                 ; 屏蔽日志写入，避免污染�
 LAUNCHER_USAGE_FILE := A_Temp "\_tmp_launcher_usage_gui.ini"
 LAUNCHER_UWP_CACHE := A_Temp "\_tmp_launcher_uwp_gui.txt"
 LauncherUwpAutoRefresh := false
+; 文件搜索：不扫真盘、不读真缓存、不探测本机 Everything（索引由下文注入）
+LAUNCHER_FILE_CACHE := A_Temp "\_tmp_launcher_files_gui.txt"
+LauncherFileAutoStart := false
+LauncherEverythingEnabled := false
 if FileExist(LAUNCHER_USAGE_FILE)
     try FileDelete(LAUNCHER_USAGE_FILE)
 
@@ -326,6 +330,83 @@ lgStatusCtrlW := NumGet(lgStatusRect, 8, "int") - NumGet(lgStatusRect, 0, "int")
 lgIdleTextW := LauncherTextWidthPx(LAUNCHER_IDLE_TEXT, LauncherStatusLeft.Hwnd)
 Check(lgIdleTextW <= lgStatusCtrlW
     , "引导文案应能完整显示（文字 " lgIdleTextW "px ≤ 控件 " lgStatusCtrlW "px）")
+
+; ------------------------------------------------------------------
+; 文件搜索模式：空格进入 / ' 前缀 / 引导文案 / 无结果文案 / Esc 只退出模式
+; ------------------------------------------------------------------
+Step("文件模式断言")
+; 用一份可控索引（不扫真盘）：一个真实 exe（能取到图标）+ 一个不存在的 txt
+LauncherFileIndexReset([A_WinDir "\System32\notepad.exe", A_Temp "\_tmp_launcher_gui_file.txt"])
+Check(LauncherFileIndexCount() = 2, "注入的文件索引应有 2 项，实际 " LauncherFileIndexCount())
+
+; 空输入按空格 → 进文件模式，且这次空格被吞掉（Edit 仍为空）
+lgEditHwnd2 := LauncherEdit.Hwnd
+DllCall("PostMessage", "ptr", lgEditHwnd2, "uint", 0x0102, "ptr", 0x20, "ptr", 0)
+Sleep 200
+Check(LauncherFileActive, "空输入按空格应进入文件模式")
+Check(LauncherEdit.Value = "", "这次空格应被吞掉（输入框仍为空），实际 [" LauncherEdit.Value "]")
+Check(LauncherResults.Length = 0, "文件模式空查询不应列出文件，实际 " LauncherResults.Length)
+Check(LauncherStatusLeft.Text = LAUNCHER_FILE_GUIDE_TEXT
+    , "空查询左侧应显示 [" LAUNCHER_FILE_GUIDE_TEXT "]，实际 [" LauncherStatusLeft.Text "]")
+Check(LauncherStatusRight.Text = LAUNCHER_FILE_HINT_TEXT
+    , "文件模式右侧提示应为 [" LAUNCHER_FILE_HINT_TEXT "]，实际 [" LauncherStatusRight.Text "]")
+; 两句长文案都必须真的放得下（放不下就是静默截断，代码与日志都看不出来）
+lgLeftRect := Buffer(16, 0)
+DllCall("GetWindowRect", "ptr", LauncherStatusLeft.Hwnd, "ptr", lgLeftRect)
+lgLeftCtrlW := NumGet(lgLeftRect, 8, "int") - NumGet(lgLeftRect, 0, "int")
+lgGuideW := LauncherTextWidthPx(LAUNCHER_FILE_GUIDE_TEXT, LauncherStatusLeft.Hwnd)
+Check(lgGuideW <= lgLeftCtrlW
+    , "文件引导文案应能完整显示（文字 " lgGuideW "px ≤ 控件 " lgLeftCtrlW "px）")
+lgRightRect := Buffer(16, 0)
+DllCall("GetWindowRect", "ptr", LauncherStatusRight.Hwnd, "ptr", lgRightRect)
+lgRightCtrlW := NumGet(lgRightRect, 8, "int") - NumGet(lgRightRect, 0, "int")
+lgFileHintW := LauncherTextWidthPx(LAUNCHER_FILE_HINT_TEXT, LauncherStatusRight.Hwnd)
+Check(lgFileHintW <= lgRightCtrlW
+    , "文件模式提示应能完整显示（文字 " lgFileHintW "px ≤ 控件 " lgRightCtrlW "px）")
+
+; ' 前缀 + 查询：命中 notepad.exe，列表两列（名称 / 父目录）
+LauncherEdit.Value := "'notepad"
+LauncherRefresh()
+Sleep 150
+Check(LauncherFileActive, "' 前缀应进入文件模式")
+Check(LauncherResults.Length >= 1, "「notepad」应命中文件，实际 " LauncherResults.Length)
+if (LauncherResults.Length >= 1) {
+    Check(LauncherResults[1].kind = "file", "文件结果的 kind 应为 file，实际 " LauncherResults[1].kind)
+    Check(LauncherResults[1].name = "notepad.exe"
+        , "应命中 notepad.exe，实际 " LauncherResults[1].name)
+    Check(LauncherList.GetCount() = LauncherResults.Length, "列表行数应等于文件结果条数")
+    Check(InStr(LauncherStatusLeft.Text, "文件 · ") = 1
+        , "文件模式左侧应以「文件 · 」开头，实际 [" LauncherStatusLeft.Text "]")
+    Check(LauncherList.GetText(1, 2) != "", "文件结果第二列应显示父目录")
+}
+
+; 无结果：文案回到「没有匹配项」
+LauncherEdit.Value := "'zzzzzzzzzz"
+LauncherRefresh()
+Sleep 100
+Check(LauncherResults.Length = 0, "无匹配文件查询应得空结果")
+Check(LauncherStatusLeft.Text = LAUNCHER_EMPTY_TEXT
+    , "文件模式无结果时应显示 [" LAUNCHER_EMPTY_TEXT "]，实际 [" LauncherStatusLeft.Text "]")
+
+; Esc 只退出文件模式，不关窗（' 前缀被去掉，剩余文本继续当应用查询）
+DllCall("PostMessage", "ptr", lgEditHwnd2, "uint", 0x0100, "ptr", 0x1B, "ptr", 0)
+Sleep 250
+Check(IsObject(LauncherGui) && WinExist("ahk_id " LauncherGui.Hwnd), "文件模式下的 Esc 不应关窗")
+Check(!LauncherFileActive, "Esc 后应回到普通搜索")
+Check(LauncherEdit.Value = "zzzzzzzzzz", "Esc 应只去掉 ' 前缀（实际 [" LauncherEdit.Value "]）")
+Check(LauncherStatusRight.Text = LAUNCHER_HINT_TEXT
+    , "退出文件模式后右侧提示应恢复 [" LAUNCHER_HINT_TEXT "]")
+
+; 再进一次文件模式（空格），输入为空时按 Backspace 也能退出模式
+LauncherEdit.Value := ""
+LauncherRefresh()
+DllCall("PostMessage", "ptr", lgEditHwnd2, "uint", 0x0102, "ptr", 0x20, "ptr", 0)
+Sleep 150
+Check(LauncherFileActive, "再次按空格应重新进入文件模式")
+DllCall("PostMessage", "ptr", lgEditHwnd2, "uint", 0x0100, "ptr", 0x08, "ptr", 0)
+Sleep 200
+Check(!LauncherFileActive, "空输入再按退格应退出文件模式")
+Check(IsObject(LauncherGui) && WinExist("ahk_id " LauncherGui.Hwnd), "退格退出模式不应关窗")
 
 ; ------------------------------------------------------------------
 ; Esc 关窗（排队消息才会走 OnMessage；SendMessage 绕过队列，测不出这条链路）

@@ -53,6 +53,7 @@ SaveSettings(GuiObj, c) {
     DesktopShortcutOn := c.cbDesktopShortcut.Value
     AutoUpdateOn := c.cbAutoUpdate.Value
     LauncherOn := c.cbLauncher.Value
+    FileSearchOn := c.cbFileSearch.Value
     editPasteKey := c.editPasteKey
     editShotKey := c.editShotKey
     editLauncherKey := c.editLauncherKey
@@ -126,6 +127,8 @@ SaveSettings(GuiObj, c) {
         IniWrite (autoResetOn ? 1 : 0), CONFIG_FILE, "Features", "AutoResetEnglishEnabled"
         ; 启动器开关写回（重启后由 Config.ahk 读取，Hotkeys.ahk 据此决定是否注册热键）
         IniWrite (LauncherOn ? 1 : 0), CONFIG_FILE, "Features", "LauncherEnabled"
+        ; 文件搜索开关写回（只影响启动器内的 ' 前缀，不影响启动器本身）
+        IniWrite (FileSearchOn ? 1 : 0), CONFIG_FILE, "Features", "FileSearchEnabled"
         ; 回收站参数配置写回（重启后由 Config.ahk 读取，RecycleBin.ahk 生效）
         IniWrite Integer(editKeepDays.Text), CONFIG_FILE, "RecycleBin", "KeepDays"
         IniWrite ReadRBTime(editTimeHour, editTimeMin), CONFIG_FILE, "RecycleBin", "Time"

@@ -53,6 +53,7 @@ tests := [
     "Splash\test_splash_skip.ahk",
     "Splash\test_splash_on.ahk",
     "TrayMenu\test_traymenu_load.ahk",
+    "TrayMenu\test_tray_click.ahk",     ; 托盘单击 → 启动器（含双击防抖 / 功能关闭时退回设置）
 ]
 
 ; 向 stdout 写入（无重定向时 "*" 句柄无效，try 静默：与 run_all_tests.ahk 同策略）
