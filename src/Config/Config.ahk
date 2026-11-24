@@ -122,20 +122,21 @@ AutoUpdateEnabled       := IniReadText(CONFIG_FILE, "Features", "AutoUpdateEnabl
 AutoResetEnglishEnabled := IniReadText(CONFIG_FILE, "Features", "AutoResetEnglishEnabled", 0) = "1"          ; 空闲自动复位到英文：1=开 0=关（默认关，依赖输入状态指示器）
 ClipboardListEnabled    := IniReadText(CONFIG_FILE, "Features", "ClipboardListEnabled", 0) = "1"            ; 剪贴板列表（默认 Ctrl+Shift+V，热键可配置）：1=开 0=关（默认关）
 LauncherEnabled         := IniReadText(CONFIG_FILE, "Features", "LauncherEnabled", 1) = "1"                ; 应用启动器（默认 Ctrl+Shift+Space，热键可配置）：1=开 0=关（默认开，保持既有行为）
-FileSearchEnabled       := IniReadText(CONFIG_FILE, "Features", "FileSearchEnabled", 1) = "1"              ; 启动器内的文件搜索（' 前缀）：1=开 0=关（默认开；关闭后不影响启动器本身）
+FileSearchEnabled       := IniReadText(CONFIG_FILE, "Features", "FileSearchEnabled", 1) = "1"              ; 启动器内的文件搜索（空输入按空格进入）：1=开 0=关（默认开；关闭后不影响启动器本身）
 ; ==================================================================
-; 文件搜索参数（启动器内 ' 前缀；内置常量，不再开放成 ini 配置项）
+; 文件搜索参数（启动器内文件模式；内置常量，不再开放成 ini 配置项）
 ; 引擎二选一：
 ;   - Everything 正在运行 → 文件模式只查 Everything（全盘，内置索引不扫、不使用）；
 ;   - 没有 Everything → 只用内置索引，范围 = 桌面 + 开始菜单应用（复用应用索引）。
 ; 为什么不再让用户配：这几个值没有「用户能比默认更好的判断」——范围只差几万条噪音，
 ;   深度和上限是防扫爆的保护值，刷新间隔是缓存新鲜度。放出去只会变成「改坏了不知道找谁」的旋钮。
 ; 设计取舍：
-;   - 内置只扫桌面：应用本身已由启动器索引覆盖（任务栏/桌面/开始菜单），文件搜的是「桌面上没做快捷方式的东西」；
+;   - 内置扫桌面 + 下载：这两处放「刚拿到、还没归类」的东西，正是要搜的场景；
+;     更深的资料库交给 Everything（装了就是全盘），内置索引不承担全盘扫描；
 ;   - Depth 0 = 不限层数（受 MaxEntries 约束，防止整盘扫成几十万条拖慢启动）；
 ;   - MaxResults 是结果条数上限（ListView 可视 8 行，其余靠滚动，别取太大）。
 ; ==================================================================
-FILE_SEARCH_FOLDERS_DEFAULT      := "%USERPROFILE%\Desktop"
+FILE_SEARCH_FOLDERS_DEFAULT      := "%USERPROFILE%\Desktop;%USERPROFILE%\Downloads"
 FILE_SEARCH_DEPTH_DEFAULT        := 3
 FILE_SEARCH_MAX_ENTRIES_DEFAULT  := 20000
 FILE_SEARCH_REFRESH_MINUTES_DEFAULT := 60
@@ -530,7 +531,7 @@ if !FileExist(CONFIG_FILE) {
         IniWrite 0, CONFIG_FILE, "Features", "ClipboardListEnabled"
         ; 启动器是唯一「默认开启」的额外功能（既有行为：装上就能用），故这里写 1
         IniWrite 1, CONFIG_FILE, "Features", "LauncherEnabled"
-        ; 文件搜索默认开启：它只是启动器内的一种输入模式，关掉后 ' 前缀失效、其余行为不变
+        ; 文件搜索默认开启：它只是启动器内的一种输入模式，关掉后空格不再进文件模式、其余行为不变
         IniWrite 1, CONFIG_FILE, "Features", "FileSearchEnabled"
         IniWrite CLIP_LIMIT_DEFAULT, CONFIG_FILE, "Clipboard", "Limit"
         IniWrite CLIP_KEEP_DAYS_DEFAULT, CONFIG_FILE, "Clipboard", "KeepDays"

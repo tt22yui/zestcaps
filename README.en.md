@@ -103,20 +103,21 @@ The CapsLock-based input method switching on macOS has always been a great exper
 ### 11. App Launcher (Ctrl+Shift+Space, can be turned off in settings)
 
 - Press `Ctrl+Shift+Space` to open an input box; typing a name fuzzy-matches shortcuts from **four places** — taskbar pins, Desktop (user + public), Quick Launch and the Start Menu — plus `[LauncherApps]` manual entries and Microsoft Store (UWP) apps (so "Terminal", "Calculator", "Settings" are found too). Word initials work as well, e.g. `vsc`. A shortcut present in several places is listed once, with priority **taskbar > Desktop > Quick Launch > Start Menu**: pinning it or placing it on the Desktop says more about how often you use it than an installer dropping a link into the Start Menu
+- **Web search**: Bing by default, and only the current engine is shown (press `Enter` to search); the other one hides behind a keycap — `Alt+2` jumps straight to it for the same query, and whichever you used last is remembered for next time
 - **Pinyin**: Chinese apps can be found without switching to a Chinese IME — either by pinyin initials (`wx` → 微信) or by full pinyin (`weixin`). Mixed names work too (`Axure 原型` → `ayx` / `axureyuanxing`). Purely English apps keep exactly the same results and ordering as before
-- **Recently used**: with an empty query the launcher lists the 8 most recently used apps, weighted by use count plus recency (extra points for the last 3 / 14 days), so frequently used apps move up within the same match tier. Records live in `Data\launcher_usage.ini` and store only names and counts — never any typed input
+- **Empty-query home** has two rows: **常驻 (pinned)** lists your taskbar pins — pinning something is the strongest signal of daily use, and it keeps the home screen stable — and **最近使用 (recent)** ranks the rest by use count plus recency (extra points for the last 3 / 14 days). Only apps appear in these rows; opened files, commands and web searches never do. Records live in `Data\launcher_usage.ini` and store only names and counts — never any typed input. Desktop shortcuts are deliberately not pinned: a Desktop is usually mixed with installers and documents, so those items surface through "recent" instead
 - **Icons and dark theme**: every app shows its own icon (taken from the shortcut target; text only when unavailable); the UI follows the system light/dark setting, and in dark mode the window, list and input box all turn dark (the list selection bar may stay system blue on Windows 10)
-- **Status line**: the bottom-left shows the selected row's "source · path" (source is Start Menu / Manual / UWP / Command, the path is truncated by pixel width), the bottom-right always shows `↑↓ 选择 · Enter 运行 · Esc 关闭`; when a query matches nothing the left side shows "没有匹配项", and on the very first open (no history yet, empty query) it shows "输入应用名开始搜索，用过的应用会出现在这里"
+- **Status line**: the bottom-left shows the selected row's "source · path" (source is Taskbar / Desktop / Quick Launch / Start Menu / Manual / UWP / Command, the path is truncated by pixel width), the bottom-right always shows `↑↓ 选择 · Enter 运行 · Esc 关闭`; when a query matches nothing the left side shows "没有匹配项", and on the very first open (no history yet, empty query) it shows "输入应用名开始搜索，用过的应用会出现在这里"
 - The on/off switch and the hotkey both live on the "Launcher" page of the settings window (click the key field and press the combination to record): turning "启用应用启动器" off **stops registering the hotkey** (the key field is greyed out); if another program owns the key it is simply not registered and the failing key is written to the log
 - Extra entries can be added under `[LauncherApps]` in `config.ini`: `name=program path / full command line / URL`
-- **File search**: start the query with `'` to search files (`'report` searches for "report"); a lone `'` just shows the hint.
-  Pressing `Space` on an empty input also enters file mode (that space is swallowed). In file mode `↑↓` selects,
+- **File search**: press `Space` on an empty input to enter file mode (that space is swallowed; the status line on the
+  empty home screen says `空格 搜文件`). In file mode just type to filter, `↑↓` selects,
   `Enter` opens (folders open directly), `Ctrl+Enter` reveals the file in File Explorer, `Esc` leaves file mode
   (without closing the launcher; press it again to close), and `Backspace` on an empty input leaves file mode too.
   Rows show "file name + parent folder" and the status line shows "文件 · full path"
 - File search has **two engines, picked one at a time**: when Everything is running its results are used (whole disk,
   and the built-in index is not even scanned); without Everything only the built-in index is used, covering
-  **Desktop files + Start Menu apps**. The one exception is Everything being present but its IPC query failing — the
+  **Desktop and Downloads (3 levels) + Start Menu apps**. The one exception is Everything being present but its IPC query failing — the
   launcher then falls back to the built-in index and does not retry for 60 seconds (one "Everything 查询失败…"
   line is written to the log)
 - The built-in index scans in the background (time-sliced, paused while the launcher window is open) and caches

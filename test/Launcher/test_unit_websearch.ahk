@@ -84,6 +84,40 @@ class WebSearchUnitTest {
         Yunit.Assert(LauncherWebSearchUrl(engines[2], "a b") = "https://www.google.com/search?q=a%20b"
             , "Google URL 拼接失败：" LauncherWebSearchUrl(engines[2], "a b"))
     }
+
+    ; ---- 上次使用的引擎：读写 / 回退 / 只认认识的 id ----
+    ; 设计前提：引擎只展示当前这一家，所以「记住上次选择」必须可靠，否则用户每次都被重置回 Bing
+    test_引擎偏好读写() {
+        global LAUNCHER_PREFS_FILE
+        savedFile := LAUNCHER_PREFS_FILE
+        tempIni := A_Temp "\_tmp_launcher_prefs_unit.ini"
+        if FileExist(tempIni)
+            try FileDelete(tempIni)
+        try {
+            LAUNCHER_PREFS_FILE := tempIni
+            Yunit.Assert(LauncherWebEngineLoad(tempIni) = "", "文件不存在时应返回空串")
+            LauncherWebEngineSave("google", tempIni)
+            Yunit.Assert(LauncherWebEngineLoad(tempIni) = "google"
+                , "应读回 google，实际 [" LauncherWebEngineLoad(tempIni) "]")
+            ; 手改坏了/版本删了引擎：不认得的 id 一律当没存过
+            IniWrite "baidu", tempIni, "Web", "Engine"
+            Yunit.Assert(LauncherWebEngineLoad(tempIni) = "", "不认识的引擎应回退空串")
+        } finally {
+            LAUNCHER_PREFS_FILE := savedFile
+            if FileExist(tempIni)
+                try FileDelete(tempIni)
+        }
+    }
+
+    test_引擎查找与键帽() {
+        Yunit.Assert(LauncherWebEngineById("bing")["name"] = "Bing", "按 id 应能取到 Bing")
+        Yunit.Assert(LauncherWebEngineById("google")["name"] = "Google", "按 id 应能取到 Google")
+        Yunit.Assert(LauncherWebEngineById("baidu") = "", "不存在的 id 应返回空串")
+        Yunit.Assert(LauncherWebEngineById("") = "", "空 id 应返回空串")
+        Yunit.Assert(LauncherWebEngineAltKey(1) = "Alt+1", "第 1 个引擎键帽应为 Alt+1")
+        Yunit.Assert(LauncherWebEngineAltKey(2) = "Alt+2", "第 2 个引擎键帽应为 Alt+2")
+        Yunit.Assert(LauncherWebEngineAltKey(0) = "", "越界索引应返回空串")
+    }
 }
 
 YunitJUnit.OutputFile := A_ScriptDir "\junit_unit_websearch.xml"

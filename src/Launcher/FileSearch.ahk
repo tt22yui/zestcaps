@@ -79,17 +79,15 @@ LauncherFileSearchLastPaths   := Map()   ; 上一次命中集（小写完整路�
 ; ------------------------------------------------------------------
 
 ; 解析输入框文本 → {isFile, query}
-;   以 ' 开头 → 文件模式，查询 = 去掉首个 ' 后的内容；
+;   文件模式只有一个入口：空输入按空格（LauncherFileModeFlag），此后整段文本都是文件查询；
 ;   flagFileMode（空输入时按空格进入）→ 整段文本都是文件查询；
 ;   其余 → 普通应用搜索。
 LauncherFileParseQuery(text, flagFileMode, enabled := true) {
-    if !enabled
+    ; 只有一个入口：空输入按空格置起 flagFileMode。
+    ; ' 前缀已移除（两个入口 = 两倍记忆成本），现在 ' 就是普通字符
+    if (!enabled || !flagFileMode)
         return {isFile: false, query: ""}
-    if (SubStr(text, 1, 1) = "'")
-        return {isFile: true, query: Trim(SubStr(text, 2))}
-    if flagFileMode
-        return {isFile: true, query: Trim(text)}
-    return {isFile: false, query: ""}
+    return {isFile: true, query: Trim(text)}
 }
 
 ; 索引项的去重键（小写完整路径）；历史项可能没带 pathKey，兜底现算

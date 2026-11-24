@@ -3,6 +3,7 @@
 ;   1) 判定：关键字像不像网址（URL / URI / 本地路径）
 ;   2) 归一化：补协议，让 "github.com" 能被浏览器直接打开
 ;   3) 构造：引擎 URL + 关键词的百分号编码
+;   4) 记住上次用的引擎（很小的一份偏好文件）——「帮用户选好」，不用每次都切
 ;   AHK 没有内置的 URL 编码，这里自己按 UTF-8 逐字节转 %XX —— 中文关键词全靠它。
 ; 依赖：无（可单独 include 做单测）
 ; ==================================================================
@@ -15,6 +16,50 @@ LauncherWebEngines() {
         Map("id", "google", "name", "Google", "short", "G", "color", "4285F4"
             , "host", "google.com", "url", "https://www.google.com/search?q=")
     ]
+}
+
+; ---- 上次使用的引擎：只存一行 id ----
+; 为什么单独一个文件：Data\launcher_usage.ini 是「名称=次数」的纯计数表，混进配置会破坏它的解析
+LAUNCHER_PREFS_FILE := A_ScriptDir "\Data\launcher_prefs.ini"
+
+; 按 id 取引擎（找不到返回 ""）
+LauncherWebEngineById(id) {
+    if (id = "")
+        return ""
+    for e in LauncherWebEngines()
+        if (e["id"] = id)
+            return e
+    return ""
+}
+
+; 读上次用的引擎 id；文件缺失/值不认识一律返回 ""（调用方回退到第一个引擎）
+LauncherWebEngineLoad(file := "") {
+    global LAUNCHER_PREFS_FILE
+    if (file = "")
+        file := LAUNCHER_PREFS_FILE
+    if !FileExist(file)
+        return ""
+    saved := ""
+    try saved := IniRead(file, "Web", "Engine", "")
+    return IsObject(LauncherWebEngineById(saved)) ? saved : ""
+}
+
+; 写上次用的引擎；失败只忽略（偏好丢了不影响功能）
+LauncherWebEngineSave(id, file := "") {
+    global LAUNCHER_PREFS_FILE
+    if (file = "")
+        file := LAUNCHER_PREFS_FILE
+    try {
+        SplitPath(file, , &dir)
+        if (dir != "" && !DirExist(dir))
+            DirCreate(dir)
+        IniWrite id, file, "Web", "Engine"
+    }
+}
+
+; 引擎切换键：第 index 个引擎对应的 Alt+N（超出范围返回 ""）
+LauncherWebEngineAltKey(index) {
+    return (index >= 1 && index <= 9) ? "Alt+" index : ""
 }
 
 ; 常见顶级域：只认这些，避免把 "报告.docx"、"main.cpp" 当成网址

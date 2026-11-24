@@ -1,6 +1,6 @@
 ; ==================================================================
 ; 单元测试：启动器文件搜索 —— 文件名打分 / 目录扫描（深度·上限·排除自身）/
-;           缓存写读往返 / ' 前缀解析 / Everything LIST2 解析（构造 Buffer 模拟回复）/
+;           缓存写读往返 / 文件模式解析 / Everything LIST2 解析（构造 Buffer 模拟回复）/
 ;           两路结果合并去重 / 命中缩小
 ; 覆盖纯函数：
 ;   FileIndex.ahk —— LauncherFileExpandEnv / ResolveFolders / TrimDir / IsDriveRoot /
@@ -124,11 +124,15 @@ class FileSearchUnitTest {
         Yunit.Assert(list.Length = 2, "重复目录应去重（应得 2 条，实际 " list.Length "）")
         Yunit.Assert(list[1] = tempDir "\a", "第一项应展开为 " tempDir "\a，实际 [" list[1] "]")
         Yunit.Assert(list[2] = "c:\b", "第二项应为 c:\b，实际 [" list[2] "]")
-        ; 内置索引默认只覆盖桌面：开始菜单由应用索引负责，文档/下载不再默认扫描
-        Yunit.Assert(LauncherFileResolveFolders("").Length = 1
-            , "空文本应回退到唯一默认目录（" FILE_SEARCH_FOLDERS_DEFAULT "）")
+        ; 内置索引默认覆盖「桌面 + 下载」：这两处是「刚拿到、还没归类」的东西，
+        ; 更深的资料库交给 Everything；开始菜单由应用索引负责
+        Yunit.Assert(LauncherFileResolveFolders("").Length = 2
+            , "空文本应回退到两个默认目录（" FILE_SEARCH_FOLDERS_DEFAULT "），实际 "
+                LauncherFileResolveFolders("").Length)
         Yunit.Assert(LauncherFileResolveFolders("")[1] = LauncherFileTrimDir(LauncherFileExpandEnv("%USERPROFILE%\Desktop"))
-            , "默认目录应为桌面，实际 [" LauncherFileResolveFolders("")[1] "]")
+            , "第一个默认目录应为桌面，实际 [" LauncherFileResolveFolders("")[1] "]")
+        Yunit.Assert(LauncherFileResolveFolders("")[2] = LauncherFileTrimDir(LauncherFileExpandEnv("%USERPROFILE%\Downloads"))
+            , "第二个默认目录应为下载，实际 [" LauncherFileResolveFolders("")[2] "]")
     }
 
     ; ---- 缓存时间戳新鲜度 ----
@@ -198,19 +202,21 @@ class FileSearchUnitTest {
         Yunit.Assert(LauncherFileParseCache(withBom).stamp = "20261120213000", "BOM 不应影响时间戳解析")
     }
 
-    ; ---- 文件模式解析：' 前缀 / 空查询引导 / 功能关闭 ----
+    ; ---- 文件模式解析：唯一入口是「空格置标记」，' 前缀已移除 ----
     test_文件模式解析() {
-        parsed := LauncherFileParseQuery("'报告", false)
-        Yunit.Assert(parsed.isFile && parsed.query = "报告"
-            , "'报告 应进入文件模式且查询为「报告」，实际 isFile=" parsed.isFile " query=[" parsed.query "]")
-        bare := LauncherFileParseQuery("'", false)
-        Yunit.Assert(bare.isFile && bare.query = "", "单独一个 ' 应进入文件模式且查询为空")
         flagParsed := LauncherFileParseQuery("报告", true)
-        Yunit.Assert(flagParsed.isFile && flagParsed.query = "报告", "空格进入模式后整段文本都是文件查询")
+        Yunit.Assert(flagParsed.isFile && flagParsed.query = "报告"
+            , "空格进入模式后整段文本都是文件查询，实际 isFile=" flagParsed.isFile " query=[" flagParsed.query "]")
         normal := LauncherFileParseQuery("报告", false)
-        Yunit.Assert(!normal.isFile, "没有 ' 前缀且无标记时应是普通搜索")
-        disabled := LauncherFileParseQuery("'报告", false, false)
-        Yunit.Assert(!disabled.isFile, "文件搜索开关关闭时 ' 不再进入文件模式")
+        Yunit.Assert(!normal.isFile, "没有进入文件模式时一律是普通搜索")
+        ; 回归：' 前缀曾也是文件模式入口，两套入口等于两倍记忆成本，现已砍掉
+        quoteText := LauncherFileParseQuery("'报告", false)
+        Yunit.Assert(!quoteText.isFile, "' 前缀不应再进入文件模式")
+        quoteInMode := LauncherFileParseQuery("'报告", true)
+        Yunit.Assert(quoteInMode.isFile && quoteInMode.query = "'报告"
+            , "文件模式里 ' 就是普通字符，实际 query=[" quoteInMode.query "]")
+        disabled := LauncherFileParseQuery("报告", true, false)
+        Yunit.Assert(!disabled.isFile, "文件搜索开关关闭时不进文件模式")
         cmd := LauncherFileParseQuery(">calc", false)
         Yunit.Assert(!cmd.isFile, "> 前缀仍是命令模式，不应被文件模式抢走")
     }

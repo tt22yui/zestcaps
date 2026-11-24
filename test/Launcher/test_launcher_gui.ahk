@@ -39,6 +39,9 @@ LauncherIndexAutoRefresh := false
 LauncherEverythingEnabled := false
 if FileExist(LAUNCHER_USAGE_FILE)
     try FileDelete(LAUNCHER_USAGE_FILE)
+LAUNCHER_PREFS_FILE := A_Temp "\_tmp_launcher_prefs_gui.ini"   ; 引擎偏好也隔离，别改用户真实选择
+if FileExist(LAUNCHER_PREFS_FILE)
+    try FileDelete(LAUNCHER_PREFS_FILE)
 
 GuiTestFail(Thrown, Mode) {
     global lgResultFile, lgStep
@@ -132,6 +135,8 @@ AddFakeItem("记事本 Test", A_WinDir "\System32\notepad.exe", "app")
 AddFakeItem("手写样例", "https://example.com", "manual")
 AddFakeItem("UWP 样例", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "uwp")
 AddFakeItem("微信 测试", A_WinDir "\System32\notepad.exe", "app")
+; 任务栏固定项：首页「常驻」段只认它
+AddFakeItem("常驻应用", A_WinDir "\System32\notepad.exe", "taskbar")
 
 LauncherUsageRecord("记事本 Test")
 LauncherUsageRecord("记事本 Test")
@@ -184,21 +189,23 @@ else
 ; ------------------------------------------------------------------
 ; 空查询 → 最近使用网格（只收应用）
 ; ------------------------------------------------------------------
-Step("最近使用断言")
+Step("首页两段断言")
 Sleep 100
-Check(LauncherSections.Length = 1, "空查询应只有一段，实际 " LauncherSections.Length)
-Check(SecType(1) = "grid", "最近使用应为网格，实际 [" SecType(1) "]")
-Check(SecTitle(1) = "最近使用", "标题应为「最近使用」，实际 [" SecTitle(1) "]")
-Check(SecItemCount(1) = 2, "有使用记录的应只有 2 项，实际 " SecItemCount(1))
+Check(LauncherSections.Length = 2, "空查询应有「常驻 + 最近使用」两段，实际 " LauncherSections.Length)
+Check(SecType(1) = "grid" && SecTitle(1) = "常驻", "第一段应为「常驻」网格，实际 [" SecTitle(1) "]")
+Check(SecItemCount(1) = 1, "常驻应只有任务栏那 1 项，实际 " SecItemCount(1))
+Check(SecType(2) = "grid" && SecTitle(2) = "最近使用", "第二段应为「最近使用」，实际 [" SecTitle(2) "]")
+Check(SecItemCount(2) = 2, "有使用记录的应只有 2 项（常驻项不重复占位），实际 " SecItemCount(2))
 lgAllApp := true
 for lgIt in LauncherResults {
-    if (lgIt["kind"] != "app" && lgIt["kind"] != "uwp" && lgIt["kind"] != "manual")
+    if (lgIt["kind"] != "app" && lgIt["kind"] != "uwp" && lgIt["kind"] != "manual" && lgIt["kind"] != "taskbar")
         lgAllApp := false
 }
-Check(lgAllApp, "最近使用里不应出现文件/命令/网页项")
+Check(lgAllApp, "首页里不应出现文件/命令/网页项")
 Check(LauncherStatusLeftText != "", "状态栏应显示选中项路径")
-Check(LauncherStatusRightText = LAUNCHER_HINT_TEXT
-    , "网格提示应为 [" LAUNCHER_HINT_TEXT "]，实际 [" LauncherStatusRightText "]")
+Check(LauncherStatusRightText = LauncherHintText("appblank")
+    , "空输入提示应带「空格 搜文件」，实际 [" LauncherStatusRightText "]")
+Check(InStr(LauncherStatusRightText, "空格") > 0, "空输入提示应露出文件搜索入口")
 
 ; ------------------------------------------------------------------
 ; C 分支：应用有结果 → 网格 + 引擎
@@ -211,15 +218,16 @@ Check(LauncherSections.Length = 2, "C 分支应有两段，实际 " LauncherSect
 Check(SecType(1) = "grid" && SecKind(1) = "app", "第一段应为应用网格")
 Check(SecType(2) = "row" && SecKind(2) = "web", "第二段应为引擎卡片")
 Check(SecItemCount(1) >= 1, "应用段应有结果")
-Check(SecItemCount(2) = 2, "引擎段应有两个引擎，实际 " SecItemCount(2))
+Check(SecItemCount(2) = 1, "引擎段只显示当前引擎 1 项，实际 " SecItemCount(2))
 Check(LauncherSelRow = 0 && LauncherSelCol = 0, "默认应选中第一行第一列")
 lgCHeight := LauncherWinH
 Check(lgCHeight > 200, "C 分支窗口高度应大于 200，实际 " lgCHeight)
 
-; 引擎项内容：Bing / Google，URL 含关键词的百分号编码
+; 引擎项内容：默认 Bing，另一家收在 Alt+2 键帽里，URL 含关键词的百分号编码
 lgEngineRow := LauncherRows[LauncherRows.Length]
 Check(lgEngineRow["type"] = "row", "最后一行应是引擎行")
-Check(lgEngineRow["items"][1]["name"] = "Bing", "第一个引擎应为 Bing")
+Check(lgEngineRow["items"][1]["name"] = "Bing", "默认引擎应为 Bing")
+Check(lgEngineRow["items"][1]["alt"] = "Alt+2", "另一家应作为 Alt+2 键帽提示，实际 [" lgEngineRow["items"][1]["alt"] "]")
 Check(InStr(lgEngineRow["items"][1]["url"], "bing.com/search?q=") > 0, "Bing URL 应指向搜索接口")
 Check(InStr(lgEngineRow["items"][1]["url"], "%E8%AE%B0%E4%BA%8B") > 0
     , "关键词应按 UTF-8 编码进 URL，实际 " lgEngineRow["items"][1]["url"])
@@ -231,12 +239,12 @@ Step("导航断言")
 LauncherSelectMove(0, 1)
 Check(LauncherSelRow = 1, "↓ 后应到引擎行，实际 " LauncherSelRow)
 Check(LauncherSelCol = 0, "↓ 后列应保持 0，实际 " LauncherSelCol)
-Check(LauncherStatusRightText = LauncherHintText("web")
+Check(LauncherStatusRightText = LauncherHintText("web", LauncherCurItem())
     , "选中引擎后提示应切换，实际 [" LauncherStatusRightText "]")
+Check(InStr(LauncherStatusRightText, "Alt+2") > 0
+    , "引擎提示里应有换引擎键帽 Alt+2，实际 [" LauncherStatusRightText "]")
 LauncherSelectMove(1, 0)
-Check(LauncherSelCol = 1, "→ 后应到第二个引擎，实际 " LauncherSelCol)
-LauncherSelectMove(1, 0)
-Check(LauncherSelCol = 1, "→ 到头应夹取在最后一列，实际 " LauncherSelCol)
+Check(LauncherSelCol = 0, "只有一个引擎时 → 应夹在 0 列，实际 " LauncherSelCol)
 LauncherSelectMove(0, -1)
 Check(LauncherSelRow = 0, "↑ 应回到网格行，实际 " LauncherSelRow)
 Check(LauncherSel = 1, "选中项应回到第 1 个扁平项，实际 " LauncherSel)
@@ -293,7 +301,7 @@ Check(SecType(2) = "list" && SecKind(2) = "file", "第二段应为文件列表")
 Check(SecItemCount(2) = 10, "文件段应最多 10 条，实际 " SecItemCount(2))
 Check(LauncherSelRow = 0 && LauncherSelCol = 0, "默认应选中第一个引擎")
 Check(LauncherWinH > lgCHeight, "B 分支（10 条文件）应比 C 分支更高，实际 " LauncherWinH " vs " lgCHeight)
-Check(LauncherStatusRightText = LauncherHintText("web"), "选中引擎时提示应为引擎版")
+Check(LauncherStatusRightText = LauncherHintText("web", LauncherCurItem()), "选中引擎时提示应为引擎版")
 
 ; 文件行内容：文件名 + 父目录
 lgFileRow := LauncherRows[2]
@@ -339,10 +347,12 @@ Check(SecItemCount(1) = 1, "命令应只有 1 条，实际 " SecItemCount(1))
 Check(LauncherResults[1]["kind"] = "cmd", "命令项 kind 应为 cmd")
 
 ; ------------------------------------------------------------------
-; 文件模式（' 前缀）
+; 文件模式（空输入按空格）
 ; ------------------------------------------------------------------
 Step("文件模式断言")
-LauncherEdit.Value := "'第1份"
+; 唯一入口：空输入按空格 → LauncherOnChar 置起标记（这里直接置标记，等价于那次空格）
+LauncherFileModeFlag := true
+LauncherEdit.Value := "第1份"
 LauncherRefresh()
 Sleep 120
 Check(SecKind(1) = "file" && SecType(1) = "list", "文件模式应为文件列表")
@@ -372,16 +382,31 @@ LauncherClose()
 Sleep 100
 if FileExist(LAUNCHER_USAGE_FILE)
     try FileDelete(LAUNCHER_USAGE_FILE)
+LAUNCHER_PREFS_FILE := A_Temp "\_tmp_launcher_prefs_gui.ini"   ; 引擎偏好也隔离，别改用户真实选择
+if FileExist(LAUNCHER_PREFS_FILE)
+    try FileDelete(LAUNCHER_PREFS_FILE)
 LauncherOpen()
 Sleep 250
-Check(SecItemCount(1) = 0, "无使用记录时最近使用应为空")
-Check(LauncherSections[1]["rows"].Length >= 1, "空段应有一行占位")
-lgEmptyRow := LauncherSections[1]["rows"][1]
+Check(SecTitle(1) = "常驻" && SecItemCount(1) = 1, "常驻段应仍在（任务栏固定项不依赖使用记录）")
+Check(SecItemCount(2) = 0, "无使用记录时最近使用应为空")
+Check(LauncherSections[2]["rows"].Length >= 1, "空段应有一行占位")
+lgEmptyRow := LauncherSections[2]["rows"][1]
 Check(IsObject(lgEmptyRow["empty"]), "空段的那一行应带 empty 文案")
 Check(InStr(lgEmptyRow["empty"]["t2"], "输入应用名") = 1, "空状态应给出引导文案")
 lgGuideW := TextWidthPx(lgEmptyRow["empty"]["t2"], "empty2")
 Check(lgGuideW > 0 && lgGuideW <= Round((LAUNCHER_W - 40) * A_ScreenDPI / 96)
     , "引导文案应能完整显示（" lgGuideW "px）")
+
+; 一条结果都没有时（新装机器、任务栏也没钉东西）：空格入口同样要露出来
+lgSavedItems := LauncherItems
+LauncherItems := []
+LauncherRefresh()
+Sleep 80
+Check(InStr(LauncherStatusRightText, "空格") > 0
+    , "完全无结果时也应提示空格入口，实际 [" LauncherStatusRightText "]")
+LauncherItems := lgSavedItems
+LauncherRefresh()
+Sleep 80
 
 ; ------------------------------------------------------------------
 ; Esc 关窗

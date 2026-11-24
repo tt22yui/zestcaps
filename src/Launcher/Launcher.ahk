@@ -3,17 +3,19 @@
 ; 三步流程（2026-11 改版）：
 ;   ① 解析关键字：网址（URL/URI/本地路径）→ 关键词（' 文件 / > 命令 / 普通搜索）
 ;   ② 分流：
-;        A 网址      → 「网页直达」大卡片（+ 两个引擎，想搜这个词也随时能搜）
-;        B 应用无结果 → 引擎卡片在上、文件结果列表在下（最多 10 条）
-;        C 应用有结果 → 应用网格在上、引擎卡片在下
-;   ③ 执行：↵ 运行/打开/搜索；Ctrl+↵ 文件定位；Alt+1/2 直接换引擎
+;        A 网址      → 「网页直达」大卡片 + 当前引擎（想搜这个词也随时能搜）
+;        B 应用无结果 → 当前引擎一行在上、文件结果列表在下（最多 10 条）
+;        C 应用有结果 → 应用网格在上、当前引擎一行在下
+;   ③ 执行：↵ 运行/打开/搜索；Ctrl+↵ 文件定位；Alt+1/2 换引擎（并记住上次用的）
+;   引擎只显示当前这一家：另一家收在 Alt+N 键帽里，避免附属功能和应用结果抢同一视觉层
 ; 交互：热键开关；输入即过滤；←→↑↓ 二维导航；Esc / 失焦 / 空闲自动关闭
 ; 热键由 src\Hotkeys\Hotkeys.ahk 统一注册（默认 Ctrl+Shift+Space，设置窗口可改）
 ; 能力：
-;   - 索引：开始菜单 .lnk + config.ini [LauncherApps] 手写项 + AppsFolder 应用（UWP）
+;   - 索引：任务栏固定项 / 桌面 / 快速启动 / 开始菜单的 .lnk（按此优先级去重）
+;           + config.ini [LauncherApps] 手写项 + AppsFolder 应用（UWP）
 ;   - 中文名支持拼音：全拼（weixin → 微信）与首字母（wx → 微信）
-;   - 空查询显示「最近使用」横向网格（只收应用，见 LauncherUsageRecord 的过滤）
-;   - 文件搜索：' 前缀进入文件模式；普通搜索在应用无结果时自动带出文件结果
+;   - 空查询首页：「常驻」（任务栏固定项）+「最近使用」两段网格（只收应用）
+;   - 文件搜索：空输入按空格进入文件模式（唯一入口）；普通搜索在应用无结果时自动带出文件结果
 ;     （Everything 可用时优先，否则用内置索引，见 FileIndex.ahk / FileSearch.ahk）
 ;   - 窗口内容全部 Gdip 自绘（Layout.ahk 几何 + Paint.ahk 绘制）；输入框是原生 Edit（IME 必需）
 ;   - 窗口宽固定、高度随内容（少结果就矮），圆角 Win11 走 DWM、Win10 走区域裁剪
@@ -53,7 +55,7 @@ LAUNCHER_EMPTY_TEXT := "没有匹配项"
 LAUNCHER_IDLE_TEXT  := "输入应用名开始搜索，用过的应用会出现在这里"
 ; 文件模式文案
 LAUNCHER_FILE_HINT_TEXT     := "↑↓ 选择 · ↵ 打开 · esc 文件模式"
-LAUNCHER_FILE_GUIDE_TEXT    := "文件搜索：有 Everything 搜全盘，否则桌面/开始菜单"
+LAUNCHER_FILE_GUIDE_TEXT    := "文件搜索：有 Everything 搜全盘，否则桌面与下载"
 LAUNCHER_FILE_SCANNING_TEXT := "正在建立文件索引…"
 LAUNCHER_FILE_SEARCHING_TEXT := "正在搜索…"
 
@@ -109,9 +111,10 @@ LauncherEditBrush := 0    ; 输入框底色画刷（WM_CTLCOLOREDIT 返回它；
 LauncherEditBk   := 0     ; 输入框背景色（COLORREF）
 LauncherEditFg   := 0     ; 输入框文字色（COLORREF）
 LauncherBuilt    := false ; 控件是否已建好（窗口对象存在 ≠ 可以绘制）
-LauncherFileModeFlag := false  ; 空查询按空格进入文件模式（没有 ' 前缀时靠它记住状态）
+LauncherFileModeFlag := false  ; 空输入按空格进入文件模式（唯一入口，靠它记住状态）
 LauncherFileActive   := false  ; 本次刷新是否处于文件模式
 LauncherFileQuery    := ""     ; 本次文件查询文本
+LauncherActiveEngineId := ""   ; 当前搜索引擎 id（"" = 还没读过偏好；见 LauncherEngineActive）
 
 ; UWP 清单刷新完成后的回调：常驻挂上（不随开关窗增删）。
 ; 关键点：刷新是异步的，可能在窗口已关闭后才完成；那时也必须重建索引，
@@ -666,15 +669,63 @@ LauncherItemsFromFiles(files) {
     return items
 }
 
+; 只出「当前引擎」这一项：另一家收进 Alt+N 键帽，按下即用它搜（并且从此记住）
+; 两张并排卡片会把附属功能提到和应用结果同一视觉层，列表也因此变长
 LauncherItemsFromEngines(keyword) {
-    items := []
-    index := 1
-    for e in LauncherWebEngines() {
-        items.Push(LauncherDisplayItem(e["name"], "「" keyword "」· " e["host"], 0, "web"
-            , e["color"], e["short"], "Alt+" index, LauncherWebSearchUrl(e, keyword), keyword))
-        index++
+    engines := LauncherWebEngines()
+    active := LauncherEngineActive()
+    other := ""
+    for i, e in engines
+        if (e["id"] != active)
+            other := LauncherWebEngineAltKey(i)
+    e := LauncherWebEngineById(active)
+    if !IsObject(e)
+        e := engines[1]
+    return [LauncherDisplayItem(e["name"], "「" keyword "」· " e["host"], 0, "web"
+        , e["color"], e["short"], other, LauncherWebSearchUrl(e, keyword), keyword)]
+}
+
+; 当前引擎（首次调用读一次偏好；文件丢了就回退第一个）
+LauncherEngineActive() {
+    global LauncherActiveEngineId, LAUNCHER_PREFS_FILE
+    if (LauncherActiveEngineId != "")
+        return LauncherActiveEngineId
+    saved := ""
+    try saved := LauncherWebEngineLoad(LAUNCHER_PREFS_FILE)
+    engines := LauncherWebEngines()
+    LauncherActiveEngineId := IsObject(LauncherWebEngineById(saved)) ? saved : engines[1]["id"]
+    return LauncherActiveEngineId
+}
+
+; 切换并记住（写失败也不影响本次使用）
+LauncherEngineSet(id) {
+    global LauncherActiveEngineId, LAUNCHER_PREFS_FILE
+    LauncherActiveEngineId := id
+    try LauncherWebEngineSave(id, LAUNCHER_PREFS_FILE)
+}
+
+; 名字是否已在这批条目里（首页「常驻」与「最近使用」去重用）
+LauncherNameInList(name, list) {
+    key := StrLower(name)
+    for item in list
+        if (StrLower(item.name) = key)
+            return true
+    return false
+}
+
+; 首页「常驻」：任务栏固定项（用户钉上去的就是天天用的），顺序按索引顺序，最多一行
+; 桌面快捷方式不置顶：桌面上常混着安装包/资料，全铺上来反而成噪音，它们通过「最近使用」自然浮现
+LauncherPinnedApps() {
+    global LauncherItems, LAUNCHER_GRID_MAX
+    out := []
+    for item in LauncherItems {
+        if (item.kind != "taskbar")
+            continue
+        out.Push(item)
+        if (out.Length >= LAUNCHER_GRID_MAX)
+            break
     }
-    return items
+    return out
 }
 
 LauncherItemsFromUrl(url) {
@@ -746,7 +797,24 @@ LauncherBuildView(text) {
     secItems := []
 
     if (mode = "blank") {
-        items := LauncherItemsFromApps(LauncherRank(LauncherItems, "", LAUNCHER_GRID_MAX, LauncherItemBoost))
+        ; 首页两段：常驻（任务栏固定项，稳定可预期）→ 最近使用（按使用次数 + 新鲜度）
+        pinned := LauncherPinnedApps()
+        if pinned.Length {
+            items := LauncherItemsFromApps(pinned)
+            secs.Push(Map("type", "grid", "title", "常驻", "kind", "app", "count", items.Length, "empty", 0))
+            secItems.Push(items)
+        }
+        recent := LauncherRank(LauncherItems, "", LAUNCHER_GRID_MAX + pinned.Length, LauncherItemBoost)
+        deduped := []
+        for item in recent {
+            ; 常驻里已经有的不再重复占位
+            if LauncherNameInList(item.name, pinned)
+                continue
+            deduped.Push(item)
+            if (deduped.Length >= LAUNCHER_GRID_MAX)
+                break
+        }
+        items := LauncherItemsFromApps(deduped)
         empty := items.Length ? 0 : Map("t1", "还没有使用记录", "t2", LAUNCHER_IDLE_TEXT)
         secs.Push(Map("type", "grid", "title", "最近使用", "kind", "app", "count", items.Length, "empty", empty))
         secItems.Push(items)
@@ -898,6 +966,7 @@ LauncherCurItem() {
 ; 更新状态栏（徽章 / 正文 / 键位提示），BuildView 与导航后共用
 LauncherUpdateStatus(cur) {
     global LauncherStatusLeftText, LauncherStatusRightText, LauncherView
+    global FileSearchEnabled, LauncherEdit
     badge := ""
     text := ""
     hintKind := "none"
@@ -923,14 +992,20 @@ LauncherUpdateStatus(cur) {
                 badge := LauncherSourceLabel(cur["kind"])
                 text := cur["src"].path
                 hintKind := "app"
+                ; 空输入首页：补一句「空格 搜文件」（文件模式唯一的入口）
+                if FileSearchEnabled && IsObject(LauncherEdit) && LauncherEdit.Value = ""
+                    hintKind := "appblank"
         }
     }
+    ; 没有任何结果可选中（初始的「还没有使用记录」）：只提示空格入口
+    if (!IsObject(cur) && FileSearchEnabled && IsObject(LauncherEdit) && LauncherEdit.Value = "")
+        hintKind := "bspace"
     LauncherStatusLeftText := text
-    LauncherStatusRightText := LauncherHintText(hintKind)
+    LauncherStatusRightText := LauncherHintText(hintKind, cur)
     if LauncherView.Count {
         LauncherView["badge"] := badge
         LauncherView["statusLeft"] := text
-        LauncherView["hint"] := LauncherHintTokens(hintKind)
+        LauncherView["hint"] := LauncherHintTokens(hintKind, cur)
     }
 }
 
@@ -983,24 +1058,36 @@ LauncherSelectMove(dx, dy) {
 }
 
 ; 键位提示的单一来源（绘制 token 与测试断言的文本都由这里派生）
-LauncherHintSpec(kind) {
+LauncherHintSpec(kind, item := 0) {
     if (kind = "url")
         return [Map("keys", ["↵"], "label", "打开网页"), Map("keys", ["esc"], "label", "关闭")]
-    if (kind = "web")
-        return [Map("keys", ["←", "→"], "label", "选择"), Map("keys", ["↵"], "label", "搜索")
-            , Map("keys", ["esc"], "label", "关闭")]
+    if (kind = "web") {
+        ; 只展示一个引擎：←→ 没意义了，换成「另存一家在 Alt+N」
+        spec := [Map("keys", ["↵"], "label", "搜索")]
+        if (IsObject(item) && item["alt"] != "")
+            spec.Push(Map("keys", [item["alt"]], "label", "换引擎"))
+        spec.Push(Map("keys", ["esc"], "label", "关闭"))
+        return spec
+    }
     if (kind = "file")
         return [Map("keys", ["↑", "↓"], "label", "选择"), Map("keys", ["↵"], "label", "打开")
             , Map("keys", ["esc"], "label", "关闭")]
     if (kind = "none")
         return [Map("keys", ["esc"], "label", "关闭")]
+    if (kind = "bspace")
+        ; 一条结果都没有时也别把入口藏起来：只剩两条提示
+        return [Map("keys", ["空格"], "label", "搜文件"), Map("keys", ["esc"], "label", "关闭")]
+    if (kind = "appblank")
+        ; 空输入首页：文件搜索唯一的入口就是空格，不提示等于没人知道
+        return [Map("keys", ["←", "→", "↑", "↓"], "label", "选择"), Map("keys", ["↵"], "label", "运行")
+            , Map("keys", ["空格"], "label", "搜文件"), Map("keys", ["esc"], "label", "关闭")]
     return [Map("keys", ["←", "→", "↑", "↓"], "label", "选择"), Map("keys", ["↵"], "label", "运行")
         , Map("keys", ["esc"], "label", "关闭")]
 }
 
-LauncherHintTokens(kind) {
+LauncherHintTokens(kind, item := 0) {
     tokens := []
-    spec := LauncherHintSpec(kind)
+    spec := LauncherHintSpec(kind, item)
     for gi, group in spec {
         if (gi > 1)
             tokens.Push(Map("t", " · "))
@@ -1011,9 +1098,9 @@ LauncherHintTokens(kind) {
     return tokens
 }
 
-LauncherHintText(kind) {
+LauncherHintText(kind, item := 0) {
     text := ""
-    spec := LauncherHintSpec(kind)
+    spec := LauncherHintSpec(kind, item)
     for gi, group in spec {
         if (gi > 1)
             text .= " · "
@@ -1207,19 +1294,20 @@ LauncherOnSysKey(wParam, lParam, msg, hwnd) {
     return 1
 }
 
-; 选中并执行第 index 个引擎（1 起）：找不到就什么都不做
+; Alt+N：把第 index 个引擎设为默认并记住；有关键词就立刻用它搜（保留原来的一步走）
+; 没有关键词时只记住选择，下次打开就用它
 LauncherPickEngine(index) {
-    global LauncherRows, LauncherSelRow, LauncherSelCol
-    for r, row in LauncherRows {
-        if (row["type"] = "row") {
-            if (index > row["items"].Length)
-                return
-            LauncherSelRow := r - 1
-            LauncherSelCol := index - 1
-            LauncherRun()
-            return
-        }
-    }
+    global LauncherEdit
+    engines := LauncherWebEngines()
+    if (index < 1 || index > engines.Length)
+        return
+    e := engines[index]
+    LauncherEngineSet(e["id"])
+    q := IsObject(LauncherEdit) ? Trim(LauncherEdit.Value) : ""
+    if (q = "")
+        return
+    LauncherClose()
+    try Run(LauncherWebSearchUrl(e, q))
 }
 
 ; WM_CHAR：空输入时按空格进入文件模式，并吞掉这次空格（Edit 保持空）
@@ -1244,15 +1332,10 @@ LauncherOnChar(wParam, lParam, msg, hwnd) {
     return 1
 }
 
-; 退出文件模式（不关窗）：去掉 ' 前缀、清掉标记，回到普通搜索
+; 退出文件模式（不关窗）：清掉标记回到普通搜索，框里已有文字继续当应用查询
 LauncherExitFileMode() {
-    global LauncherEdit, LauncherFileModeFlag
+    global LauncherFileModeFlag
     LauncherFileModeFlag := false
-    if IsObject(LauncherEdit) {
-        text := LauncherEdit.Value
-        if (SubStr(text, 1, 1) = "'")
-            LauncherEdit.Value := SubStr(text, 2)   ; 去掉开头的 '，剩余文本继续当应用查询
-    }
     LauncherRefresh()
     LauncherIdleTouch()
     if IsObject(LauncherEdit)

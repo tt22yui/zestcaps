@@ -139,12 +139,12 @@ _SettingsBuildLauncher(gui, c) {
     c.cbLauncher.OnEvent("Click", (*) => _ToggleHotkeyBox(c.cbLauncher.Value, c.hkLauncher))
 
     gui.Add("Text", "x44 y136 w306 h18", "输入应用名运行；以 > 开头直接执行命令")
-    ; 文件搜索：独立开关（关闭只影响 ' 前缀，不影响启动器本身的搜索/运行）
+    ; 文件搜索：独立开关（关闭只影响文件模式，不影响启动器本身的搜索/运行）
     c.cbFileSearch := gui.Add("CheckBox", "x44 y162 w306", "启用文件搜索")
     c.cbFileSearch.Value := FileSearchEnabled
     ; 小字说明：不再把「去 config.ini 改哪个段」写进界面 —— 参数已内置，
     ; 这里只说用户需要知道的那点行为（两种进入方式 + 有 Everything 就是全盘）
-    gui.Add("Text", "x44 y186 w306 h34", "' 开头或空输入按空格搜文件；装了 Everything 就查全盘")
+    gui.Add("Text", "x44 y186 w306 h34", "空输入时按空格搜文件；装了 Everything 就查全盘")
 }
 
 ; ---- 指示器页 ----
