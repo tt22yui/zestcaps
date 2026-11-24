@@ -285,6 +285,10 @@ lgHit2 := LauncherFlowHit(lgLayout, lgFlow, lgLayout["padX"] + lgLayout["cellW"]
 Check(IsObject(lgHit2) && lgHit2["c"] = 1, "第二列位置应命中第 1 行第 2 列")
 lgHit3 := LauncherFlowHit(lgLayout, lgFlow, 4, 4)
 Check(!IsObject(lgHit3), "窗口左上角外边距不应命中任何项")
+; 回归：DPI 缩放后物理坐标除回来是浮点（10.4 这种），命中计算是整数除法，
+; 不取整会抛 "Expected an Integer but got a Float"，鼠标悬停与点击全部失效
+lgHitF := LauncherFlowHit(lgLayout, lgFlow, lgLayout["padX"] + 10.4, lgRowY + 3.7)
+Check(IsObject(lgHitF) && lgHitF["gi"] = 0 && lgHitF["c"] = 0, "浮点坐标也应正常命中（不能被类型卡住）")
 
 ; ------------------------------------------------------------------
 ; B 分支：应用无结果 → 引擎 + 文件列表（10 条）
@@ -407,6 +411,36 @@ Check(InStr(LauncherStatusRightText, "空格") > 0
 LauncherItems := lgSavedItems
 LauncherRefresh()
 Sleep 80
+
+; ------------------------------------------------------------------
+; 鼠标：搜索结果上「悬停高亮 + 单击即运行」
+;   走真实消息链路（直接调 OnMessage 注册的回调），lParam 是客户区物理坐标
+; ------------------------------------------------------------------
+Step("鼠标断言")
+LauncherOpen()
+Sleep 250
+LauncherEdit.Value := "记事"
+LauncherRefresh()
+Sleep 150
+lgLayoutM := LauncherLayout()
+lgRowM := LauncherSections[1]["rows"][1]
+lgPx := Round((lgLayoutM["padX"] + 10) * LauncherScale)
+lgPy := Round((lgRowM["y"] + 10) * LauncherScale)
+lgLParam := (lgPx & 0xFFFF) | ((lgPy & 0xFFFF) << 16)
+LauncherOnMouseMove(0, lgLParam, 0x0200, LauncherGui.Hwnd)
+Check(LauncherHoverR = 0 && LauncherHoverC = 0
+    , "鼠标移到第一行第一列应产生悬停高亮，实际 r=" LauncherHoverR " c=" LauncherHoverC)
+; 单击 = 直接运行（点哪项执行哪项，然后关窗）
+lgClickEdit := LauncherEdit.Hwnd
+lgClickRet := LauncherOnMouseDown(1, lgLParam, 0x0201, LauncherGui.Hwnd)
+Check(lgClickRet = 1, "单击结果应被处理（返回 1），实际 [" lgClickRet "]")
+Sleep 250
+Check(!WinExist("ahk_id " lgClickEdit), "单击结果后浮窗应关闭")
+if IsObject(LauncherGui)
+    LauncherClose()
+; 后面还有 Esc 用例，重新开一个
+LauncherOpen()
+Sleep 200
 
 ; ------------------------------------------------------------------
 ; Esc 关窗

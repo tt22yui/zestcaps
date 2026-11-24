@@ -151,6 +151,10 @@ LauncherFlow(layout, sections) {
 ; 逻辑坐标 → 命中位置；未命中返回 0，否则 Map("gi", 全局行号, "c", 列号)
 ;   gi 与 LauncherFlow 里给的 gi 一致，调用方再用它去 rows 数组取项
 LauncherFlowHit(layout, flow, x, y) {
+    ; 坐标一律先取整：绘制层用浮点缩放没问题，但下面全是整数除法 `//`——
+    ; 传进 10.4 这种浮点会直接抛 "Expected an Integer but got a Float"（鼠标因此整个失灵）
+    x := Round(x)
+    y := Round(y)
     padX := layout["padX"]
     if (x < padX || x > layout["w"] - padX)
         return 0
@@ -171,7 +175,7 @@ LauncherFlowHit(layout, flow, x, y) {
                 return Map("gi", row["gi"], "c", c)
             }
             if (sec["type"] = "row") {
-                w := (sec["padW"] - layout["engineGap"] * (row["count"] - 1)) / row["count"]
+                w := (sec["padW"] - layout["engineGap"] * (row["count"] - 1)) // row["count"]
                 c := (x - padX) // (w + layout["engineGap"])
                 if (c < 0)
                     c := 0

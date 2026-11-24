@@ -1430,7 +1430,8 @@ LauncherMouseHit(lParam, &hit) {
     if !LauncherView.Count
         return
     flow := Map("secs", LauncherView["secs"])
-    hit := LauncherFlowHit(LauncherLayout(), flow, x / LauncherScale, y / LauncherScale)
+    ; 物理像素 → 逻辑像素：必须取整后再交给命中计算（那边是整数除法）
+    hit := LauncherFlowHit(LauncherLayout(), flow, Round(x / LauncherScale), Round(y / LauncherScale))
 }
 
 ; 让系统在鼠标离开窗口时补一条 WM_MOUSELEAVE（TME_LEAVE 是一次性的，每次移动都要重挂）
