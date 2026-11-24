@@ -21,6 +21,7 @@ LAUNCHER_ROWS       := 8      ; 结果最多显示几行（也是匹配结果条
 LAUNCHER_ROW_PAD_L  := 13     ; 行内左内边距（选中竖条不压图标）
 LAUNCHER_ICON_GAP   := 11     ; 图标与文字的间距
 LAUNCHER_ROW_RADIUS := 8      ; 行圆角
+LAUNCHER_CORNER_RADIUS := 12  ; 窗口圆角（Win10 走区域裁剪、Win11 走 DWM，两处都用它）
 LAUNCHER_GLYPH_X    := 18     ; 输入区模式图标左边距
 LAUNCHER_GLYPH_SIZE := 16     ; 输入区模式图标边长
 
@@ -39,6 +40,7 @@ LauncherLayout() {
         "rowX", rowX,
         "rowW", LAUNCHER_W - rowX * 2,
         "rowRadius", LAUNCHER_ROW_RADIUS,
+        "cornerRadius", LAUNCHER_CORNER_RADIUS,
         "iconSize", LAUNCHER_ICON_SIZE,
         "iconX", rowX + LAUNCHER_ROW_PAD_L,
         "textX", rowX + LAUNCHER_ROW_PAD_L + LAUNCHER_ICON_SIZE + LAUNCHER_ICON_GAP,

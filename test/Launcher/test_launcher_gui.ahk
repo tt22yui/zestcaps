@@ -138,6 +138,16 @@ Check(LauncherCanvasBitmap != 0, "画布位图已创建（否则整窗没有内�
 Check(LauncherCanvasHbm != 0, "画布已输出过一帧（HBITMAP 非 0）")
 Check(IsObject(LauncherView) && LauncherView.Count > 0, "视图模型已构建")
 
+; 圆角：Win10 没有 DWM 圆角属性，必须真的裁出圆角区域（COMPLEXREGION=3）；
+; Win11 由 DWM 接管，GetWindowRgn 返回 ERROR(0)，跳过（两者的观感都靠肉眼确认）
+lgRgn := DllCall("gdi32\CreateRectRgn", "int", 0, "int", 0, "int", 1, "int", 1, "ptr")
+lgRgnType := DllCall("user32\GetWindowRgn", "ptr", LauncherGui.Hwnd, "ptr", lgRgn, "int")
+DllCall("gdi32\DeleteObject", "ptr", lgRgn)
+if (A_OSVersion = "WIN_10")
+    Check(lgRgnType = 3, "Win10 下窗口应有圆角区域（COMPLEXREGION），实际类型 " lgRgnType)
+else
+    Check(lgRgnType = 0 || lgRgnType = 3, "Win11 下圆角由 DWM 接管，区域类型 " lgRgnType)
+
 Step("主题与图标断言")
 ; 主题：调色板必须是当前主题那份（自绘后窗口底色也来自它）
 lgPal := ThemeClipPal()

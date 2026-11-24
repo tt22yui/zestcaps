@@ -319,19 +319,48 @@ LauncherApplyTheme() {
     LauncherPaintFrame()
 }
 
-; 圆角窗口：Win11 走 DWM 的 DWMWA_WINDOW_CORNER_PREFERENCE(=33) = DWMWCP_ROUND(=2)；
-; Win10 没有这个属性，调用失败即保持直角（可以接受，不影响自绘内容）。
+; 圆角窗口：两条路，按系统能不能用决定走哪条。
+;   1) Win11（22000+）：DWM 的 DWMWA_WINDOW_CORNER_PREFERENCE(=33) = DWMWCP_ROUND(=2)，
+;      由 DWM 做抗锯齿，边缘最平滑；
+;   2) Win10：没有上面那个属性（调用返回失败），改用窗口区域裁剪
+;      （CreateRoundRectRgn + SetWindowRgn）。代价是边缘按整像素阶梯、没有抗锯齿，
+;      所以绘制层还会在最外圈补一道同半径的描边把边缘压住（见 Paint.ahk）。
+;   ⚠️ 区域坐标是**物理像素**，且必须用窗口真实尺寸（GetWindowRect），别拿逻辑尺寸乘缩放凑。
 LauncherApplyChrome() {
-    global LauncherGui
+    global LauncherGui, LauncherScale, LAUNCHER_CORNER_RADIUS
     if !LauncherGui
         return
+    ; --- 优先 Win11 的 DWM 圆角 ---
     pref := Buffer(4, 0)
-    NumPut("int", 2, pref, 0)
+    NumPut("int", 2, pref, 0)          ; DWMWCP_ROUND
+    if LauncherDwmRound(LauncherGui.Hwnd, pref)
+        return
+    ; --- Win10：区域裁剪 ---
+    rect := Buffer(16, 0)
+    DllCall("GetWindowRect", "ptr", LauncherGui.Hwnd, "ptr", rect)
+    w := NumGet(rect, 8, "int") - NumGet(rect, 0, "int")
+    h := NumGet(rect, 12, "int") - NumGet(rect, 4, "int")
+    if (w <= 0 || h <= 0)
+        return
+    r := Max(2, Round(LAUNCHER_CORNER_RADIUS * LauncherScale))
+    ; +1：CreateRoundRectRgn 的右/下边界是开区间，不加就会少一像素边
+    hRgn := DllCall("gdi32\CreateRoundRectRgn", "int", 0, "int", 0
+        , "int", w + 1, "int", h + 1, "int", r * 2, "int", r * 2, "ptr")
+    if !hRgn
+        return
+    ; bRedraw=1：立刻重绘；成功后该区域归系统所有，不要再 DeleteObject
+    if !DllCall("user32\SetWindowRgn", "ptr", LauncherGui.Hwnd, "ptr", hRgn, "int", 1)
+        DllCall("gdi32\DeleteObject", "ptr", hRgn)
+}
+
+; 试一次 DWM 圆角，成功返回 true（Win11 才可能成功）
+LauncherDwmRound(hwnd, pref) {
     try {
-        DllCall("dwmapi\DwmSetWindowAttribute", "ptr", LauncherGui.Hwnd
-            , "int", 33, "ptr", pref.Ptr, "int", 4)
-    } catch as err {
-        DebugLog("启动器: 设置窗口圆角失败（Win10 正常现象）- " err.Message)
+        hr := DllCall("dwmapi\DwmSetWindowAttribute", "ptr", hwnd
+            , "int", 33, "ptr", pref.Ptr, "int", 4, "int")
+        return (hr = 0)
+    } catch {
+        return false
     }
 }
 

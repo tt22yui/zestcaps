@@ -356,8 +356,12 @@ LauncherPaint(g, scale, view, pal, layout, il) {
     argbChipBg  := LauncherArgbA(pal["text"], 14)
     argbPlaceholderBg := LauncherArgbA(pal["text"], 22)
 
-    ; 底色：整窗铺满（圆角由窗口区域裁剪，见 LauncherApplyChrome）
+    ; 底色：整窗铺满（圆角由窗口区域裁剪 / DWM 负责，见 LauncherApplyChrome）
     Gdip_FillRectangle(g, LauncherPaintBrush(argbBg), 0, 0, W, H)
+    ; 外描边：Win10 的区域裁剪是按整像素阶梯走的，沿边补一道 1px 描边能把阶梯压住，
+    ; 圆角半径比裁剪半径略小一点，否则圆弧会被裁掉半个像素、看着发毛
+    LauncherStrokeRoundRect(g, argbBorder, 0.5 * scale, 0.5 * scale
+        , W - scale, H - scale, (layout["cornerRadius"] - 1) * scale, Max(1, Round(scale)))
 
     ; ----- 输入区 -----
     glyphSize := layout["glyphSize"]
