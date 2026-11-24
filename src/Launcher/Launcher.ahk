@@ -1,23 +1,25 @@
 ; ==================================================================
-; 启动器 —— 一个输入框 + 一个结果列表 + 底部状态行
-; 交互：热键开关；输入即过滤；↑↓ 选择、Enter 运行、Esc / 失焦 / 空闲自动关闭
-; 热键由 src\Hotkeys\Hotkeys.ahk 统一注册（默认 Ctrl+Shift+Space，设置窗口可改；
-; 设置页「启用应用启动器」关闭时不注册）
+; 启动器 —— 横版浮窗：搜索框 + 分段内容（应用网格 / 文件列表 / 引擎卡片）+ 状态栏
+; 三步流程（2026-11 改版）：
+;   ① 解析关键字：网址（URL/URI/本地路径）→ 关键词（' 文件 / > 命令 / 普通搜索）
+;   ② 分流：
+;        A 网址      → 「网页直达」大卡片（+ 两个引擎，想搜这个词也随时能搜）
+;        B 应用无结果 → 引擎卡片在上、文件结果列表在下（最多 10 条）
+;        C 应用有结果 → 应用网格在上、引擎卡片在下
+;   ③ 执行：↵ 运行/打开/搜索；Ctrl+↵ 文件定位；Alt+1/2 直接换引擎
+; 交互：热键开关；输入即过滤；←→↑↓ 二维导航；Esc / 失焦 / 空闲自动关闭
+; 热键由 src\Hotkeys\Hotkeys.ahk 统一注册（默认 Ctrl+Shift+Space，设置窗口可改）
 ; 能力：
 ;   - 索引：开始菜单 .lnk + config.ini [LauncherApps] 手写项 + AppsFolder 应用（UWP）
-;   - 中文名支持拼音：全拼（weixin → 微信）与首字母（wx → 微信），纯英文名行为不变
-;   - 空查询显示「最近使用」（frecency，见 Usage.ahk）；有查询时基础分 + 使用加权
-;   - 文件搜索：输入以 ' 开头（或空输入时按空格）进入文件模式，搜文件名并给完整路径；
-;     Everything 可用时优先并合并、不可用时用内置索引（见 FileIndex.ahk / FileSearch.ahk）
-;   - 每项带应用图标（Image List；.lnk 直接取不到时解析 TargetPath 再取，失败只是没图标）
-;   - 跟随系统深浅色：窗口底色 + ListView 三色 + 输入框（WM_CTLCOLOREDIT 自绘底色）
-;   - 底部状态行：左侧「来源 · 路径」（按像素截断），右侧固定操作提示
-; 仍未做（属下一阶段）：动作面板、打开即切英文输入法
-; 依赖：Config.ahk（CONFIG_FILE）、DebugLog.ahk、Pinyin.ahk（拼音表与派生）、
-;       PinyinData.ahk（拼音数据）、Match.ahk、Index.ahk、Usage.ahk、
-;       FileIndex.ahk（内置文件索引）、FileSearch.ahk（Everything + 结果合并）、
-;       Common\Theme.ahk（深浅色判定与调色板）、
-;       Common\Monitor.ahk（按光标所在显示器工作区落位）、Common\UiKit.ahk（取光标）
+;   - 中文名支持拼音：全拼（weixin → 微信）与首字母（wx → 微信）
+;   - 空查询显示「最近使用」横向网格（只收应用，见 LauncherUsageRecord 的过滤）
+;   - 文件搜索：' 前缀进入文件模式；普通搜索在应用无结果时自动带出文件结果
+;     （Everything 可用时优先，否则用内置索引，见 FileIndex.ahk / FileSearch.ahk）
+;   - 窗口内容全部 Gdip 自绘（Layout.ahk 几何 + Paint.ahk 绘制）；输入框是原生 Edit（IME 必需）
+;   - 窗口宽固定、高度随内容（少结果就矮），圆角 Win11 走 DWM、Win10 走区域裁剪
+; 依赖：Config.ahk、DebugLog.ahk、WebSearch.ahk（网址判定/引擎）、Pinyin(.ahk/Data)、
+;       Match.ahk、Index.ahk、Usage.ahk、FileIndex.ahk、FileSearch.ahk、
+;       Common\Theme.ahk、Common\Monitor.ahk、Common\UiKit.ahk、Layout.ahk（几何）、Paint.ahk（绘制）
 ; ==================================================================
 
 #Include "..\Common\Theme.ahk"
@@ -25,6 +27,7 @@
 #Include "..\Common\UiKit.ahk"
 #Include "Layout.ahk"      ; 几何纯函数（绘制与命中测试共用）
 #Include "Paint.ahk"       ; Gdip 绘制层（可在离屏位图上跑）
+#Include "WebSearch.ahk"   ; 网址判定 / 归一化 / UTF-8 编码 / 引擎表（纯函数）
 #Include "Pinyin.ahk"      ; 必须先于 PinyinData.ahk：数据文件用顶层调用往它里面追加音节
 #Include "PinyinData.ahk"
 #Include "Match.ahk"
@@ -33,30 +36,33 @@
 #Include "FileIndex.ahk"   ; 内置文件索引（依赖 Match.ahk 的 LauncherInitials）
 #Include "FileSearch.ahk"  ; Everything 探测/查询 + 两路结果合并（依赖 FileIndex.ahk 的打分）
 
-; ----- 窗口与文案（几何常量在 Layout.ahk；这里只留输入框与文案）-----
+; ----- 输入框与文案（几何常量在 Layout.ahk）-----
 LAUNCHER_IDLE_MS   := 15000   ; 无任何交互多久自动关闭（防「浮窗没拿到键、Esc 也进不来」）
 LAUNCHER_FONT      := "Microsoft YaHei UI"
-LAUNCHER_FONT_PT   := 11      ; 输入框字号（≈15px，与绘制层的标题 13.5px 拉开层次）
-LAUNCHER_EDIT_X    := 44      ; 输入框左边（图标 18+16 之后）
-LAUNCHER_EDIT_Y    := 15
-LAUNCHER_EDIT_W    := 486
+LAUNCHER_FONT_PT   := 12.5    ; 输入框字号（≈17px，与原型一致）
+LAUNCHER_EDIT_X    := 50      ; 输入框左边（图标 22+18 之后）
+LAUNCHER_EDIT_Y    := 21
+LAUNCHER_EDIT_W    := 566
 LAUNCHER_EDIT_H    := 22
-LAUNCHER_ICON_LARGE := 22     ; IL_Create 第二个参数（本模块只用一套图标，取同值）
-LAUNCHER_ICON_SIZE  := 22     ; 图标逻辑边长（Layout 也用它算行内矩形，两者必须一致）
-LAUNCHER_HINT_TEXT  := "↑↓ 选择 · ↵ 运行 · esc 关闭"
-LAUNCHER_EMPTY_TEXT := "没有匹配项"                                      ; 查询非空但没匹配
-LAUNCHER_IDLE_TEXT  := "输入应用名开始搜索，用过的应用会出现在这里"      ; 查询为空且暂无最近使用
+LAUNCHER_ICON_LARGE := 22     ; IL_Create 的容量参数（第三个参数 true 才是大图标）
+LAUNCHER_ICON_SIZE  := 40     ; 网格图标逻辑边长（与 Layout 的 iconSize 必须一致）
+LAUNCHER_GRID_MAX   := 12     ; 网格最多展示几项（6 列 × 2 行）
+LAUNCHER_FILE_LIST_MAX := 10  ; 文件结果列表最多几条
+LAUNCHER_HINT_TEXT  := "←→↑↓ 选择 · ↵ 运行 · esc 关闭"
+LAUNCHER_EMPTY_TEXT := "没有匹配项"
+LAUNCHER_IDLE_TEXT  := "输入应用名开始搜索，用过的应用会出现在这里"
 ; 文件模式文案
 LAUNCHER_FILE_HINT_TEXT     := "↑↓ 选择 · ↵ 打开 · esc 文件模式"
 LAUNCHER_FILE_GUIDE_TEXT    := "文件搜索：有 Everything 搜全盘，否则桌面/开始菜单"
 LAUNCHER_FILE_SCANNING_TEXT := "正在建立文件索引…"
-LAUNCHER_FILE_SEARCHING_TEXT := "正在搜索…"   ; Everything 异步查询在途（通常几十毫秒）
+LAUNCHER_FILE_SEARCHING_TEXT := "正在搜索…"
 
 ; 消息常量（避免正文里出现魔数）
 WM_CTLCOLOREDIT    := 0x0133
 WM_GETFONT         := 0x0031
 WM_KEYDOWN         := 0x0100
 WM_CHAR            := 0x0102
+WM_SYSKEYDOWN      := 0x0104
 WM_ACTIVATE        := 0x0006
 WM_MOUSEMOVE       := 0x0200
 WM_LBUTTONDOWN     := 0x0201
@@ -65,9 +71,13 @@ WM_ERASEBKGND      := 0x0014
 VK_BACK            := 0x08
 VK_RETURN          := 0x0D
 VK_ESCAPE          := 0x1B
+VK_LEFT            := 0x25
 VK_UP              := 0x26
+VK_RIGHT           := 0x27
 VK_DOWN            := 0x28
 VK_SPACE           := 0x20
+VK_1               := 0x31
+VK_2               := 0x32
 
 ; ----- 会话状态（初始化必须早于任何顶层调用，见 lessons-learned「全局初始化顺序」）-----
 LauncherGui      := 0     ; 浮窗 Gui 对象（0 = 未打开）
@@ -77,12 +87,19 @@ LauncherCanvasBitmap := 0 ; Gdip 位图（与画布同尺寸，物理像素）
 LauncherCanvasHbm := 0    ; 最近一次交给画布的 HBITMAP（换新后删旧的）
 LauncherScale    := 1     ; 本次会话的 DPI 缩放（A_ScreenDPI/96）
 LauncherView     := Map() ; 当前视图模型（绘制与测试共用，见 LauncherBuildView）
-LauncherHover    := 0     ; 悬停行（1 起；0 = 无）
+LauncherWinH     := 0     ; 当前窗口逻辑高度（随内容变）
+LauncherLastQuery := ""  ; 上一次的查询文本（变化时才重置选中位置）
+LauncherSelRow   := 0     ; 选中行（LauncherRows 的下标，0 起）
+LauncherSelCol   := 0     ; 选中列（该行内第几个，0 起）
+LauncherHoverR   := -1    ; 悬停行（-1 = 无）
+LauncherHoverC   := -1    ; 悬停列
 LauncherStatusLeftText  := ""  ; 状态栏左侧正文（纯文本，测试断言用）
 LauncherStatusRightText := ""  ; 状态栏右侧提示（纯文本，测试断言用）
 LauncherItems    := []    ; 索引（首次打开时建；UWP 后台刷新成功后重建）
-LauncherResults  := []    ; 当前匹配结果
-LauncherSel      := 0     ; 当前选中行（1 起；0 = 无）
+LauncherSections := []    ; 当前段模型（BuildView 产出；测试断言用）
+LauncherRows     := []    ; 扁平视觉行（导航用：每行 { type, si, items }）
+LauncherResults  := []    ; 当前所有可执行项（扁平，供 Run / Reveal 按下标取）
+LauncherSel      := 0     ; 当前项在 LauncherResults 里的下标（1 起；0 = 无）
 LauncherIdle     := 0     ; 最后一次交互的时刻（A_TickCount）
 LauncherIcons    := 0     ; 图标列表（进程内复用；索引重建不重建它，图标序号才稳定）
 LauncherIconCache := Map()  ; 图标缓存：path（小写）→ 图标序号（0 = 无图标）
@@ -91,10 +108,10 @@ LauncherPal      := Map() ; 本次打开时的调色板快照
 LauncherEditBrush := 0    ; 输入框底色画刷（WM_CTLCOLOREDIT 返回它；关窗 DeleteObject）
 LauncherEditBk   := 0     ; 输入框背景色（COLORREF）
 LauncherEditFg   := 0     ; 输入框文字色（COLORREF）
-LauncherBuilt    := false ; 控件是否已建好（窗口对象存在 ≠ 可以绘制，见 lessons 的 ClipBuilt 条）
+LauncherBuilt    := false ; 控件是否已建好（窗口对象存在 ≠ 可以绘制）
 LauncherFileModeFlag := false  ; 空查询按空格进入文件模式（没有 ' 前缀时靠它记住状态）
-LauncherFileActive   := false  ; 本次刷新是否处于文件模式（渲染与状态行用）
-LauncherFileQuery    := ""     ; 本次文件查询文本（状态行「查询为空」判定用）
+LauncherFileActive   := false  ; 本次刷新是否处于文件模式
+LauncherFileQuery    := ""     ; 本次文件查询文本
 
 ; UWP 清单刷新完成后的回调：常驻挂上（不随开关窗增删）。
 ; 关键点：刷新是异步的，可能在窗口已关闭后才完成；那时也必须重建索引，
@@ -118,11 +135,12 @@ LauncherToggle() {
 LauncherOpen() {
     global LauncherGui, LauncherEdit, LauncherCanvas, LauncherCanvasBitmap, LauncherCanvasHbm
     global LauncherItems, LauncherSel, LauncherPal, LauncherIcons, LauncherIconCache
-    global LauncherUsage, LauncherScale, LauncherBuilt, LauncherHover, LauncherView
+    global LauncherUsage, LauncherScale, LauncherBuilt, LauncherView, LauncherWinH
+    global LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC
     global LauncherFileModeFlag, LauncherFileActive, LauncherFileQuery, FileSearchEnabled
     global LAUNCHER_FONT, LAUNCHER_FONT_PT, LAUNCHER_EDIT_X, LAUNCHER_EDIT_Y
-    global LAUNCHER_EDIT_W, LAUNCHER_EDIT_H
-    global WM_KEYDOWN, WM_CHAR, WM_ACTIVATE, WM_CTLCOLOREDIT
+    global LAUNCHER_EDIT_W, LAUNCHER_EDIT_H, LAUNCHER_W, LAUNCHER_MIN_H
+    global WM_KEYDOWN, WM_CHAR, WM_SYSKEYDOWN, WM_ACTIVATE, WM_CTLCOLOREDIT
     global WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE, WM_ERASEBKGND
     if LauncherGui
         return
@@ -153,11 +171,16 @@ LauncherOpen() {
     pal := ThemeClipPal()
     LauncherPal := pal
     LauncherScale := A_ScreenDPI / 96
-    LauncherHover := 0
+    LauncherSelRow := 0
+    LauncherSelCol := 0
+    LauncherHoverR := -1
+    LauncherHoverC := -1
+    LauncherLastQuery := ""
     LauncherBuilt := false
+    LauncherWinH := LAUNCHER_MIN_H
 
     g := Gui("+AlwaysOnTop -Caption +ToolWindow")
-    g.BackColor := pal["bg"]
+    g.BackColor := pal["surface"]
     g.MarginX := 0
     g.MarginY := 0
     g.SetFont("s" LAUNCHER_FONT_PT " c" pal["text"], LAUNCHER_FONT)
@@ -165,8 +188,8 @@ LauncherOpen() {
     LauncherGui := g
 
     ; 画布先建：AHK v2 里**后建的控件在上层**，所以输入框必须后建才压得住画布
-    LauncherCanvas := g.Add("Picture", "x0 y0 w" LAUNCHER_W " h" LAUNCHER_H, "")
-    LauncherCanvasBitmap := LauncherCanvasCreate()
+    LauncherCanvas := g.Add("Picture", "x0 y0 w" LAUNCHER_W " h" LAUNCHER_MIN_H, "")
+    LauncherCanvasBitmap := LauncherCanvasCreate(LAUNCHER_MIN_H)
     if !LauncherCanvasBitmap
         DebugLog("启动器: 创建画布位图失败（会退化为纯色窗口）")
 
@@ -184,7 +207,7 @@ LauncherOpen() {
     LauncherEdit.OnEvent("Change", (*) => LauncherRefresh())
 
     LauncherPlace(&x, &y)
-    g.Show("x" x " y" y " w" LAUNCHER_W " h" LAUNCHER_H)
+    g.Show("x" x " y" y " w" LAUNCHER_W " h" LAUNCHER_MIN_H)
     LauncherBuilt := true
     ; 首帧之前先把中日韩回退字体加载出来（否则开机后第一次绘制中文会卡几百毫秒、结果行空白）
     LauncherPaintWarmUp()
@@ -193,12 +216,13 @@ LauncherOpen() {
     LauncherEdit.Focus()
 
     ; 消息钩子在 Show 之后注册，并成对注销（见 LauncherClose）
-    OnMessage(WM_KEYDOWN, LauncherOnKey)          ; ↑↓ / Enter / Esc / Backspace
+    OnMessage(WM_KEYDOWN, LauncherOnKey)          ; ←→↑↓ / Enter / Esc / Backspace
+    OnMessage(WM_SYSKEYDOWN, LauncherOnSysKey)    ; Alt+1 / Alt+2 直接换引擎
     OnMessage(WM_CHAR, LauncherOnChar)            ; 空输入时按空格进入文件模式（吞掉这次空格）
     OnMessage(WM_ACTIVATE, LauncherOnActivate)    ; 失焦即关
     OnMessage(WM_CTLCOLOREDIT, LauncherOnCtlColor) ; 输入框底色（父窗口收，按 lParam 过滤）
     OnMessage(WM_MOUSEMOVE, LauncherOnMouseMove)   ; 悬停高亮
-    OnMessage(WM_LBUTTONDOWN, LauncherOnMouseDown) ; 点行即运行
+    OnMessage(WM_LBUTTONDOWN, LauncherOnMouseDown) ; 点项即执行
     OnMessage(WM_MOUSELEAVE, LauncherOnMouseLeave) ; 移出窗口清除悬停
     OnMessage(WM_ERASEBKGND, LauncherOnEraseBkgnd) ; 不再擦背景（自绘整窗，擦了会闪）
     LauncherSel := 0
@@ -222,16 +246,18 @@ LauncherIndexDeferredRefresh() {
 LauncherClose() {
     global LauncherGui, LauncherEdit, LauncherCanvas, LauncherCanvasBitmap, LauncherCanvasHbm
     global LauncherResults, LauncherSel, LauncherIdle, LauncherEditBrush, LauncherEditBk
-    global LauncherEditFg, LauncherBuilt, LauncherHover, LauncherView
+    global LauncherEditFg, LauncherBuilt, LauncherView, LauncherSections, LauncherRows
+    global LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC, LauncherWinH
     global LauncherStatusLeftText, LauncherStatusRightText
     global LauncherFileModeFlag, LauncherFileActive, LauncherFileQuery
-    global WM_KEYDOWN, WM_CHAR, WM_ACTIVATE, WM_CTLCOLOREDIT
+    global WM_KEYDOWN, WM_CHAR, WM_SYSKEYDOWN, WM_ACTIVATE, WM_CTLCOLOREDIT
     global WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE, WM_ERASEBKGND
     if !LauncherGui
         return
     SetTimer(LauncherIdleCheck, 0)
     ; 先注销再销毁，避免销毁过程中的消息回调摸到已失效的会话状态
     OnMessage(WM_KEYDOWN, LauncherOnKey, 0)
+    OnMessage(WM_SYSKEYDOWN, LauncherOnSysKey, 0)
     OnMessage(WM_CHAR, LauncherOnChar, 0)
     OnMessage(WM_ACTIVATE, LauncherOnActivate, 0)
     OnMessage(WM_CTLCOLOREDIT, LauncherOnCtlColor, 0)
@@ -254,9 +280,16 @@ LauncherClose() {
     LauncherCanvasRelease()
     LauncherPaintRelease()
     LauncherResults := []
+    LauncherSections := []
+    LauncherRows := []
     LauncherSel := 0
+    LauncherSelRow := 0
+    LauncherSelCol := 0
+    LauncherHoverR := -1
+    LauncherHoverC := -1
+    LauncherLastQuery := ""
     LauncherIdle := 0
-    LauncherHover := 0
+    LauncherWinH := 0
     LauncherView := Map()
     LauncherStatusLeftText := ""
     LauncherStatusRightText := ""
@@ -369,11 +402,11 @@ LauncherDwmRound(hwnd, pref) {
 ;   为什么不用 ListView：行高、选中色、两行文本都改不动（原生控件按系统主题画）。
 ;   为什么不用窗口 WM_PAINT：AHK 的 Gui 自己在 wndproc 里画背景，抢不过它反而更脆。
 ; ------------------------------------------------------------------
-LauncherCanvasCreate() {
-    global LauncherScale, LAUNCHER_W, LAUNCHER_H
+LauncherCanvasCreate(hLogical) {
+    global LauncherScale, LAUNCHER_W
     LauncherPaintEnsure()      ; GDI+ 必须先启动：否则 Gdip_CreateBitmap 静默返回 0，整窗空白
     pw := Round(LAUNCHER_W * LauncherScale)
-    ph := Round(LAUNCHER_H * LauncherScale)
+    ph := Round(hLogical * LauncherScale)
     bitmap := 0
     try bitmap := Gdip_CreateBitmap(pw, ph, 0x26200A)   ; PixelFormat32bppARGB
     catch as err {
@@ -381,6 +414,28 @@ LauncherCanvasCreate() {
         bitmap := 0
     }
     return bitmap
+}
+
+; 窗口高度随内容变：先挪窗口与画布，再重建同尺寸位图。
+;   ⚠️ 旧位图可以立刻释放，但**旧 HBITMAP 不能**：控件此刻仍引用它，
+;      等 PaintFrame 换上新图后由它删旧的（见 PaintFrame 末尾）。
+LauncherApplySize(hLogical) {
+    global LauncherGui, LauncherCanvas, LauncherCanvasBitmap, LauncherWinH, LAUNCHER_W
+    if !LauncherGui || !hLogical
+        return false
+    if (hLogical = LauncherWinH && LauncherCanvasBitmap)
+        return false
+    LauncherWinH := hLogical
+    try LauncherGui.Move(, , LAUNCHER_W, hLogical)
+    if IsObject(LauncherCanvas)
+        try LauncherCanvas.Move(0, 0, LAUNCHER_W, hLogical)
+    oldBmp := LauncherCanvasBitmap
+    LauncherCanvasBitmap := LauncherCanvasCreate(hLogical)
+    if oldBmp
+        try Gdip_DisposeImage(oldBmp)
+    ; 高度变了，圆角区域也要按新尺寸重设
+    LauncherApplyChrome()
+    return true
 }
 
 ; 释放画布位图与最近一次交给控件的 HBITMAP（调用前窗口必须已销毁）
@@ -527,49 +582,22 @@ LauncherIconIndexFromLink(linkPath) {
 ; 结果重排 / 选择 / 运行
 ; ------------------------------------------------------------------
 LauncherRefresh() {
-    global LauncherEdit, LauncherResults, LauncherSel, LauncherItems, LauncherView
-    global LauncherFileModeFlag, LauncherFileActive, LauncherFileQuery, LauncherFileMaxResults
-    global FileSearchEnabled, LAUNCHER_ROWS
+    global LauncherEdit, LauncherView
     if !IsObject(LauncherEdit)
         return
-    text := LauncherEdit.Value
-    ; 文件模式由 FileSearch.ahk 的纯函数解析：' 前缀 或「空输入按空格」的标记
-    parsed := LauncherFileParseQuery(text, LauncherFileModeFlag, FileSearchEnabled)
-    LauncherFileActive := parsed.isFile
-    LauncherFileQuery := parsed.query
-    if parsed.isFile {
-        ; 空查询只显示引导文案（不列文件）；非空才检索
-        LauncherResults := (parsed.query = "") ? [] : LauncherFileSearch(parsed.query, LauncherFileMaxResults)
-        ; Everything 加速：异步发起（不阻塞输入），结果到了由回调重刷列表
-        if (parsed.query != "")
-            LauncherEverythingQuery(parsed.query, LauncherFileMaxResults)
-    } else {
-        q := Trim(text)
-        if q = "" {
-            ; 空查询 = 最近使用（没有记录就是空列表，不展示全量索引）
-            LauncherResults := LauncherRank(LauncherItems, "", LAUNCHER_ROWS, LauncherItemBoost)
-        } else if SubStr(q, 1, 1) = ">" {
-            cmd := Trim(SubStr(q, 2))
-            LauncherResults := (cmd = "") ? [] : [LauncherCommandItem(cmd)]
-        } else {
-            LauncherResults := LauncherRank(LauncherItems, LauncherNormalizeQuery(q), LAUNCHER_ROWS, LauncherItemBoost)
-        }
-    }
-
-    ; 选中项复位到第一行；悬停高亮不跟随刷新（鼠标可能正好停在某行上，交给下一次移动修正）
-    LauncherSel := LauncherResults.Length ? 1 : 0
-    LauncherBuildView()
+    LauncherBuildView(LauncherEdit.Value)
+    LauncherApplySize(LauncherView["h"])
     LauncherPaintFrame()
 }
 
-; 文件结果的「位置」列：父目录（根目录下的条目就显示根本身）
+; 文件结果的副标题：父目录（根目录下的条目就显示根本身）
 LauncherFileSubtitle(item) {
     SplitPath(item.path, , &dir)
     dir := LauncherFileTrimDir(dir)
     return (dir = "") ? item.path : dir
 }
 
-; Everything 异步结果到了：窗口还在就重刷一次（当前不是文件模式时刷新也无副作用）
+; Everything 异步结果到了：窗口还在就重刷（当前不是该分支时刷新也无副作用）
 LauncherOnEverythingDone() {
     global LauncherGui
     if LauncherGui
@@ -577,13 +605,11 @@ LauncherOnEverythingDone() {
 }
 
 ; 使用习惯加权：把 boost 计算包成具名函数再交给 Match.ahk
-; （箭头函数里读模块全局会被当成未赋值的局部变量，见 lessons-learned）
 LauncherItemBoost(item) {
     return LauncherUsageBoost(item.name)
 }
 
 ; ">" 前缀的伪条目：直接交给 cmd 执行整条命令
-; 拼音字段置空：命令是用户手打的，不该被拼音档位命中（它本身就是原文精确匹配）
 LauncherCommandItem(cmd) {
     item := {name: "运行命令：" cmd, path: cmd, kind: "cmd"}
     item.key := ""
@@ -593,131 +619,381 @@ LauncherCommandItem(cmd) {
     return item
 }
 
-LauncherSelect(delta) {
-    global LauncherSel, LauncherResults
-    if !LauncherResults.Length
+; ------------------------------------------------------------------
+; 第 1 步：解析关键字
+;   返回 Map("kind", "blank"|"file"|"cmd"|"url"|"text", "q", ..., "url", ...)
+; ------------------------------------------------------------------
+LauncherParse(text) {
+    global LauncherFileModeFlag, FileSearchEnabled
+    t := Trim(text)
+    if (t = "")
+        return Map("kind", "blank", "q", "")
+    parsed := LauncherFileParseQuery(text, LauncherFileModeFlag, FileSearchEnabled)
+    if parsed.isFile
+        return Map("kind", "file", "q", parsed.query)
+    if (SubStr(t, 1, 1) = ">")
+        return Map("kind", "cmd", "q", Trim(SubStr(t, 2)))
+    if LauncherIsUrl(t)
+        return Map("kind", "url", "q", t, "url", LauncherNormalizeUrl(t))
+    return Map("kind", "text", "q", t)
+}
+
+; ------------------------------------------------------------------
+; 展示项：绘制层与执行层共用的数据结构（字段齐全，避免到处判空）
+;   kind: app / manual / uwp / file / cmd / web / url
+;   src : 原始条目（app/file/cmd）；web 项存关键词；url 项为 0
+; ------------------------------------------------------------------
+LauncherDisplayItem(name, sub, icon, kind, color, tag, alt, url, src) {
+    return Map("name", name, "sub", sub, "icon", icon, "kind", kind
+        , "color", color, "tag", tag, "alt", alt, "url", url, "src", src, "flat", 0)
+}
+
+LauncherItemsFromApps(apps) {
+    items := []
+    for a in apps
+        items.Push(LauncherDisplayItem(a.name, "", LauncherIconIndex(a), a.kind, "", SubStr(a.name, 1, 1), "", "", a))
+    return items
+}
+
+LauncherItemsFromFiles(files) {
+    items := []
+    for f in files {
+        tag := f.isDir ? "DIR" : LauncherFileExtTag(f.path)
+        items.Push(LauncherDisplayItem(f.name, LauncherFileSubtitle(f), LauncherIconIndex(f), "file"
+            , LauncherFileColor(tag), tag, "", "", f))
+    }
+    return items
+}
+
+LauncherItemsFromEngines(keyword) {
+    items := []
+    index := 1
+    for e in LauncherWebEngines() {
+        items.Push(LauncherDisplayItem(e["name"], "「" keyword "」· " e["host"], 0, "web"
+            , e["color"], e["short"], "Alt+" index, LauncherWebSearchUrl(e, keyword), keyword))
+        index++
+    }
+    return items
+}
+
+LauncherItemsFromUrl(url) {
+    return [LauncherDisplayItem(LauncherUrlHost(url), url, 0, "url", "", "", "", url, 0)]
+}
+
+; 文件类型标签（图标色块里显示）：扩展名去点、取前 3 位大写
+LauncherFileExtTag(path) {
+    SplitPath(path, , , &ext)
+    ext := StrUpper(ext)
+    if (ext = "")
+        return "FILE"
+    return SubStr(ext, 1, 3)
+}
+
+; 文件图标底色：按常见类型给色，其余中性灰
+LauncherFileColor(tag) {
+    switch tag {
+        case "DOC", "RTF":
+            return "2B579A"
+        case "XLS", "CSV":
+            return "217346"
+        case "PPT":
+            return "D24726"
+        case "PDF":
+            return "C0392B"
+        case "TXT", "LOG":
+            return "5B6670"
+        case "MD":
+            return "6B7280"
+        case "PNG", "JPG", "GIF", "BMP":
+            return "8E44AD"
+        case "ZIP", "RAR", "7Z":
+            return "B7791F"
+        case "EXE", "MSI", "BAT", "CMD", "AHK":
+            return "3A7BD5"
+        case "HTM", "HTX":
+            return "E44D26"
+        case "DIR":
+            return "E0A526"
+    }
+    return "7A7F87"
+}
+
+; ------------------------------------------------------------------
+; 第 2 步：组装分段（三条分支在这一个函数里看全）
+; ------------------------------------------------------------------
+LauncherBuildView(text) {
+    global LauncherItems, LauncherSections, LauncherRows, LauncherView, LauncherResults
+    global LauncherSel, LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC
+    global LauncherFileActive, LauncherFileQuery, LauncherLastQuery
+    global LAUNCHER_GRID_MAX, LAUNCHER_FILE_LIST_MAX, LAUNCHER_EMPTY_TEXT, LAUNCHER_IDLE_TEXT
+    global LAUNCHER_FILE_GUIDE_TEXT
+
+    layout := LauncherLayout()
+    ; 查询文本变了就把选中重置到第一项；异步刷新（Everything / 索引重建）不重置，
+    ; 否则用户正在用方向键挑文件时会被后台刷新打断
+    if (text != LauncherLastQuery) {
+        LauncherLastQuery := text
+        LauncherSelRow := 0
+        LauncherSelCol := 0
+    }
+    p := LauncherParse(text)
+    mode := p["kind"]
+    LauncherFileActive := (mode = "file")
+    LauncherFileQuery := (mode = "file") ? p["q"] : ""
+
+    secs := []
+    secItems := []
+
+    if (mode = "blank") {
+        items := LauncherItemsFromApps(LauncherRank(LauncherItems, "", LAUNCHER_GRID_MAX, LauncherItemBoost))
+        empty := items.Length ? 0 : Map("t1", "还没有使用记录", "t2", LAUNCHER_IDLE_TEXT)
+        secs.Push(Map("type", "grid", "title", "最近使用", "kind", "app", "count", items.Length, "empty", empty))
+        secItems.Push(items)
+    } else if (mode = "file") {
+        if (p["q"] = "") {
+            items := []
+            empty := Map("t1", "文件搜索", "t2", LAUNCHER_FILE_GUIDE_TEXT)
+        } else {
+            items := LauncherItemsFromFiles(LauncherFileSearch(p["q"], LAUNCHER_FILE_LIST_MAX))
+            try LauncherEverythingQuery(p["q"], LAUNCHER_FILE_LIST_MAX)
+            empty := items.Length ? 0 : Map("t1", LAUNCHER_EMPTY_TEXT, "t2", "换个关键词试试")
+        }
+        secs.Push(Map("type", "list", "title", items.Length ? "文件" : "文件搜索", "kind", "file"
+            , "count", items.Length, "empty", empty))
+        secItems.Push(items)
+    } else if (mode = "cmd") {
+        items := []
+        if (p["q"] != "") {
+            items := LauncherItemsFromApps([LauncherCommandItem(p["q"])])
+            items[1]["name"] := p["q"]
+            items[1]["sub"] := "cmd /c " p["q"]
+        }
+        empty := items.Length ? 0 : Map("t1", "输入命令后回车执行", "t2", "以 > 开头，整条交给 cmd 执行")
+        secs.Push(Map("type", "list", "title", "命令", "kind", "cmd", "count", items.Length, "empty", empty))
+        secItems.Push(items)
+    } else if (mode = "url") {
+        secs.Push(Map("type", "list", "title", "网页直达", "kind", "url", "count", 1, "empty", 0))
+        secItems.Push(LauncherItemsFromUrl(p["url"]))
+        engines := LauncherItemsFromEngines(p["q"])
+        secs.Push(Map("type", "row", "title", "网页搜索", "kind", "web", "count", engines.Length, "empty", 0))
+        secItems.Push(engines)
+    } else {
+        q := p["q"]
+        apps := LauncherRank(LauncherItems, LauncherNormalizeQuery(q), LAUNCHER_GRID_MAX, LauncherItemBoost)
+        if apps.Length {
+            ; C：应用网格在上、引擎卡片在下
+            appItems := LauncherItemsFromApps(apps)
+            secs.Push(Map("type", "grid", "title", "应用", "kind", "app", "count", appItems.Length, "empty", 0))
+            secItems.Push(appItems)
+            engines := LauncherItemsFromEngines(q)
+            secs.Push(Map("type", "row", "title", "网页搜索", "kind", "web", "count", engines.Length, "empty", 0))
+            secItems.Push(engines)
+        } else {
+            ; B：引擎卡片在上、文件列表在下
+            engines := LauncherItemsFromEngines(q)
+            secs.Push(Map("type", "row", "title", "网页搜索", "kind", "web", "count", engines.Length, "empty", 0))
+            secItems.Push(engines)
+            fileItems := LauncherItemsFromFiles(LauncherFileSearch(q, LAUNCHER_FILE_LIST_MAX))
+            try LauncherEverythingQuery(q, LAUNCHER_FILE_LIST_MAX)
+            empty := fileItems.Length ? 0
+                : Map("t1", "没有匹配的文件", "t2", "按 ↵ 直接搜索「" q "」，或换个关键词")
+            secs.Push(Map("type", "list", "title", fileItems.Length ? "文件" : "文件搜索", "kind", "file"
+                , "count", fileItems.Length, "empty", empty))
+            secItems.Push(fileItems)
+        }
+    }
+
+    ; 扁平全部项（Run / Reveal 按 flat 下标取）
+    all := []
+    for pairItems in secItems {
+        for it in pairItems {
+            all.Push(it)
+            it["flat"] := all.Length
+        }
+    }
+    LauncherResults := all
+
+    ; 几何 + 把 items 切成视觉行
+    geom := LauncherFlow(layout, secs)
+    viewSecs := []
+    rowItems := []
+    for i, g in geom["secs"] {
+        items := secItems[i]
+        secEmpty := secs[i]["empty"]
+        rows := []
+        cursor := 0
+        for rowGeo in g["rows"] {
+            if secEmpty {
+                rows.Push(Map("y", rowGeo["y"], "h", rowGeo["h"], "gi", -1, "count", 0, "items", [], "empty", secEmpty))
+                continue
+            }
+            count := rowGeo["count"]
+            chunk := []
+            Loop count {
+                chunk.Push(items[cursor + A_Index])
+            }
+            rows.Push(Map("y", rowGeo["y"], "h", rowGeo["h"], "gi", rowGeo["gi"], "count", chunk.Length, "items", chunk, "empty", 0))
+            rowItems.Push(Map("type", secs[i]["type"], "si", i, "kind", secs[i]["kind"], "items", chunk))
+            cursor += count
+        }
+        viewSecs.Push(Map("type", secs[i]["type"], "title", secs[i]["title"], "kind", secs[i]["kind"]
+            , "countText", secs[i]["count"] ? secs[i]["count"] " 项" : ""
+            , "headY", g["headY"], "headH", g["headH"], "rows", rows))
+    }
+
+    LauncherSections := viewSecs
+    LauncherRows := rowItems
+
+    ; 选中位置收敛到合法范围
+    if (rowItems.Length = 0) {
+        LauncherSelRow := 0
+        LauncherSelCol := 0
+    } else {
+        if (LauncherSelRow >= rowItems.Length) {
+            LauncherSelRow := 0
+            LauncherSelCol := 0
+        }
+        if (LauncherSelCol >= rowItems[LauncherSelRow + 1]["items"].Length)
+            LauncherSelCol := 0
+    }
+    LauncherHoverR := -1
+    LauncherHoverC := -1
+
+    LauncherView := Map(
+        "mode", (mode = "url" || mode = "file" || mode = "cmd") ? mode : "app",
+        "secs", viewSecs,
+        "h", geom["h"],
+        "selR", LauncherSelRow,
+        "selC", LauncherSelCol,
+        "hoverR", -1,
+        "hoverC", -1,
+        "badge", "",
+        "statusLeft", "",
+        "hint", LauncherHintTokens("none"))
+
+    LauncherUpdateStatus(LauncherCurItem())
+}
+
+; ------------------------------------------------------------------
+; 第 3 步：选中项 / 状态栏
+; ------------------------------------------------------------------
+LauncherCurRow() {
+    global LauncherRows, LauncherSelRow
+    if (LauncherSelRow < 0 || LauncherSelRow >= LauncherRows.Length)
+        return 0
+    return LauncherRows[LauncherSelRow + 1]
+}
+
+LauncherCurItem() {
+    global LauncherSelCol
+    row := LauncherCurRow()
+    if !row
+        return 0
+    if (LauncherSelCol < 0 || LauncherSelCol >= row["items"].Length)
+        return 0
+    return row["items"][LauncherSelCol + 1]
+}
+
+; 更新状态栏（徽章 / 正文 / 键位提示），BuildView 与导航后共用
+LauncherUpdateStatus(cur) {
+    global LauncherStatusLeftText, LauncherStatusRightText, LauncherView
+    badge := ""
+    text := ""
+    hintKind := "none"
+    if IsObject(cur) {
+        switch cur["kind"] {
+            case "url":
+                badge := "直达"
+                text := cur["url"]
+                hintKind := "url"
+            case "web":
+                badge := "网页"
+                text := "用 " cur["name"] " 搜索：" cur["src"]
+                hintKind := "web"
+            case "file":
+                badge := "文件"
+                text := cur["src"].path
+                hintKind := "file"
+            case "cmd":
+                badge := "命令"
+                text := cur["src"].path
+                hintKind := "file"
+            default:
+                badge := LauncherSourceLabel(cur["kind"])
+                text := cur["src"].path
+                hintKind := "app"
+        }
+    }
+    LauncherStatusLeftText := text
+    LauncherStatusRightText := LauncherHintText(hintKind)
+    if LauncherView.Count {
+        LauncherView["badge"] := badge
+        LauncherView["statusLeft"] := text
+        LauncherView["hint"] := LauncherHintTokens(hintKind)
+    }
+}
+
+; 二维导航：dx 同行内移动、dy 换行（跨段时列号夹取）
+LauncherSelectMove(dx, dy) {
+    global LauncherRows, LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC
+    global LauncherSel, LauncherView
+    if !LauncherRows.Length
         return
-    next := LauncherSel + delta
-    if next < 1
-        next := 1
-    if next > LauncherResults.Length
-        next := LauncherResults.Length
-    if next = LauncherSel
+    moved := false
+    if (dx) {
+        count := LauncherRows[LauncherSelRow + 1]["items"].Length
+        col := LauncherSelCol + dx
+        if (col < 0)
+            col := 0
+        if (col > count - 1)
+            col := count - 1
+        if (col != LauncherSelCol) {
+            LauncherSelCol := col
+            moved := true
+        }
+    }
+    if (dy) {
+        row := LauncherSelRow + dy
+        if (row < 0)
+            row := 0
+        if (row > LauncherRows.Length - 1)
+            row := LauncherRows.Length - 1
+        if (row != LauncherSelRow) {
+            LauncherSelRow := row
+            count := LauncherRows[row + 1]["items"].Length
+            if (LauncherSelCol > count - 1)
+                LauncherSelCol := count - 1
+            moved := true
+        }
+    }
+    if !moved
         return
-    LauncherSel := next
-    LauncherHover := 0        ; 键盘一动就把鼠标悬停态让位给键盘选中
-    LauncherBuildView()
+    LauncherHoverR := -1
+    LauncherHoverC := -1
+    cur := LauncherCurItem()
+    LauncherSel := IsObject(cur) ? cur["flat"] : 0
+    LauncherView["selR"] := LauncherSelRow
+    LauncherView["selC"] := LauncherSelCol
+    LauncherView["hoverR"] := -1
+    LauncherView["hoverC"] := -1
+    LauncherUpdateStatus(cur)
     LauncherPaintFrame()
     LauncherIdleTouch()
 }
 
-; ------------------------------------------------------------------
-; 视图模型：把「结果 + 状态」压成一份绘制层能直接吃的结构
-;   抽出来是为了让 GUI 测试可以断言内容（自绘后没有控件文本可读了）。
-; ------------------------------------------------------------------
-LauncherBuildView() {
-    global LauncherView, LauncherResults, LauncherSel, LauncherHover, LauncherEdit
-    global LauncherFileActive, LauncherFileQuery
-    global LauncherStatusLeftText, LauncherStatusRightText
-    global LAUNCHER_EMPTY_TEXT, LAUNCHER_IDLE_TEXT, LAUNCHER_FILE_GUIDE_TEXT
-    global LAUNCHER_FILE_SCANNING_TEXT, LAUNCHER_FILE_SEARCHING_TEXT
-    global LauncherEverythingPending, LauncherEverythingPendingText
-
-    ; 模式：文件模式优先，其次 ">" 命令前缀，其余当应用搜索
-    mode := "app"
-    if LauncherFileActive
-        mode := "file"
-    else if IsObject(LauncherEdit) && SubStr(Trim(LauncherEdit.Value), 1, 1) = ">"
-        mode := "cmd"
-
-    rows := []
-    for item in LauncherResults {
-        sub := ""
-        if (mode = "file")
-            sub := LauncherFileSubtitle(item)          ; 父目录
-        else if (mode = "cmd")
-            sub := "cmd /c " item.path
-        rows.Push(Map(
-            "name", item.name,
-            "sub", sub,
-            "icon", LauncherIconIndex(item),           ; 0 = 无图标，绘制层画占位
-            "kind", item.kind))
-    }
-
-    ; 分组标题：空查询的最近使用才有；文件/命令只有一条也不加标题（徽章已表明）
-    group := ""
-    if (mode = "app" && rows.Length && Trim(LauncherEdit.Value) = "")
-        group := "最近使用"
-    else if (mode = "file" && rows.Length)
-        group := "文件"
-
-    ; 空状态：查询非空没命中 → 「没有匹配项」；首次打开无记录 → 引导
-    empty := 0
-    if !rows.Length {
-        if (mode = "file") {
-            if (LauncherFileQuery = "") {
-                empty := Map("t1", "文件搜索", "t2", LAUNCHER_FILE_GUIDE_TEXT)
-            } else if (LauncherEverythingPending && LauncherEverythingPendingText = LauncherFileQuery) {
-                empty := Map("t1", LAUNCHER_FILE_SEARCHING_TEXT, "t2", "Everything 正在返回结果")
-            } else if (LauncherFileIndexScanning() && !LauncherFileIndexReady()) {
-                empty := Map("t1", LAUNCHER_FILE_SCANNING_TEXT, "t2", "首次建立索引，通常几十秒")
-            } else {
-                empty := Map("t1", LAUNCHER_EMPTY_TEXT, "t2", "换个关键词试试")
-            }
-        } else if (mode = "cmd") {
-            empty := Map("t1", "输入命令后回车执行", "t2", "以 > 开头，整条交给 cmd 执行")
-        } else if (Trim(LauncherEdit.Value) = "") {
-            empty := Map("t1", "还没有使用记录", "t2", LAUNCHER_IDLE_TEXT)
-        } else {
-            empty := Map("t1", LAUNCHER_EMPTY_TEXT, "t2", "试试更短的关键词，或按 ' 搜索文件")
-        }
-    }
-
-    ; 选中项：越界时回落到第一行（LauncherSel 可能来自上一次刷新）
-    index := LauncherSel
-    if (rows.Length && (index < 1 || index > rows.Length))
-        index := 1
-    if !rows.Length
-        index := 0
-
-    ; 状态栏：徽章 = 来源；正文 = 路径（文件模式给完整路径）
-    badge := ""
-    statusLeft := ""
-    if index {
-        item := LauncherResults[index]
-        badge := LauncherSourceLabel(item.kind)
-        statusLeft := item.path
-    }
-    ; 提示：文件模式即使没结果也要提示「esc 文件模式」（否则用户不知道自己在文件模式里）
-    hintKind := "none"
-    if index
-        hintKind := (mode = "file") ? "file" : "app"
-    else if (mode = "file")
-        hintKind := "file"
-    LauncherStatusLeftText := statusLeft
-    LauncherStatusRightText := LauncherHintText(hintKind)
-
-    LauncherView := Map(
-        "mode", mode,
-        "group", group,
-        "rows", rows,
-        "sel", index,
-        "hover", LauncherHover,
-        "empty", empty,
-        "badge", badge,
-        "statusLeft", statusLeft,
-        "hint", LauncherHintTokens(hintKind))
-}
-
-; 提示文案的单一来源：绘制用的 token 与测试断言的文本都由这里派生
-;   每组 {keys:[...], label:"..."}，组之间用 " · " 连接
+; 键位提示的单一来源（绘制 token 与测试断言的文本都由这里派生）
 LauncherHintSpec(kind) {
+    if (kind = "url")
+        return [Map("keys", ["↵"], "label", "打开网页"), Map("keys", ["esc"], "label", "关闭")]
+    if (kind = "web")
+        return [Map("keys", ["←", "→"], "label", "选择"), Map("keys", ["↵"], "label", "搜索")
+            , Map("keys", ["esc"], "label", "关闭")]
     if (kind = "file")
         return [Map("keys", ["↑", "↓"], "label", "选择"), Map("keys", ["↵"], "label", "打开")
-            , Map("keys", ["esc"], "label", "文件模式")]
+            , Map("keys", ["esc"], "label", "关闭")]
     if (kind = "none")
         return [Map("keys", ["esc"], "label", "关闭")]
-    return [Map("keys", ["↑", "↓"], "label", "选择"), Map("keys", ["↵"], "label", "运行")
+    return [Map("keys", ["←", "→", "↑", "↓"], "label", "选择"), Map("keys", ["↵"], "label", "运行")
         , Map("keys", ["esc"], "label", "关闭")]
 }
 
@@ -747,7 +1023,6 @@ LauncherHintText(kind) {
     return text
 }
 
-; 来源标签（状态行与测试共用）：开始菜单 / 手写 / UWP / 命令 / 文件
 LauncherSourceLabel(kind) {
     switch kind {
         case "app":
@@ -768,33 +1043,34 @@ LauncherSourceLabel(kind) {
 ; 原来的 LauncherTruncateToPx / LauncherTextWidthPx 依赖「控件字体 + 控件句柄」，自绘后没有控件可量，已删。
 
 LauncherRun() {
-    global LauncherResults, LauncherSel
-    if !LauncherSel || LauncherSel > LauncherResults.Length
+    item := LauncherCurItem()
+    if !IsObject(item)
         return
-    item := LauncherResults[LauncherSel]
+    kind := item["kind"]
+    src := item["src"]
     ; 先关窗再启动：避免新程序被置顶浮窗挡在后面
     LauncherClose()
     succeeded := false
     try {
-        if item.kind = "app"
-            Run("`"" item.path "`"")                  ; .lnk 交给 ShellExecute
-        else if item.kind = "uwp"
-            LauncherRunUwp(item.path)                 ; shell:AppsFolder\<AppID>
-        else if item.kind = "cmd"
-            Run("`"" A_ComSpec "`" /c " item.path)
-        else if item.kind = "file"
-            LauncherRunFile(item)                     ; 文件夹直接打开，文件交给关联程序
+        if (kind = "url" || kind = "web")
+            Run(item["url"])                                ; 浏览器打开（含引擎搜索）
+        else if (kind = "cmd")
+            Run("`"" A_ComSpec "`" /c " item["src"].path)
+        else if (kind = "file")
+            LauncherRunFile(src)                            ; 文件夹直接打开，文件交给关联程序
+        else if (kind = "uwp")
+            LauncherRunUwp(src.path)                        ; shell:AppsFolder\<AppID>
         else
-            Run(item.path)                            ; 手写项：整条命令行 / 网址
+            Run("`"" src.path "`"")                         ; .lnk / 手写命令行 / 网址
         succeeded := true
     } catch as err {
-        DebugLog("启动器: 运行失败 [" item.path "] - " err.Message)
+        DebugLog("启动器: 运行失败 [" item["name"] "] - " err.Message)
         ToolTip("启动失败：" err.Message)
         SetTimer(() => ToolTip(), -3000)
     }
-    ; 只有真的启动成功才计入「最近使用」（命令条目不算，它不是「应用」）
-    if succeeded && item.kind != "cmd" && item.kind != "file"
-        LauncherUsageRecord(item.name)
+    ; 最近使用只收「应用」：文件、命令、网页搜索都不算（见 Usage.ahk 的 frecency）
+    if succeeded && (kind = "app" || kind = "uwp")
+        LauncherUsageRecord(item["name"])
 }
 
 ; 打开文件 / 文件夹：文件夹直接 Run(path)，文件用引号包住交给 ShellExecute
@@ -805,24 +1081,32 @@ LauncherRunFile(item) {
         Run("`"" item.path "`"")
 }
 
-; Ctrl+Enter：在资源管理器中定位（文件用 /select；文件夹直接打开）
+; Ctrl+Enter：文件在资源管理器里定位；应用打开所在位置；网页类退化为普通打开
 LauncherReveal() {
-    global LauncherResults, LauncherSel
-    if !LauncherSel || LauncherSel > LauncherResults.Length
+    item := LauncherCurItem()
+    if !IsObject(item) {
+        LauncherRun()
         return
-    item := LauncherResults[LauncherSel]
-    if (item.kind != "file") {
-        LauncherRun()                                 ; 非文件项：按普通回车处理
+    }
+    kind := item["kind"]
+    if (kind = "url" || kind = "web") {
+        LauncherRun()
+        return
+    }
+    src := item["src"]
+    path := src.path
+    if (kind = "uwp") {
+        LauncherRun()
         return
     }
     LauncherClose()
     try {
-        if item.isDir
-            Run("explorer.exe `"" item.path "`"")
+        if IsObject(src) && src.HasProp("isDir") && src.isDir
+            Run("explorer.exe `"" path "`"")
         else
-            Run("explorer.exe /select,`"" item.path "`"")
+            Run("explorer.exe /select,`"" path "`"")
     } catch as err {
-        DebugLog("启动器: 定位失败 [" item.path "] - " err.Message)
+        DebugLog("启动器: 定位失败 [" path "] - " err.Message)
         ToolTip("定位失败：" err.Message)
         SetTimer(() => ToolTip(), -3000)
     }
@@ -860,16 +1144,22 @@ LauncherOnUwpRefreshed() {
 ; OnMessage 回调是本线程全局的：必须按消息目标窗口过滤，否则别的窗口按键也会进来
 LauncherOnKey(wParam, lParam, msg, hwnd) {
     global LauncherGui, LauncherEdit, LauncherFileActive
-    global VK_UP, VK_DOWN, VK_RETURN, VK_ESCAPE, VK_BACK
+    global VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN, VK_ESCAPE, VK_BACK
     if !LauncherGui || !LauncherEdit || hwnd != LauncherEdit.Hwnd
         return ""
     LauncherIdleTouch()
     switch wParam {
+        case VK_LEFT:
+            LauncherSelectMove(-1, 0)
+            return 1
+        case VK_RIGHT:
+            LauncherSelectMove(1, 0)
+            return 1
         case VK_UP:
-            LauncherSelect(-1)
+            LauncherSelectMove(0, -1)
             return 1
         case VK_DOWN:
-            LauncherSelect(1)
+            LauncherSelectMove(0, 1)
             return 1
         case VK_RETURN:
             ; Ctrl+Enter：在资源管理器中定位（文件项）；其余按普通打开
@@ -894,6 +1184,34 @@ LauncherOnKey(wParam, lParam, msg, hwnd) {
             }
     }
     return ""
+}
+
+; WM_SYSKEYDOWN：Alt+1 / Alt+2 直接换引擎搜当前关键词（不用先移动选中）
+;   Alt 组合走的是 SYSKEYDOWN，WM_KEYDOWN 收不到；同样必须按目标窗口过滤。
+LauncherOnSysKey(wParam, lParam, msg, hwnd) {
+    global LauncherGui, LauncherEdit, VK_1, VK_2
+    if !LauncherGui || !LauncherEdit || hwnd != LauncherEdit.Hwnd
+        return ""
+    if (wParam != VK_1 && wParam != VK_2)
+        return ""
+    LauncherIdleTouch()
+    LauncherPickEngine(wParam = VK_1 ? 1 : 2)
+    return 1
+}
+
+; 选中并执行第 index 个引擎（1 起）：找不到就什么都不做
+LauncherPickEngine(index) {
+    global LauncherRows, LauncherSelRow, LauncherSelCol
+    for r, row in LauncherRows {
+        if (row["type"] = "row") {
+            if (index > row["items"].Length)
+                return
+            LauncherSelRow := r - 1
+            LauncherSelCol := index - 1
+            LauncherRun()
+            return
+        }
+    }
 }
 
 ; WM_CHAR：空输入时按空格进入文件模式，并吞掉这次空格（Edit 保持空）
@@ -949,15 +1267,19 @@ LauncherOnActivate(wParam, lParam, msg, hwnd) {
 ;   落在输入框上的点击会被 Edit 自己吃掉，不会走到这里。
 ; ------------------------------------------------------------------
 LauncherOnMouseMove(wParam, lParam, msg, hwnd) {
-    global LauncherGui, LauncherHover, LauncherView, LauncherScale
+    global LauncherGui, LauncherHoverR, LauncherHoverC, LauncherView
     if !LauncherGui || hwnd != LauncherGui.Hwnd
         return ""
     if !LauncherView.Count
         return ""
-    LauncherMouseHit(lParam, &row)
-    if (row != LauncherHover) {
-        LauncherHover := row
-        LauncherView["hover"] := row
+    LauncherMouseHit(lParam, &hit)
+    r := IsObject(hit) ? hit["gi"] : -1
+    c := IsObject(hit) ? hit["c"] : -1
+    if (r != LauncherHoverR || c != LauncherHoverC) {
+        LauncherHoverR := r
+        LauncherHoverC := c
+        LauncherView["hoverR"] := r
+        LauncherView["hoverC"] := c
         LauncherPaintFrame()
     }
     LauncherTrackLeave()
@@ -965,28 +1287,33 @@ LauncherOnMouseMove(wParam, lParam, msg, hwnd) {
 }
 
 LauncherOnMouseDown(wParam, lParam, msg, hwnd) {
-    global LauncherGui, LauncherView, LauncherSel
+    global LauncherGui, LauncherView, LauncherSelRow, LauncherSelCol
     if !LauncherGui || hwnd != LauncherGui.Hwnd
         return ""
     if !LauncherView.Count
         return ""
-    LauncherMouseHit(lParam, &row)
-    if !row
-        return ""
-    LauncherSel := row
-    LauncherRun()          ; 点行即运行（Alfred 同款）
+    LauncherMouseHit(lParam, &hit)
+    if !IsObject(hit)
+        return ""                    ; 点在标题或留白上：不执行，也不抢焦点
+    LauncherSelRow := hit["gi"]
+    LauncherSelCol := hit["c"]
+    LauncherView["selR"] := LauncherSelRow
+    LauncherView["selC"] := LauncherSelCol
+    LauncherRun()                    ; 点哪项就执行哪项
     return 1
 }
 
 ; 鼠标移出窗口：清掉悬停，否则行上会留一块高亮
 LauncherOnMouseLeave(wParam, lParam, msg, hwnd) {
-    global LauncherGui, LauncherHover, LauncherView
+    global LauncherGui, LauncherHoverR, LauncherHoverC, LauncherView
     if !LauncherGui || hwnd != LauncherGui.Hwnd
         return ""
-    if (LauncherHover = 0)
+    if (LauncherHoverR = -1 && LauncherHoverC = -1)
         return ""
-    LauncherHover := 0
-    LauncherView["hover"] := 0
+    LauncherHoverR := -1
+    LauncherHoverC := -1
+    LauncherView["hoverR"] := -1
+    LauncherView["hoverC"] := -1
     LauncherPaintFrame()
     return ""
 }
@@ -1000,18 +1327,19 @@ LauncherOnEraseBkgnd(wParam, lParam, msg, hwnd) {
 }
 
 ; lParam 高低字 → 客户区物理坐标 → 逻辑坐标 → 行号（0 = 不在任何行上）
-LauncherMouseHit(lParam, &row) {
+; lParam 高低字 → 客户区物理坐标 → 逻辑坐标 → (行, 列)
+;   命中计算交给 Layout.LauncherFlowHit，与绘制共用同一套矩形
+LauncherMouseHit(lParam, &hit) {
     global LauncherView, LauncherScale
-    row := 0
+    hit := 0
     x := lParam & 0xFFFF
     y := (lParam >> 16) & 0xFFFF
     if (x = 0 && y = 0)
         return
     if !LauncherView.Count
         return
-    rows := LauncherView["rows"]
-    row := LauncherRowAtPoint(LauncherLayout(), x / LauncherScale, y / LauncherScale
-        , LauncherView["group"] != "", rows.Length)
+    flow := Map("secs", LauncherView["secs"])
+    hit := LauncherFlowHit(LauncherLayout(), flow, x / LauncherScale, y / LauncherScale)
 }
 
 ; 让系统在鼠标离开窗口时补一条 WM_MOUSELEAVE（TME_LEAVE 是一次性的，每次移动都要重挂）
