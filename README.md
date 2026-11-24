@@ -20,11 +20,16 @@ macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大�
 
 - **短按**（0.3 秒内释放）：切换中英文输入法
 - **长按**（超过 0.3 秒）：切换 CapsLock 大小写状态
+- 普通窗口直接下发 IME 消息，不产生多余按键；浏览器内核类应用（WebView2 / Tauri / Electron，
+  如 VS Code、zgit）的输入法走 TSF，消息改不动真实状态，会自动改用真实按键切换
+  （默认 `Ctrl+Space`，想用 `Shift` 可改 `src\Config\Config.ahk` 的 `IME_TSF_TOGGLE_KEY`）
 
 ### 2. 输入状态指示器
 
 - 鼠标处于文本输入形态时，在光标旁实时显示当前输入法状态：`中` / `英` / `A`
-- 基于 `WM_IME_CONTROL` 消息**实时检测**真实状态，无需手动同步，兼容微信输入法等 TSF 输入法
+- **两条检测通道**：普通窗口用 `WM_IME_CONTROL` 实时读真实状态；WebView2 / Tauri 这类没有经典 IMM
+  上下文的窗口，改读「焦点子窗口自己的 IME 窗口」的开关位（同一套消息，但必须取子窗口 —— 顶层窗口
+  那个只是影子，既不跟随真实状态、写它也不生效）
 - **按进程独立记忆**输入法状态，切换窗口自动恢复（同一进程的多个窗口共享一份状态；WebView2/Tauri 场景下窗口句柄不稳定，故用进程名作稳定跟踪键）
 - 状态缓存 + 变化时才重绘，防闪烁、低资源占用
 - 设置窗口可随时开关（默认关闭）
@@ -155,12 +160,22 @@ macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大�
 ## 输入法检测原理
 
 ```text
-实时查询（WM_IME_CONTROL，主手段）→ 每 10ms 一次（IND_UPDATE_INTERVAL），兼容微信输入法等 TSF 输入法
-   ↓ 查询失败时
-按窗口状态缓存（Map，上限 200 条自动清理）
-   ↓ 新窗口无缓存时
-键盘布局推测（非中文布局 → 英文）
+检测（每 10ms 一次，IND_UPDATE_INTERVAL）
+├─ 窗口有经典 IMM 上下文（ImmGetContext ≠ 0）
+│    └─ WM_IME_CONTROL 读 Open / Conv → 真实状态
+└─ TSF-only 窗口（ImmGetContext = 0；WebView2 / Tauri / Chromium）
+     ├─ 读「焦点子窗口」的默认 IME 窗口 Open 位（1 = 中文 / 0 = 英文）→ 真实状态
+     └─ 读不到时才退回「按进程缓存的上次切换结果」
+
+切换（CapsLock 短按）
+├─ 经典窗口：WM_IME_CONTROL 直接设 Open + Conv（无按键副作用）
+└─ TSF-only 窗口：发真实按键（默认 Ctrl+Space，带 80ms 按压时长）
+     —— 这类窗口的 IMM 状态只是影子，写它改不动真实输入法；
+        瞬时按键也会被输入法当抖动忽略，所以必须带按压时长
 ```
+
+> 判定与指示器共用同一套读法，避免出现「能切换但徽标反着显示」。没有缓存的窗口优先用键盘布局推测
+> （非中文布局 → 英文），中文布局无法确定时按进程缓存。
 
 ## 文件结构
 
@@ -183,11 +198,11 @@ src\
 ├── Splash\
 │   └── Splash.ahk      启动闪屏动画（GDI+ 分层窗口，纯代码绘制）
 ├── Indicator\
-│   ├── IME.ahk         输入法中/英文状态检测（WM_IME_CONTROL）
+│   ├── IME.ahk         输入法中/英文状态检测（WM_IME_CONTROL；TSF-only 窗口改读焦点子窗口的 IME 窗口）
 │   ├── Visual.ahk      纯逻辑：按 CapsLock / 中英状态选标签与配色（便于单测）
 │   └── Indicator.ahk   输入状态指示器（GUI、跟随鼠标、防闪烁缓存）
 ├── InputSwitch\
-│   ├── CapsLock.ahk    CapsLock 键行为实现（短按/长按分发、修饰键释放）
+│   ├── CapsLock.ahk    CapsLock 键行为实现（短按/长按分发；按窗口类型选 IME 切换通道）
 │   └── AutoResetEnglish.ahk  空闲自动复位到英文（依赖指示器）
 ├── Clipboard\
 │   ├── Clipboard.ahk   剪贴板模块入口（按序 include 下列文件）
@@ -336,6 +351,9 @@ AutoHotkey64.exe test\run_gui_tests.ahk
   表示沙箱跑的不是当前工作区（同步期间改过文件），结果作废重跑。
 - 新增单测：把脚本相对路径追加到对应聚合运行器的 `tests` 列表，否则不会被执行。
 - 聚合器只回显失败用例名，逐条明细在 `%TEMP%\_tmp_*.txt`（或单跑该用例查看）。
+- **脚本头门禁**：`powershell -ExecutionPolicy Bypass -File scripts\check_ahk_errorstdout.ps1`
+  检查 `test\`（不含 `test\lib\`）与 `tmp\` 下会被单独运行的 `.ahk` 是否都带 `#ErrorStdOut`。
+  缺了它，加载期错误（`#Include` 找不到文件、语法错）会在脚本执行前直接弹模态框打断桌面。
 
 ## 构建
 

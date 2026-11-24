@@ -20,11 +20,18 @@ The CapsLock-based input method switching on macOS has always been a great exper
 
 - **Short press** (released within 0.3 s): switch between Chinese and English input methods
 - **Long press** (hold over 0.3 s): toggle CapsLock on/off
+- Regular windows get an IME message, so no synthetic keystrokes are injected. Browser-engine apps
+  (WebView2 / Tauri / Electron, e.g. VS Code, zgit) handle input through TSF, where that message cannot
+  change the real state — for those it automatically falls back to a real keystroke
+  (`Ctrl+Space` by default; set `IME_TSF_TOGGLE_KEY` in `src\Config\Config.ahk` to use `Shift` instead)
 
 ### 2. Input State Indicator
 
 - While the cursor is in a text-input context, shows the current input method state `中` / `英` / `A` in real time next to the cursor
-- Based on the `WM_IME_CONTROL` message for **real-time detection** of the true state, no manual syncing, compatible with TSF input methods such as WeType
+- **Two detection channels**: regular windows read the true state through `WM_IME_CONTROL`; for WebView2 / Tauri
+  windows without a classic IMM context, it reads the open/close bit of the **focused child window's own IME
+  window** (same message, but it must be the child window — the top-level one is only a shadow that neither
+  follows the real state nor accepts writes)
 - **Remembers the input method per process** and restores it automatically when switching windows (windows of one process share a single state; tracking is by process name because window handles are unstable in WebView2/Tauri apps)
 - State caching + repaint only on change, flicker-free and low resource usage
 - Toggleable in the settings window (off by default)
@@ -124,12 +131,21 @@ The CapsLock-based input method switching on macOS has always been a great exper
 ## Input Method Detection Principle
 
 ```text
-Real-time query (WM_IME_CONTROL, primary) → every 10 ms (IND_UPDATE_INTERVAL), compatible with TSF input methods such as WeType
-   ↓ on query failure
-Per-window state cache (Map, capped at 200 entries with auto-cleanup)
-   ↓ new window without cache
-Keyboard layout fallback (non-Chinese layout → English)
+Detection (every 10 ms, IND_UPDATE_INTERVAL)
+├─ Window has a classic IMM context (ImmGetContext ≠ 0)
+│    └─ WM_IME_CONTROL reads Open / Conv → true state
+└─ TSF-only window (ImmGetContext = 0; WebView2 / Tauri / Chromium)
+     ├─ Read the open/close bit of the focused child window's default IME window (1 = Chinese / 0 = English)
+     └─ Only when unreadable, fall back to the per-process last-switch cache
+
+Switching (CapsLock short press)
+├─ Classic window: WM_IME_CONTROL sets Open + Conv directly (no keystroke side effects)
+└─ TSF-only window: send a real keystroke (Ctrl+Space by default, held for 80 ms)
+     — the IMM state there is only a shadow, writing it does not change the real IME;
+       an instantaneous keystroke is also discarded as key chatter, hence the hold time
 ```
+
+> Detection and the indicator share the same reader, so the badge can never disagree with the actual switch.
 
 ## File Structure
 
@@ -152,11 +168,11 @@ src\
 ├── Splash\
 │   └── Splash.ahk      Startup splash animation (GDI+ layered window, pure code)
 ├── Indicator\
-│   ├── IME.ahk         Input method Chinese/English state detection (WM_IME_CONTROL)
+│   ├── IME.ahk         Input method Chinese/English state detection (WM_IME_CONTROL; for TSF-only windows reads the focused child window's IME window)
 │   ├── Visual.ahk      Pure logic: label/color pick by CapsLock & CN/EN state (unit-testable)
 │   └── Indicator.ahk   Input state indicator (GUI, cursor-following, flicker-proof cache)
 ├── InputSwitch\
-│   ├── CapsLock.ahk    CapsLock behavior (short/long press dispatch, modifier release)
+│   ├── CapsLock.ahk    CapsLock behavior (short/long press dispatch; picks the IME switch channel by window type)
 │   └── AutoResetEnglish.ahk  Idle auto-reset to English (depends on the indicator)
 ├── Clipboard\
 │   ├── Clipboard.ahk   Clipboard module entry (includes the files below in order)
@@ -289,6 +305,9 @@ AutoHotkey64.exe test\run_gui_tests.ahk
 > If the interpreter is not on your PATH, use the full path, e.g. `C:\Program Files\AutoHotkey\v2\AutoHotkey64.exe`.
 
 - Run a single case by executing its `test_*.ahk` directly (per-case `PASS` / `FAIL` shows up when stdout is redirected).
+- **Script-header gate**: `powershell -ExecutionPolicy Bypass -File scripts\check_ahk_errorstdout.ps1` verifies that
+  every standalone `.ahk` under `test\` (excluding `test\lib\`) and `tmp\` carries `#ErrorStdOut`. Without it, a
+  load-time error (`#Include` missing, syntax error) pops a modal dialog before the script even runs.
 - **The GUI suite is best run inside Windows Sandbox** (requires the "Windows Sandbox" feature): it will not grab
   your mouse, pop up windows, or touch your real `config.ini`. During development use the persistent mode to skip the
   per-run startup cost:
