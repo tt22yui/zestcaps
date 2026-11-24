@@ -1,7 +1,8 @@
 ; ==================================================================
 ; 快捷键配置模块 —— 除 CapsLock 固定热键外，其余热键均可自定义
 ; 配置存 config.ini 的 [Hotkeys] 段（AHK 原生热键串，如 ^v / F1 / ^+f）
-; 设置窗口「快捷键」文本框直接填写 AHK 原生格式 → 写回 ini → 重启生效（见 Settings.ahk）
+; 设置窗口「快捷键」页点击键位直接录制（见 Settings\HotkeyBox.ahk）→ 存原生串 → 写回 ini → 重启生效
+; 界面上显示的是可读写法（Ctrl + Shift + V），由本文件的 HotkeyLabel 转换，落盘格式不变
 ; 当前可配置热键：
 ;   ClipListKey    —— 剪贴板列表（默认 ^+v = Ctrl+Shift+V）
 ;   ScreenshotKey —— 区域截图（默认 F1）
@@ -62,6 +63,80 @@ RegisterCustomHotkeys() {
             DebugLog("快捷键注册失败: " LauncherKey " → 应用启动器 - " launchErr.Message)
     } else
         DebugLog("启动器已关闭，跳过注册 " LauncherKey)
+}
+
+; ==================================================================
+; 显示名：AHK 原生热键串 → 界面上给人看的写法（^+v → Ctrl + Shift + V）
+; 设置页只需存 AHK 原生串（config.ini 格式不变），展示统一走这里
+; ~ $ * 前缀对展示无意义，先剥掉；< > 侧别显示成 左/右
+; ==================================================================
+HOTKEY_MOD_LABELS := Map("^", "Ctrl", "!", "Alt", "+", "Shift", "#", "Win")
+HOTKEY_MOD_ORDER := ["^", "!", "+", "#"]
+
+HotkeyLabel(hk) {
+    global HOTKEY_MOD_LABELS, HOTKEY_MOD_ORDER
+    hk := Trim(hk)
+    if (hk = "")
+        return ""
+    hk := RegExReplace(hk, "^[\~\$\*]+")
+    ; 逐个吃掉修饰键前缀（可带 < > 侧别），剩下的才是键名
+    found := Map()
+    rest := hk
+    while (rest != "") {
+        ch := SubStr(rest, 1, 1)
+        if (ch = "<" || ch = ">") {
+            if (StrLen(rest) < 2 || !HOTKEY_MOD_LABELS.Has(SubStr(rest, 2, 1)))
+                break
+            found[SubStr(rest, 2, 1)] := (ch = "<") ? "左" : "右"
+            rest := SubStr(rest, 3)
+        } else if HOTKEY_MOD_LABELS.Has(ch) {
+            found[ch] := ""
+            rest := SubStr(rest, 2)
+        } else
+            break
+    }
+    ; 固定 Ctrl → Alt → Shift → Win 顺序，与录制端拼接顺序保持一致
+    label := ""
+    for modChar in HOTKEY_MOD_ORDER {
+        if !found.Has(modChar)
+            continue
+        label .= found[modChar] HOTKEY_MOD_LABELS[modChar] " + "
+    }
+    return label HotkeyKeyDisplay(rest)
+}
+
+; 单个按键的显示名：单字符统一大写（^v → V），其余取系统规范名（Space / F1 / CapsLock）
+HotkeyKeyDisplay(key) {
+    if (key = "")
+        return ""
+    if (StrLen(key) = 1)
+        return StrUpper(key)
+    name := ""
+    try name := GetKeyName(key)
+    return (name = "") ? key : name
+}
+
+; 修饰键串 + 键名 → AHK 热键串：单字符键写小写（^v），其余保持注册表名（^Space）
+HotkeyCompose(mods, key) {
+    return mods ((StrLen(key) = 1) ? StrLower(key) : key)
+}
+
+; 录制端判断：这个键名是不是修饰键（Control / Ctrl / Shift / Alt / Win，可带 L R 侧别）
+HotkeyIsModifierKey(name) {
+    return RegExMatch(name, "i)^[LR]?(Control|Ctrl|Shift|Alt|Win)$") ? true : false
+}
+
+; 录制策略：该组合是否允许作为全局热键
+;   Shift 不算「安全修饰键」——Shift+A 这种仍会挡住正常打字，必须配 Ctrl / Alt / Win；
+;   单独的功能键（F1、Home、媒体键等）不干扰输入，允许单用
+HotkeyCaptureAllowed(hk) {
+    rest := RegExReplace(hk, "^[\~\$\*]*(?:[<>]?[\^\!\+\#])*")
+    mods := SubStr(hk, 1, StrLen(hk) - StrLen(rest))
+    if RegExMatch(mods, "[\^\!\#]")
+        return true
+    if (StrLen(rest) = 1)
+        return false
+    return !RegExMatch(rest, "i)^(Space|Enter|Tab|Backspace|Delete|Escape|Numpad.*)$")
 }
 
 ; ==================================================================

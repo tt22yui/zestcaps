@@ -76,6 +76,48 @@ class HotkeysUnitTest {
         Yunit.Assert(ValidateHotkeySet(["^v"], ["A"]) != "", "少于两个热键应判为参数不匹配")
         Yunit.Assert(ValidateHotkeySet(["^v", "F1"], ["A"]) != "", "keys/labels 长度不一致应拒绝")
     }
+
+    ; ---- 设置页「快捷键」用的显示名转换（存原生串、显示可读写法）----
+    test_HotkeyLabel常用组合() {
+        Yunit.Assert(HotkeyLabel("^+v") = "Ctrl + Shift + V", "实际: [" HotkeyLabel("^+v") "]")
+        Yunit.Assert(HotkeyLabel("!Space") = "Alt + Space", "实际: [" HotkeyLabel("!Space") "]")
+        Yunit.Assert(HotkeyLabel("^+Space") = "Ctrl + Shift + Space", "实际: [" HotkeyLabel("^+Space") "]")
+        Yunit.Assert(HotkeyLabel("F1") = "F1", "实际: [" HotkeyLabel("F1") "]")
+        Yunit.Assert(HotkeyLabel("") = "", "空值应显示空串")
+    }
+
+    test_HotkeyLabel前缀与排序() {
+        ; ~ $ * 前缀只影响热键行为，展示时忽略
+        Yunit.Assert(HotkeyLabel("~^v") = "Ctrl + V", "通配前缀应忽略，实际: [" HotkeyLabel("~^v") "]")
+        ; 固定 Ctrl → Alt → Shift → Win 顺序，与录制端拼接一致（!^+ 也应排成 Ctrl + Alt + Shift）
+        Yunit.Assert(HotkeyLabel("!^+k") = "Ctrl + Alt + Shift + K", "修饰键应重排，实际: [" HotkeyLabel("!^+k") "]")
+        ; 侧别前缀显示成 左/右
+        Yunit.Assert(HotkeyLabel("<^v") = "左Ctrl + V", "实际: [" HotkeyLabel("<^v") "]")
+        Yunit.Assert(HotkeyLabel(">!a") = "右Alt + A", "实际: [" HotkeyLabel(">!a") "]")
+    }
+
+    test_HotkeyCompose() {
+        ; 单字符键写小写（AHK 热键串惯例），其余保持注册表名
+        Yunit.Assert(HotkeyCompose("^!", "c") = "^!c", "实际: [" HotkeyCompose("^!", "c") "]")
+        Yunit.Assert(HotkeyCompose("^", "Space") = "^Space", "实际: [" HotkeyCompose("^", "Space") "]")
+        Yunit.Assert(HotkeyCompose("", "F1") = "F1", "实际: [" HotkeyCompose("", "F1") "]")
+    }
+
+    test_HotkeyIsModifierKey() {
+        for k in ["Control", "LControl", "RCtrl", "Ctrl", "Shift", "LShift", "Alt", "RAlt", "Win", "LWin"]
+            Yunit.Assert(HotkeyIsModifierKey(k), "应判为修饰键: [" k "]")
+        for k in ["Space", "F1", "a", "CapsLock"]
+            Yunit.Assert(!HotkeyIsModifierKey(k), "不应判为修饰键: [" k "]")
+    }
+
+    test_HotkeyCaptureAllowed() {
+        ; 裸字母/数字/空格/回车这类会干扰打字的键必须配 Ctrl/Alt/Win；Shift 不算
+        for k in ["v", "1", "Space", "Enter", "Tab", "Backspace", "Delete", "Escape", "+v", "Numpad1"]
+            Yunit.Assert(!HotkeyCaptureAllowed(k), "应判为不可录制: [" k "]")
+        ; 功能键可单用；带 Ctrl/Alt/Win 的组合都允许
+        for k in ["F1", "F12", "Home", "^v", "!Space", "#a", "^+F1", "<^>!m"]
+            Yunit.Assert(HotkeyCaptureAllowed(k), "应判为可录制: [" k "]")
+    }
 }
 
 ; ---- 运行入口（单跑或由 run_all_tests.ahk 调用）----

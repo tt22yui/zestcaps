@@ -1,9 +1,11 @@
 ; 设置窗口 GUI 回归测试：
 ;   - Settings.ahk 能正常加载、OpenSettings 能创建窗口
-;   - 「关于」页更新按钮：默认「检查更新」；登记待下载更新后必须**就地变成「下载并更新 vX.Y.Z」**
-;     （回归：旧实现只弹 Yes/No 模态框，弹窗被关掉/显示失败后界面上再无任何下载入口；
-;      根因是选项串误写 IconQuestion 使 MsgBox 抛 Invalid option. 并被全局处理器静默吞掉）
-; 带看门狗（15 秒强制关闭窗口并退出），结果写入 %TEMP%\_tmp_settings_gui.txt
+;   - 左侧导航 + 页面显隐（替代原 Tab3）：默认停在「通用」，切到「快捷键」页时有内容
+;   - 「快捷键」页：三个录制框显示可读写法（Ctrl + Shift + V），不再出现原始 AHK 串输入框
+;   - 录制收尾：开始录制会挂起自身热键，取消后必须恢复（历史坑：窗口一关热键永远挂起）
+;   - 功能开关关闭时对应键位置灰并标注「（已关闭）」
+;   - 「关于」页更新按钮：默认「检查更新」；登记待下载更新后必须就地变成「下载并更新 vX.Y.Z」
+; 看门狗 15 秒强制关闭窗口并退出，结果写入 %TEMP%\_tmp_settings_gui.txt
 #Requires AutoHotkey v2.0
 #SingleInstance Force
 #ErrorStdOut
@@ -20,7 +22,7 @@ DEBUG_LOG_ENABLED := false                 ; 屏蔽日志写入
 #Include "..\..\src\DebugLog\DebugLog.ahk"
 #Include "..\..\src\Startup\Startup.ahk"
 #Include "..\..\src\DesktopShortcut\DesktopShortcut.ahk"
-#Include "..\..\src\Hotkeys\Hotkeys.ahk"   ; Settings 的「快捷键」页依赖（校验）
+#Include "..\..\src\Hotkeys\Hotkeys.ahk"   ; 设置页的快捷键显示名/录制策略/校验
 #Include "..\..\src\Updater\Updater.ahk"   ; 更新按钮依赖待下载状态与按钮文字
 #Include "..\..\src\Clipboard\Clipboard.ahk"
 #Include "..\..\src\Screenshot\Screenshot.ahk"
@@ -66,28 +68,43 @@ FindCtrlByText(winHwnd, text) {
     return ""
 }
 
+; 按内容查找 Edit（.Text 对 Edit 不保证返回内容，用 .Value 比）
+FindEditByValue(winHwnd, value) {
+    for h in WinGetControlsHwnd("ahk_id " winHwnd) {
+        ctrl := ""
+        try ctrl := GuiCtrlFromHwnd(h)
+        if !IsObject(ctrl)
+            continue
+        v := ""
+        try v := ctrl.Value
+        if (ctrl.Type = "Edit" && v = value)
+            return ctrl
+    }
+    return ""
+}
+
 OpenSettings()
 winHwnd := WinExist("设置 - " MENU_TITLE)
 Check(winHwnd != 0, "设置窗口已创建")
 
-; ---- 剪贴板页「保留时间」下拉：存在且回显当前档位 ----
-; FindCtrlByText 对 DropDownList 比对的是选中项文本，故用当前档位的标签反查
+; ---- 左侧导航：存在且默认停在「通用」----
+navCtrl := ""
+for navHwnd in WinGetControlsHwnd("ahk_id " winHwnd) {
+    navTry := ""
+    try navTry := GuiCtrlFromHwnd(navHwnd)
+    if IsObject(navTry) && navTry.Type = "ListBox"
+        navCtrl := navTry
+}
+Check(IsObject(navCtrl), "存在左侧导航列表（ListBox）")
+if IsObject(navCtrl)
+    Check(navCtrl.Value = 1, "默认停在「通用」页（实际 " navCtrl.Value "）")
+
+; ---- 各页关键控件仍在（改布局没有把内容弄丢）----
 expectKeep := CLIP_KEEP_DAYS_LABELS[ClipKeepDaysIndex(ClipKeepDays)]
-keepCtrl := FindCtrlByText(winHwnd, expectKeep)
-Check(IsObject(keepCtrl), "剪贴板页存在「保留时间」下拉且回显 [" expectKeep "]")
-
-; ---- 指示器页「空闲时间」下拉：存在且回显当前档位 ----
+Check(IsObject(FindCtrlByText(winHwnd, expectKeep)), "剪贴板页存在「保留时间」下拉且回显 [" expectKeep "]")
 expectReset := AUTO_RESET_SECONDS_LABELS[AutoResetSecondsIndex(AutoResetIdleSeconds)]
-resetCtrl := FindCtrlByText(winHwnd, expectReset)
-Check(IsObject(resetCtrl), "指示器页存在「空闲时间」下拉且回显 [" expectReset "]")
-
-; ---- 截图页冻结画面：已改为内置配置，不再提供开关或说明文字 ----
-freezeCtrl := FindCtrlByText(winHwnd, "冻结屏幕画面（按下热键即定格）")
-Check(!IsObject(freezeCtrl), "截图页不再提供「冻结屏幕画面」开关")
-
-; ---- 启动器页：分组 + 「启用应用启动器」开关（回显当前值）+ 快捷键输入框 ----
-launcherGroup := FindCtrlByText(winHwnd, "应用启动器")
-Check(IsObject(launcherGroup), "启动器页存在「应用启动器」分组")
+Check(IsObject(FindCtrlByText(winHwnd, expectReset)), "指示器页存在「空闲时间」下拉且回显 [" expectReset "]")
+Check(!IsObject(FindCtrlByText(winHwnd, "冻结屏幕画面（按下热键即定格）")), "截图页不再提供「冻结屏幕画面」开关")
 launcherToggleCtrl := FindCtrlByText(winHwnd, "启用应用启动器")
 Check(IsObject(launcherToggleCtrl), "启动器页存在「启用应用启动器」复选框")
 if IsObject(launcherToggleCtrl) {
@@ -95,44 +112,65 @@ if IsObject(launcherToggleCtrl) {
     Check(launcherToggleCtrl.Value = LauncherEnabled
         , "「启用应用启动器」应回显当前配置 [" (LauncherEnabled ? 1 : 0) "]，实际 [" launcherToggleCtrl.Value "]")
 }
-; Edit 的文本用 .Value 读（.Text 对 Edit 不保证返回内容），故这里单独遍历控件
-launcherEditCtrl := ""
-for launcherHwnd in WinGetControlsHwnd("ahk_id " winHwnd) {
-    launcherCtrl := ""
-    try launcherCtrl := GuiCtrlFromHwnd(launcherHwnd)
-    if !IsObject(launcherCtrl)
-        continue
-    launcherVal := ""
-    try launcherVal := launcherCtrl.Value
-    if (launcherCtrl.Type = "Edit" && launcherVal = LauncherKey)
-        launcherEditCtrl := launcherCtrl
-}
-Check(IsObject(launcherEditCtrl), "启动器快捷键输入框回显 [" LauncherKey "]")
-; ⚠️ AHK 的 Tab3 会禁用「非活动页」上的控件（实测：默认停在第 1 页时，第 6 页上的 Edit
-;    读回来 Enabled 恒为 0），所以断言联动前必须先把页签切到「启动器」页。
-settingsTabCtrl := ""
-for settingsTabHwnd in WinGetControlsHwnd("ahk_id " winHwnd) {
-    settingsTab := ""
-    try settingsTab := GuiCtrlFromHwnd(settingsTabHwnd)
-    if !IsObject(settingsTab)
-        continue
-    if InStr(settingsTab.ClassNN, "SysTabControl32")
-        settingsTabCtrl := settingsTab
-}
-Check(IsObject(settingsTabCtrl), "设置窗口存在页签控件")
-if IsObject(settingsTabCtrl) {
-    settingsTabCtrl.Value := 6        ; 第 6 页 = 启动器
-    Sleep 150
-}
-if IsObject(launcherEditCtrl) {
-    ; 开关关闭时快捷键输入框应置灰（初值联动，与 _ToggleLauncherEnabled 一致）
-    Check(launcherEditCtrl.Enabled = LauncherEnabled
-        , "快捷键输入框可用性应跟随开关（开关=" (LauncherEnabled ? 1 : 0) "，输入框=" (launcherEditCtrl.Enabled ? 1 : 0) "）")
-    ; 联动函数本身：关 → 置灰、开 → 恢复
-    _ToggleLauncherEnabled(false, launcherEditCtrl)
-    Check(!launcherEditCtrl.Enabled, "关闭开关后联动函数应把快捷键输入框置灰")
-    _ToggleLauncherEnabled(true, launcherEditCtrl)
-    Check(launcherEditCtrl.Enabled, "重新开启后联动函数应恢复快捷键输入框")
+
+; ---- 快捷键：跟着功能页走，录制框显示可读写法，不再是原始 AHK 串 ----
+Check(SETTINGS_PAGE_NAMES.Length = 7, "导航只有 7 项（不再有单独的「快捷键」页），实际 " SETTINGS_PAGE_NAMES.Length)
+Check(IsObject(SETTINGS_CTRLS), "OpenSettings 暴露控件集合（供测试直接操作）")
+if IsObject(SETTINGS_CTRLS) {
+    c := SETTINGS_CTRLS
+
+    ; 三个功能页各自带一个录制框，显示名都按可读写法
+    Check(HotkeyBoxValue(c.hkPaste) = ClipListKey
+        , "剪贴板录制框持有原始串 [" ClipListKey "]，实际 [" HotkeyBoxValue(c.hkPaste) "]")
+    Check(c.hkPaste.Value = HotkeyLabel(ClipListKey)
+        , "剪贴板录制框显示 [" HotkeyLabel(ClipListKey) "]，实际 [" c.hkPaste.Value "]")
+    Check(c.hkShot.Value = HotkeyLabel(ScreenshotKey), "截图录制框显示 [" HotkeyLabel(ScreenshotKey) "]")
+    Check(c.hkLauncher.Value = HotkeyLabel(LauncherKey), "启动器录制框显示 [" HotkeyLabel(LauncherKey) "]")
+
+    ; 快捷键不再集中在一页，而是散在各自页：窗口里三处都能找到可读写法
+    Check(IsObject(FindEditByValue(winHwnd, HotkeyLabel(ClipListKey))), "剪贴板页能按显示名找到键位框")
+    Check(IsObject(FindEditByValue(winHwnd, HotkeyLabel(ScreenshotKey))), "截图页能按显示名找到键位框")
+    Check(IsObject(FindEditByValue(winHwnd, LauncherKey = "" ? "" : HotkeyLabel(LauncherKey))), "启动器页能按显示名找到键位框")
+
+    ; 原始串不应再作为任何输入框的内容出现（老实现是手填 ^+v 的文本框）
+    Check(!IsObject(FindEditByValue(winHwnd, LauncherKey))
+        , "不再有直接填 [" LauncherKey "] 原始热键串的输入框")
+
+    ; 固定热键 CapsLock 的说明挂在「指示器」页
+    Check(IsObject(FindCtrlByText(winHwnd, HOTKEY_RESERVED " 单击切换中/英（固定热键，不可修改）"))
+        , "指示器页标注 CapsLock 为固定热键")
+
+    ; 写入 / 读回
+    HotkeyBoxSet(c.hkShot, "^+F1")
+    Check(HotkeyBoxValue(c.hkShot) = "^+F1", "HotkeyBoxSet 后能读回新值")
+    Check(c.hkShot.Value = "Ctrl + Shift + F1", "写入后显示名随值更新（实际 [" c.hkShot.Value "]）")
+    HotkeyBoxSet(c.hkShot, ScreenshotKey)
+
+    ; 跨页冲突：剪贴板与截图设成同一个键要当场报出来（两行在不同页，比较逻辑必须跨页）
+    wasPasteOn := c.cbPaste.Value
+    c.cbPaste.Value := 1
+    HotkeyBoxSet(c.hkPaste, HotkeyBoxValue(c.hkShot))
+    Check(_HotkeyConflict(c) != "", "跨页键位相同时应检出冲突（实际 [" _HotkeyConflict(c) "]）")
+    HotkeyBoxSet(c.hkPaste, ClipListKey)
+    Check(_HotkeyConflict(c) = "", "改回不同键位后不应再有冲突")
+
+    ; 开关关闭 → 该行键位置灰（页面内的联动函数）
+    wasShot := c.cbScreenshot.Value
+    _ToggleHotkeyBox(0, c.hkShot)
+    Check(!c.hkShot.Enabled, "截图功能关闭时截图键位置灰")
+    _ToggleHotkeyBox(wasShot, c.hkShot)
+    Check(c.hkShot.Enabled = wasShot, "恢复开关后键位可用性跟随复原")
+    c.cbPaste.Value := wasPasteOn
+
+    ; 录制收尾：开始录制要挂起自身热键，取消后必须恢复
+    ; （真实按键录制见 test_settings_recording.ahk，这里钉住挂起-恢复这条最危险的路径）
+    beforeDisplay := c.hkPaste.Value
+    HotkeyBoxStart(HOTKEY_BOX_STATES[c.hkPaste.Hwnd])
+    Check(A_IsSuspended = 1, "录制期间挂起自身热键")
+    HotkeyBoxCancel()
+    Check(A_IsSuspended = 0, "取消录制后必须恢复自身热键")
+    Check(c.hkPaste.Value = beforeDisplay, "取消录制保留原键位 [" beforeDisplay "]")
+    Check(!HotkeyBoxRecording(), "取消后不再处于录制状态")
 }
 
 ; ---- 默认态：无待下载更新时按钮为「检查更新」----

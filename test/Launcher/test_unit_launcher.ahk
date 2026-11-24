@@ -177,6 +177,68 @@ class LauncherUnitTest {
 
     ; ---- 手写项：回归「整段读取传空 Key 会抛错，导致 [LauncherApps] 永远不生效」----
     ; 该 bug 在原型阶段一直存在（异常被 try 吞掉、表现为「配了也不出现」），必须钉住
+    ; ---- 索引来源：顺序即去重优先级（任务栏 > 桌面 > 快速启动 > 开始菜单）----
+    ; 回归背景：原来只扫开始菜单，用户钉在任务栏 / 放在桌面的快捷方式根本搜不到；
+    ; 扩源后如果顺序错了，桌面/任务栏上改过名的项会被开始菜单里的同名项盖掉
+    test_索引来源顺序() {
+        roots := LauncherAppSourceRoots()
+        Yunit.Assert(roots.Length = 6, "应有 6 个来源目录，实际 " roots.Length)
+        Yunit.Assert(roots[1].kind = "taskbar", "第一优先应是任务栏，实际 " roots[1].kind)
+        Yunit.Assert(roots[2].kind = "desktop" && roots[3].kind = "desktop", "桌面（用户/公共）应排第二三")
+        Yunit.Assert(roots[4].kind = "quicklaunch", "第四应是快速启动，实际 " roots[4].kind)
+        Yunit.Assert(roots[5].kind = "app" && roots[6].kind = "app", "开始菜单应排最后两位")
+        Yunit.Assert(!roots[4].recurse, "Quick Launch 根目录不该递归（它下面还有 User Pinned，扫了是重复）")
+        ; 四类快捷方式来源都算「应用」：图标解析、ShellExecute 运行、计入最近使用都走同一分支
+        for kind in ["app", "taskbar", "desktop", "quicklaunch"]
+            Yunit.Assert(LauncherKindIsApp(kind), "应算作应用来源: " kind)
+        for kind in ["manual", "uwp", "file", "url"]
+            Yunit.Assert(!LauncherKindIsApp(kind), "不应算作应用来源: " kind)
+    }
+
+    ; ---- 扫描去重：先扫到的赢，后扫到的同名项整个丢弃 ----
+    test_扫描去重按顺序() {
+        dirA := A_Temp "\_tmp_launcher_src_a"
+        dirB := A_Temp "\_tmp_launcher_src_b"
+        try DirDelete(dirA, true)
+        try DirDelete(dirB, true)
+        DirCreate(dirA)
+        DirCreate(dirB)
+        try {
+            for n in ["微信", "记事本"]
+                FileAppend "", dirA "\" n ".lnk"
+            for n in ["微信", "计算器"]
+                FileAppend "", dirB "\" n ".lnk"
+
+            items := []
+            seen := Map()
+            ; 先「桌面」后「开始菜单」：同名微信应保留桌面那份
+            LauncherScanShortcuts(dirA, &items, seen, "desktop")
+            LauncherScanShortcuts(dirB, &items, seen, "app")
+
+            Yunit.Assert(items.Length = 3, "同名应合并，3 条不同名称，实际 " items.Length)
+            winner := ""
+            for it in items
+                if (it.name = "微信")
+                    winner := it
+            Yunit.Assert(IsObject(winner) && InStr(winner.path, "_tmp_launcher_src_a")
+                , "同名项应保留先扫到的桌面那份，实际 [" (IsObject(winner) ? winner.path : "") "]")
+            Yunit.Assert(winner.kind = "desktop", "保留项的 kind 应是 desktop，实际 " winner.kind)
+            ; 换顺序后结论反过来：说明「优先级」完全由调用顺序决定
+            reversed := []
+            seen2 := Map()
+            LauncherScanShortcuts(dirB, &reversed, seen2, "app")
+            LauncherScanShortcuts(dirA, &reversed, seen2, "desktop")
+            for it in reversed
+                if (it.name = "微信")
+                    winner := it
+            Yunit.Assert(InStr(winner.path, "_tmp_launcher_src_b")
+                , "调用顺序反过来时应保留 b 目录那份，实际 [" winner.path "]")
+        } finally {
+            try DirDelete(dirA, true)
+            try DirDelete(dirB, true)
+        }
+    }
+
     test_手写项解析() {
         global CONFIG_FILE
         original := CONFIG_FILE

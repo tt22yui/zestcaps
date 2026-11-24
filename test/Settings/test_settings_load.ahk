@@ -23,24 +23,21 @@ try {
     failed := true
 }
 
-; 验证 Tab3 页签切换语法（复现 OpenSettings 的页签构建，不 Show 窗口）
-; 回归目标：曾用 settingsGui.Add("Tab3", "UseTab:2") 抛 Invalid option
+; 验证页面坐标偏移（设置窗口从 Tab3 改成左侧导航后，各页构建器仍写页内坐标，
+; 由 SettingsPage 统一右移；这里钉住偏移函数，避免以后改导航宽度时漏改）
 try {
-    g := Gui()
-    tabCtl := g.Add("Tab3", "x14 y12 w350 h220", ["通用", "指示器", "剪贴板", "截图"])
-    g.Add("CheckBox", "x44 y58", "通用页控件")
-    tabCtl.UseTab(2)
-    g.Add("CheckBox", "x44 y58", "指示器页控件")
-    tabCtl.UseTab(3)
-    g.Add("CheckBox", "x44 y58", "剪贴板页控件")
-    tabCtl.UseTab(4)
-    g.Add("CheckBox", "x44 y40", "截图页控件")
-    tabCtl.UseTab()
-    g.Add("Button", "x198 y242", "页签外按钮")
-    g.Destroy()
-    FileAppend "OK: Tab3 页签构建 + UseTab 切换语法正常`n", testFile
+    shifted := _SettingsOffsetX("x28 y40 w332 h140", 118)
+    ok := (shifted = "x146 y40 w332 h140")
+    FileAppend (ok ? "OK: 页内坐标右移 118 正确`n" : "FAIL: 坐标右移结果异常 [" shifted "]`n"), testFile
+    if !ok
+        failed := true
+    ; UpDown 这种没有 x 的选项原样返回（靠紧跟上一个 Edit 自动对齐）
+    ok2 := (_SettingsOffsetX("Range0-23", 118) = "Range0-23")
+    FileAppend (ok2 ? "OK: 无 x 选项原样返回`n" : "FAIL: 无 x 选项被误改`n"), testFile
+    if !ok2
+        failed := true
 } catch as err {
-    FileAppend "FAIL: Tab3 页签构建异常 - " err.Message " @" err.Line "`n", testFile
+    FileAppend "FAIL: 坐标偏移函数异常 - " err.Message " @" err.Line "`n", testFile
     failed := true
 }
 

@@ -124,13 +124,14 @@ ClipboardListEnabled    := IniReadText(CONFIG_FILE, "Features", "ClipboardListEn
 LauncherEnabled         := IniReadText(CONFIG_FILE, "Features", "LauncherEnabled", 1) = "1"                ; 应用启动器（默认 Ctrl+Shift+Space，热键可配置）：1=开 0=关（默认开，保持既有行为）
 FileSearchEnabled       := IniReadText(CONFIG_FILE, "Features", "FileSearchEnabled", 1) = "1"              ; 启动器内的文件搜索（' 前缀）：1=开 0=关（默认开；关闭后不影响启动器本身）
 ; ==================================================================
-; 文件搜索参数（启动器内 ' 前缀；范围/深度/上限/刷新间隔可在 config.ini 的 [FileSearch] 段调整）
+; 文件搜索参数（启动器内 ' 前缀；内置常量，不再开放成 ini 配置项）
 ; 引擎二选一：
 ;   - Everything 正在运行 → 文件模式只查 Everything（全盘，内置索引不扫、不使用）；
-;   - 没有 Everything → 只用内置索引，范围 = 桌面（本段 Folders）+ 开始菜单应用（复用应用索引）。
+;   - 没有 Everything → 只用内置索引，范围 = 桌面 + 开始菜单应用（复用应用索引）。
+; 为什么不再让用户配：这几个值没有「用户能比默认更好的判断」——范围只差几万条噪音，
+;   深度和上限是防扫爆的保护值，刷新间隔是缓存新鲜度。放出去只会变成「改坏了不知道找谁」的旋钮。
 ; 设计取舍：
-;   - 内置默认只扫桌面：开始菜单已由启动器索引覆盖，文档/下载对「启动器找文件」收益低、条目却多；
-;   - Folders 支持 %USERPROFILE% 这类环境变量，要加目录直接改配置，不用写死绝对路径；
+;   - 内置只扫桌面：应用本身已由启动器索引覆盖（任务栏/桌面/开始菜单），文件搜的是「桌面上没做快捷方式的东西」；
 ;   - Depth 0 = 不限层数（受 MaxEntries 约束，防止整盘扫成几十万条拖慢启动）；
 ;   - MaxResults 是结果条数上限（ListView 可视 8 行，其余靠滚动，别取太大）。
 ; ==================================================================
@@ -139,12 +140,12 @@ FILE_SEARCH_DEPTH_DEFAULT        := 3
 FILE_SEARCH_MAX_ENTRIES_DEFAULT  := 20000
 FILE_SEARCH_REFRESH_MINUTES_DEFAULT := 60
 FILE_SEARCH_MAX_RESULTS_DEFAULT  := 30
-FileSearchFolders       := IniReadText(CONFIG_FILE, "FileSearch", "Folders", FILE_SEARCH_FOLDERS_DEFAULT)   ; 索引范围（; 分隔，支持 %VAR%）
-FileSearchDepth         := Max(0, IniReadInt(CONFIG_FILE, "FileSearch", "Depth", FILE_SEARCH_DEPTH_DEFAULT))  ; 目录层数（0=不限）
-FileSearchMaxEntries    := Max(100, IniReadInt(CONFIG_FILE, "FileSearch", "MaxEntries", FILE_SEARCH_MAX_ENTRIES_DEFAULT))  ; 条目上限
-FileSearchRefreshMinutes := Max(1, IniReadInt(CONFIG_FILE, "FileSearch", "RefreshMinutes", FILE_SEARCH_REFRESH_MINUTES_DEFAULT))  ; 缓存有效期（分钟）
-FileSearchUseEverything := IniReadText(CONFIG_FILE, "FileSearch", "UseEverything", 1) = "1"                ; 优先用 Everything（不可用时自动降级）
-FileSearchMaxResults    := Max(1, Min(200, IniReadInt(CONFIG_FILE, "FileSearch", "MaxResults", FILE_SEARCH_MAX_RESULTS_DEFAULT)))  ; 结果条数上限
+FileSearchFolders       := FILE_SEARCH_FOLDERS_DEFAULT      ; 索引范围（; 分隔，支持 %VAR%）
+FileSearchDepth         := FILE_SEARCH_DEPTH_DEFAULT        ; 目录层数（0=不限）
+FileSearchMaxEntries    := FILE_SEARCH_MAX_ENTRIES_DEFAULT  ; 条目上限
+FileSearchRefreshMinutes := FILE_SEARCH_REFRESH_MINUTES_DEFAULT  ; 缓存有效期（分钟）
+FileSearchUseEverything := true                             ; 优先用 Everything（不可用时自动降级）
+FileSearchMaxResults    := FILE_SEARCH_MAX_RESULTS_DEFAULT  ; 结果条数上限
 ; ==================================================================
 ; 剪贴板列表参数（条数上限在设置页可调；其余硬编码）
 ; ==================================================================
@@ -533,13 +534,6 @@ if !FileExist(CONFIG_FILE) {
         IniWrite 1, CONFIG_FILE, "Features", "FileSearchEnabled"
         IniWrite CLIP_LIMIT_DEFAULT, CONFIG_FILE, "Clipboard", "Limit"
         IniWrite CLIP_KEEP_DAYS_DEFAULT, CONFIG_FILE, "Clipboard", "KeepDays"
-        ; 文件搜索参数（完整写出默认值，方便用户照着注释手改）
-        IniWrite FILE_SEARCH_FOLDERS_DEFAULT, CONFIG_FILE, "FileSearch", "Folders"
-        IniWrite FILE_SEARCH_DEPTH_DEFAULT, CONFIG_FILE, "FileSearch", "Depth"
-        IniWrite FILE_SEARCH_MAX_ENTRIES_DEFAULT, CONFIG_FILE, "FileSearch", "MaxEntries"
-        IniWrite FILE_SEARCH_REFRESH_MINUTES_DEFAULT, CONFIG_FILE, "FileSearch", "RefreshMinutes"
-        IniWrite 1, CONFIG_FILE, "FileSearch", "UseEverything"
-        IniWrite FILE_SEARCH_MAX_RESULTS_DEFAULT, CONFIG_FILE, "FileSearch", "MaxResults"
     } catch as configErr {
         ; 变量名刻意不用 err：顶层（自动执行段）赋值会创建全局 err，
         ; 使各处函数内 `catch as err` 被 #Warn LocalSameAsGlobal 判为「局部与全局同名」而刷告警
@@ -551,4 +545,11 @@ if !FileExist(CONFIG_FILE) {
 ; 只在发现遗留键时删除，避免每次启动都改写 config.ini；段头保留，供以后新增截图配置。
 if FileExist(CONFIG_FILE) && IniReadText(CONFIG_FILE, "Screenshot", "FreezeScreen", "") != ""
     try IniDelete CONFIG_FILE, "Screenshot", "FreezeScreen"
+
+; 文件搜索参数改为内置常量（见上方），旧版写进 [FileSearch] 的键一律清掉：
+; 留着会让「手改 ini 却不生效」变成新的困惑源
+for legacyFileSearchKey in ["Folders", "Depth", "MaxEntries", "RefreshMinutes", "UseEverything", "MaxResults"] {
+    if IniReadText(CONFIG_FILE, "FileSearch", legacyFileSearchKey, "`0") != "`0"
+        try IniDelete CONFIG_FILE, "FileSearch", legacyFileSearchKey
+}
 ; ==================================================================

@@ -39,7 +39,7 @@ ReadRBTime(hourEdit, minEdit) {
 ; 别名映射（控件 → 本地值）：
 ;   cbIndicator/cbPaste/cbScreenshot/cbStartup/cbSplash/cbDesktopShortcut/cbAutoUpdate/cbAutoReset 开关
 ;   cbLauncher 启动器开关
-;   editPasteKey/editShotKey/editLauncherKey 快捷键文本框（AHK 原生格式，如 ^v / F1 / ^+Space）
+;   hkPaste/hkShot/hkLauncher 快捷键录制框（值用 HotkeyBoxValue 取 AHK 原生串，如 ^v / F1 / ^+Space）
 ;   rbCheck 回收站开关；editKeepDays 保留天数；editTimeHour/editTimeMin 每日清空时刻（时/分）
 ;   ddlReset 空闲复位档位；editClipLimit 剪贴板条数；ddlClipKeep 剪贴板保留时间档位
 SaveSettings(GuiObj, c) {
@@ -54,9 +54,9 @@ SaveSettings(GuiObj, c) {
     AutoUpdateOn := c.cbAutoUpdate.Value
     LauncherOn := c.cbLauncher.Value
     FileSearchOn := c.cbFileSearch.Value
-    editPasteKey := c.editPasteKey
-    editShotKey := c.editShotKey
-    editLauncherKey := c.editLauncherKey
+    pasteKey := HotkeyBoxValue(c.hkPaste)      ; 录制框内部存 AHK 原生串，框内文字只是可读写法
+    shotKey := HotkeyBoxValue(c.hkShot)
+    launcherKey := HotkeyBoxValue(c.hkLauncher)
     rbOn := c.rbCheck.Value
     editKeepDays := c.editKeepDays
     editTimeHour := c.editTimeHour
@@ -65,16 +65,24 @@ SaveSettings(GuiObj, c) {
     ddlReset := c.ddlReset
     editClipLimit := c.editClipLimit
     ddlClipKeep := c.ddlClipKeep
-    ; 快捷键冲突校验（非法 / CapsLock / 互相重复均在此拦截）
+    ; 快捷键冲突校验（空值 / 非法 / CapsLock / 互相重复均在此拦截）
     ; ⚠️ 校验集合按开关动态拼：启动器关闭时不注册它的热键，也不该拿它去和别的键判重 ——
     ;    否则「关掉启动器 → 把截图改成 ^+Space → 保存」会被拦（提示和启动器冲突），
-    ;    而那时快捷键输入框已置灰，用户没法就地改，只能先重新打开开关。
+    ;    而那时快捷键框已置灰，用户没法就地改，只能先重新打开开关。
     ;    剩余两项恒 ≥2，满足 ValidateHotkeySet 的参数要求。
-    keys := [editPasteKey.Value, editShotKey.Value]
+    keys := [pasteKey, shotKey]
     labels := ["剪贴板列表", "区域截图"]
     if LauncherOn {
-        keys.Push(editLauncherKey.Value)
+        keys.Push(launcherKey)
         labels.Push("应用启动器")
+    }
+    ; 空键位（录制框里按退格清除）单独提示：注册链路要求有一个可用的串，
+    ; 让它带着空串重启只会静默不注册，用户看不到任何反馈
+    for i, key in keys {
+        if (key = "") {
+            MsgBox "「" labels[i] "」还没有快捷键，请点击键位录制，或点「恢复默认」。", "设置", "IconX"
+            return
+        }
     }
     err := ValidateHotkeySet(keys, labels)
     if err != "" {
@@ -139,9 +147,9 @@ SaveSettings(GuiObj, c) {
         ; 剪贴板保留时间写回（重启后由 Config.ahk 读取并归一化到合法档位）
         IniWrite clipKeepDaysVal, CONFIG_FILE, "Clipboard", "KeepDays"
         ; 快捷键配置写回（重启后由 Hotkeys.ahk 读取并动态注册）
-        IniWrite editPasteKey.Value, CONFIG_FILE, "Hotkeys", "ClipList"
-        IniWrite editShotKey.Value, CONFIG_FILE, "Hotkeys", "Screenshot"
-        IniWrite editLauncherKey.Value, CONFIG_FILE, "Hotkeys", "Launcher"
+        IniWrite pasteKey, CONFIG_FILE, "Hotkeys", "ClipList"
+        IniWrite shotKey, CONFIG_FILE, "Hotkeys", "Screenshot"
+        IniWrite launcherKey, CONFIG_FILE, "Hotkeys", "Launcher"
         ; 同步开机启动快捷方式（config.ini 状态与系统启动项保持一致）
         SetStartup(StartupOn)
         ; 同步桌面快捷方式（config.ini 状态与桌面快捷方式保持一致）

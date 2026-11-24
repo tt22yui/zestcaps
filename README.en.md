@@ -102,12 +102,12 @@ The CapsLock-based input method switching on macOS has always been a great exper
 
 ### 11. App Launcher (Ctrl+Shift+Space, can be turned off in settings)
 
-- Press `Ctrl+Shift+Space` to open an input box; typing a name fuzzy-matches Start Menu shortcuts, `[LauncherApps]` manual entries and Microsoft Store (UWP) apps from the Start Menu (so "Terminal", "Calculator", "Settings" are found too). Word initials work as well, e.g. `vsc`; `↑↓` to select, `Enter` to run, `Esc` to close, and a leading `>` runs a command directly
+- Press `Ctrl+Shift+Space` to open an input box; typing a name fuzzy-matches shortcuts from **four places** — taskbar pins, Desktop (user + public), Quick Launch and the Start Menu — plus `[LauncherApps]` manual entries and Microsoft Store (UWP) apps (so "Terminal", "Calculator", "Settings" are found too). Word initials work as well, e.g. `vsc`. A shortcut present in several places is listed once, with priority **taskbar > Desktop > Quick Launch > Start Menu**: pinning it or placing it on the Desktop says more about how often you use it than an installer dropping a link into the Start Menu
 - **Pinyin**: Chinese apps can be found without switching to a Chinese IME — either by pinyin initials (`wx` → 微信) or by full pinyin (`weixin`). Mixed names work too (`Axure 原型` → `ayx` / `axureyuanxing`). Purely English apps keep exactly the same results and ordering as before
 - **Recently used**: with an empty query the launcher lists the 8 most recently used apps, weighted by use count plus recency (extra points for the last 3 / 14 days), so frequently used apps move up within the same match tier. Records live in `Data\launcher_usage.ini` and store only names and counts — never any typed input
 - **Icons and dark theme**: every app shows its own icon (taken from the shortcut target; text only when unavailable); the UI follows the system light/dark setting, and in dark mode the window, list and input box all turn dark (the list selection bar may stay system blue on Windows 10)
 - **Status line**: the bottom-left shows the selected row's "source · path" (source is Start Menu / Manual / UWP / Command, the path is truncated by pixel width), the bottom-right always shows `↑↓ 选择 · Enter 运行 · Esc 关闭`; when a query matches nothing the left side shows "没有匹配项", and on the very first open (no history yet, empty query) it shows "输入应用名开始搜索，用过的应用会出现在这里"
-- The on/off switch and the hotkey live on the "Launcher" tab of the settings window: turning "启用应用启动器" off **stops registering the hotkey** (the hotkey field is greyed out at the same time); if another program owns the key it is simply not registered and the failing key is written to the log. The hotkey uses AHK-native format and takes effect after a restart
+- The on/off switch and the hotkey both live on the "Launcher" page of the settings window (click the key field and press the combination to record): turning "启用应用启动器" off **stops registering the hotkey** (the key field is greyed out); if another program owns the key it is simply not registered and the failing key is written to the log
 - Extra entries can be added under `[LauncherApps]` in `config.ini`: `name=program path / full command line / URL`
 - **File search**: start the query with `'` to search files (`'report` searches for "report"); a lone `'` just shows the hint.
   Pressing `Space` on an empty input also enters file mode (that space is swallowed). In file mode `↑↓` selects,
@@ -120,12 +120,10 @@ The CapsLock-based input method switching on macOS has always been a great exper
   launcher then falls back to the built-in index and does not retry for 60 seconds (one "Everything 查询失败…"
   line is written to the log)
 - The built-in index scans in the background (time-sliced, paused while the launcher window is open) and caches
-  results in `Data\launcher_files.txt`; the cache is rebuilt in the background only after `RefreshMinutes`
-  (default 60) minutes
-- The file-search switch is "启用文件搜索" on the "Launcher" tab of the settings window; range and depth live in the
-  `[FileSearch]` section of `config.ini` (`Folders` defaults to Desktop only, separated by `;`, supports
-  `%USERPROFILE%`, `Depth` defaults to 3 with `0` = unlimited, `MaxEntries` defaults to 20000, `RefreshMinutes`
-  defaults to 60, `UseEverything` defaults to 1, `MaxResults` defaults to 30)
+  results in `Data\launcher_files.txt`; the cache is rebuilt in the background once an hour
+- The file-search switch is "启用文件搜索" on the "Launcher" page of the settings window; range and depth are built-in
+  constants (Desktop, 3 levels, 20 000 entries) and are **no longer exposed in `config.ini`** — those numbers leave no
+  room for a user to choose better, and an editable knob only turns into "I changed it and it stopped working"
 - The Microsoft Store (UWP) app list is produced by `scripts\list-start-apps.ps1` (`Get-StartApps`) and cached in `Data\launcher_uwp.txt`; only entries `shell:AppsFolder` can really launch are kept (AUMIDs and `Microsoft.AutoGenerated.*`) — `Get-StartApps` also returns plain Start Menu programs and URLs whose "AppID" is a path or URL, and those cannot be launched that way while already being covered by `.lnk`. The cache is refreshed in the background only when missing or older than 7 days (never blocking the open), so **newly installed apps** appear after a cache refresh or after deleting that file
 
 ## Input Method Detection Principle
@@ -195,7 +193,7 @@ src\
 │   ├── Pinyin.ahk      Pinyin support (char → syllable lookup, full-pinyin / initials derivation; lazy build, unit-tested)
 │   ├── PinyinData.ahk  Pinyin data (6763 common GB2312 chars grouped by syllable; generated by scripts\gen-pinyin-data.ps1)
 │   ├── Match.ahk       Name scoring and top-N selection (pure functions; text tiers + pinyin tiers + recency weighting)
-│   ├── Index.ahk       Index: Start Menu .lnk + [LauncherApps] manual entries + UWP cache & background refresh
+│   ├── Index.ahk       Index: taskbar / Desktop / Quick Launch / Start Menu .lnk + [LauncherApps] + UWP cache
 │   ├── FileIndex.ahk   File index: time-sliced stack scan + cache (Data\launcher_files.txt) + file-name scoring
 │   ├── FileSearch.ahk  File search: Everything IPC (official protocol) / fallback / hit narrowing
 │   └── Usage.ahk       Recently-used (frecency) storage and bonus scoring (pure functions, unit-tested)
@@ -205,7 +203,8 @@ src\
 │   └── Hotkeys.ahk     Configurable hotkeys (read/register/validate, stored in [Hotkeys])
 ├── Settings\
 │   ├── Settings.ahk    Settings window entry (includes the submodules below; restart/close helpers)
-│   ├── Window.ahk      Window skeleton and tab builders
+│   ├── Window.ahk      Window skeleton (left nav + seven pages) and page builders
+│   ├── HotkeyBox.ahk   Hotkey recorder (click to record, Esc cancels, own hotkeys suspended while recording)
 │   ├── Save.ahk        Save + validation, time/seconds parsing
 │   └── Update.ahk      "Check for Updates / Download and update" button flow
 ├── Updater\
@@ -262,11 +261,10 @@ test\                   Tests: Yunit unit tests / GUI regression / load smoke / 
     - `[Indicator]`: `IndicatorEnabled`
     - `[Features]`: `ClipboardListEnabled`, `ScreenshotEnabled`, `SplashEnabled`, `StartupEnabled`, `DesktopShortcutEnabled`, `RecycleBinEnabled`, `AutoUpdateEnabled`, `AutoResetEnglishEnabled`, `LauncherEnabled` (app launcher, **defaults to 1**; when off the hotkey is not registered), `FileSearchEnabled` (file search inside the launcher, **defaults to 1**; only affects the `'` prefix)
     - `[LauncherApps]`: manual launcher entries, one `name=target` per line (target may be a program path, a full command line or a URL; lines starting with `;` / `#` are comments)
-    - `[FileSearch]`: `Folders` (index range, Desktop only by default, separated by `;`, supports `%USERPROFILE%`-style variables), `Depth` (directory levels, default 3, `0` = unlimited), `MaxEntries` (entry cap, default 20000), `RefreshMinutes` (cache lifetime, default 60), `UseEverything` (prefer Everything, default 1), `MaxResults` (result cap, default 30)
     - `[Clipboard]`: `Limit` (clipboard history item limit, 10–500, applies to regular history only), `KeepDays` (retention time, `0` = unlimited, cleans regular history only)
     - `[RecycleBin]`: `KeepDays` (retention days), `Time` (daily execution time `HH:mm`)
     - `[AutoReset]`: `IdleSeconds` (idle-reset seconds; only the 10/30/60-minute tiers 600/1800/3600 are accepted, and other values are normalized to the nearest tier)
-  - Configurable hotkeys (`[Hotkeys]` section: `ClipList`, `Screenshot`, `Launcher`), fill in AHK-native format directly in the settings window's hotkey text boxes (e.g. `^v`, `F1`, `^+Space`); effective after save & restart
+  - Configurable hotkeys (`[Hotkeys]` section: `ClipList`, `Screenshot`, `Launcher`, stored in AHK-native format such as `^v`, `F1`, `^+Space`): click a key field on the feature's own page (Clipboard / Screenshot / Launcher) and press the combination to record it (Esc cancels, Backspace clears, reset to the default is one click away); effective after save & restart
 - `src\Config\Config.ahk`: remaining hardcoded parameters
   - Menu text (`MENU_TITLE`, `MENU_SETTINGS`, `MENU_RESTART`, `MENU_EXIT`)
   - Indicator text/colors/size/offset/font (`IND_*`)
@@ -285,7 +283,7 @@ Restart the script after modifying.
 1. Install [AutoHotkey v2.0](https://www.autohotkey.com/) or later
 2. Clone or download this repository
 3. Double-click `Main.ahk` in the repository root to run
-4. Right-click the tray icon → "Settings..." or control any feature toggle and hotkey in the settings window
+4. Right-click the tray icon → "Settings...": use the left nav to switch between seven pages; each feature's toggle and its own hotkey share a page
 
 ## Testing
 

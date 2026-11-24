@@ -55,8 +55,8 @@ LAUNCHER_FILE_NARROW_MIN       := 3     ; 命中缩小的最短上次查询长�
 LAUNCHER_FILE_NARROW_MAX       := 400   ; 命中集最多记多少条（防内存失控）
 
 ; ----- 状态（初始化必须早于任何顶层调用）-----
-LauncherFileMaxResults        := FileSearchMaxResults      ; 文件模式结果条数上限（config.ini [FileSearch] MaxResults）
-LauncherEverythingEnabled     := FileSearchUseEverything   ; 是否尝试 Everything（config.ini [FileSearch] UseEverything）
+LauncherFileMaxResults        := FileSearchMaxResults      ; 文件模式结果条数上限（Config.ahk 的 FILE_SEARCH_MAX_RESULTS_DEFAULT）
+LauncherEverythingEnabled     := FileSearchUseEverything   ; 是否尝试 Everything（Config.ahk 的 FileSearchUseEverything）
 LauncherEverythingProbed      := false
 LauncherEverythingAvailable   := false
 LauncherEverythingVersion     := ""

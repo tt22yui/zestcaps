@@ -42,6 +42,7 @@ tests := [
     "Screenshot\test_pin_resize.ahk",
     ; 设置窗口
     "Settings\test_settings_gui.ahk",
+    "Settings\test_settings_recording.ahk",        ; 录制快捷键不触发已注册热键（含录完那一刻）
     ; 应用启动器浮窗（图标 / 主题底色 / 状态行 / Esc）
     "Launcher\test_launcher_gui.ahk",
     ; 剪贴板历史列表浮窗

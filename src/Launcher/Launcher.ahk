@@ -542,7 +542,8 @@ LauncherIconIndex(item) {
         return LauncherIconCache[cacheKey]
     index := 0
     try {
-        if (item.kind = "app") {
+        if LauncherKindIsApp(item.kind) {
+            ; 开始菜单 / 任务栏 / 桌面 / 快速启动 都是 .lnk：先直接取，取不到再解析目标
             index := IL_Add(LauncherIcons, item.path)
             if !index
                 index := LauncherIconIndexFromLink(item.path)
@@ -1025,6 +1026,12 @@ LauncherHintText(kind) {
 
 LauncherSourceLabel(kind) {
     switch kind {
+        case "taskbar":
+            return "任务栏"
+        case "desktop":
+            return "桌面"
+        case "quicklaunch":
+            return "快速启动"
         case "app":
             return "开始菜单"
         case "manual":
@@ -1069,7 +1076,8 @@ LauncherRun() {
         SetTimer(() => ToolTip(), -3000)
     }
     ; 最近使用只收「应用」：文件、命令、网页搜索都不算（见 Usage.ahk 的 frecency）
-    if succeeded && (kind = "app" || kind = "uwp")
+    ; 任务栏 / 桌面 / 快速启动 的快捷方式同样是应用，一并计入，否则常驻项永远排在后面
+    if succeeded && (LauncherKindIsApp(kind) || kind = "uwp")
         LauncherUsageRecord(item["name"])
 }
 

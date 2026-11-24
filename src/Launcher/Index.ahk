@@ -1,9 +1,13 @@
 ; ==================================================================
 ; 启动器 —— 索引构建
-; 来源（三类）：
-;   1) 用户 / 公共开始菜单里的 *.lnk（递归；按显示名去重，当前用户目录优先）
-;   2) config.ini [LauncherApps] 手写项：名称=目标（exe 路径 / 整条命令行 / 网址）
-;   3) AppsFolder 里的应用（UWP / 应用商店应用）—— 读缓存 Data\launcher_uwp.txt
+; 来源（按去重优先级排列，见 LauncherAppSourceRoots）：
+;   1) 任务栏固定项：Quick Launch\User Pinned\TaskBar 里的 *.lnk
+;   2) 桌面（用户 + 公共）里的 *.lnk
+;   3) Quick Launch 根目录（老式快速启动栏）
+;   4) 用户 / 公共开始菜单里的 *.lnk（递归）
+;   5) config.ini [LauncherApps] 手写项：名称=目标（exe 路径 / 整条命令行 / 网址）
+;   6) AppsFolder 里的应用（UWP / 应用商店应用）—— 读缓存 Data\launcher_uwp.txt
+; 同名快捷方式只留先扫到的：任务栏/桌面是用户刻意摆放的，比安装器写进开始菜单的更可信。
 ; 设计取舍：
 ;   - 不解析 .lnk：Run 走 ShellExecute，直接把 .lnk 路径丢给它即可，省掉 COM 解析
 ;     （只有「取图标」才需要解析出 TargetPath，见 Launcher.ahk 的 LauncherIconIndex）
@@ -316,12 +320,14 @@ LauncherIsNoise(name) {
     return RegExMatch(name, "(?i)^(uninstall|卸载|readme|read me|help|帮助|website|官网)")
 }
 
-; 扫描单个根目录下所有 .lnk 并追加到 out
-; seen 按小写显示名去重：同一程序在用户 / 公共开始菜单各有一份时只留先扫到的那个
-LauncherScanShortcuts(root, &out, seen) {
+; 扫描单个根目录下的 .lnk 并追加到 out
+; seen 按小写显示名去重：**先扫到的赢** —— 调用顺序即来源优先级
+; kind：这条来自哪儿（taskbar / desktop / quicklaunch / app），用于来源徽章与运行分支
+; recurse：任务栏固定项、开始菜单需要递归；Quick Launch 根目录不递归（它下面还有 User Pinned，扫了是重复）
+LauncherScanShortcuts(root, &out, seen, kind := "app", recurse := true) {
     if !DirExist(root)
         return
-    Loop Files, root "\*.lnk", "R" {
+    Loop Files, root "\*.lnk", (recurse ? "R" : "F") {
         SplitPath(A_LoopFileFullPath, , , , &base)
         name := LauncherLinkName(base)
         if name = "" || LauncherIsNoise(name)
@@ -330,7 +336,7 @@ LauncherScanShortcuts(root, &out, seen) {
         if seen.Has(key)
             continue
         seen[key] := true
-        item := {name: name, path: A_LoopFileFullPath, kind: "app"}
+        item := {name: name, path: A_LoopFileFullPath, kind: kind}
         item.key := key
         item.initials := LauncherInitials(name)
         LauncherApplyPinyin(item)
@@ -389,10 +395,35 @@ LauncherMergeUwp(&out, seen) {
     }
 }
 
-; 建索引：当前用户开始菜单 → 公共开始菜单 → 手写项 → UWP
-; 两个 Programs 目录的 mtime 签名（"时间戳|时间戳"）：目录里「直接」增删 .lnk 会改它
+; 应用来源表 —— **顺序即去重优先级**：同名快捷方式只保留先扫到的那一个。
+; 排序依据是用户意图强度：钉到任务栏 / 放到桌面 = 「我天天用」；开始菜单是安装器顺手放的，最弱；
+; 手写项（[LauncherApps]）排最后，同名时不覆盖已有项（它只用来补充索引里没有的东西）。
+LauncherAppSourceRoots() {
+    return [
+        {root: A_AppData "\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar", kind: "taskbar", recurse: true},
+        {root: A_Desktop, kind: "desktop", recurse: true},
+        {root: A_DesktopCommon, kind: "desktop", recurse: true},
+        {root: A_AppData "\Microsoft\Internet Explorer\Quick Launch", kind: "quicklaunch", recurse: false},
+        {root: A_StartMenu, kind: "app", recurse: true},
+        {root: A_StartMenuCommon, kind: "app", recurse: true}
+    ]
+}
+
+; 这些 kind 都是「指向某个 .lnk 的应用」：图标要解析目标、运行走 ShellExecute、计入最近使用
+LauncherKindIsApp(kind) {
+    return (kind = "app" || kind = "taskbar" || kind = "desktop" || kind = "quicklaunch")
+}
+
+; 索引签名：各来源目录的 mtime 拼一起，任一目录里「直接」增删 .lnk 都会让它变
+; （开始菜单的子目录改动不改父目录 mtime，另有 TTL 兜底）
 LauncherIndexSignature() {
     sig := ""
+    for src in LauncherAppSourceRoots() {
+        stamp := ""
+        try stamp := FileGetTime(src.root, "M")
+        sig .= stamp "|"
+    }
+    ; Programs 子目录单独再看一眼：装在子目录里的程序改了不会动开始菜单根目录
     for root in [A_StartMenu "\Programs", A_StartMenuCommon "\Programs"] {
         stamp := ""
         try stamp := FileGetTime(root, "M")
@@ -430,8 +461,9 @@ LauncherBuildIndex() {
     global LauncherIndexStamp, LauncherIndexBuiltAt
     items := []
     seen := Map()
-    LauncherScanShortcuts(A_StartMenu, &items, seen)
-    LauncherScanShortcuts(A_StartMenuCommon, &items, seen)
+    ; 顺序 = 优先级：任务栏固定 > 桌面 > Quick Launch > 开始菜单（详见 LauncherAppSourceRoots）
+    for src in LauncherAppSourceRoots()
+        LauncherScanShortcuts(src.root, &items, seen, src.kind, src.recurse)
     LauncherLoadManual(&items, seen)
     LauncherMergeUwp(&items, seen)
     ; 记录构建时刻与目录签名：打开启动器时据此判断要不要重建（新装软件不重启也能搜到）

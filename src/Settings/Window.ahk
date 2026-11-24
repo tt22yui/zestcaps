@@ -1,13 +1,70 @@
 ; ==================================================================
 ; Settings 子模块：设置窗口构建
-; 由 Settings.ahk #Include。OpenSettings 负责窗口/页签骨架与底部按钮，
-; 各页签控件由 _SettingsBuild<页签> 构建器加入，控件引用收集到 c（供保存按钮回调）。
+; 由 Settings.ahk #Include。OpenSettings 负责窗口/左侧导航/底部按钮，
+; 各页控件由 _SettingsBuild<页> 构建器加入，控件引用收集到 c（供保存按钮回调）。
+;
+; 为什么从 Tab3 页签改成左侧竖排导航：7 个页签在 390px 宽下已经要压到 8pt 才塞得下，
+; 竖排导航一行一个，页数增长只是往下排，不会挤。
+; 快捷键**跟着功能走**：每个功能页里「开关 + 快捷键」成对出现，不再单开一页——
+; 用户改某个功能的键时不用先想「它在哪一页」。跨页冲突由 _HotkeyConflict 统一判定。
+; 做法：不用 Tab 控件管理页面，各页控件建好后由 _SettingsShowPage 统一显隐——
+;   页签控件会禁用非活动页的控件（读回来 Enabled 恒为 0），显隐法没有这个副作用。
+;
+; 坐标约定：各页构建器仍按老的「页内坐标」写（x28 起、宽 332），
+; SettingsPage 包装对象在 Add 时统一右移 SETTINGS_PAGE_DX，避免逐行改坐标。
 ; ==================================================================
+
+SETTINGS_PAGE_NAMES := ["通用", "指示器", "剪贴板", "截图", "回收站", "启动器", "关于"]
+SETTINGS_PAGE_DX := 118        ; 页内坐标整体右移量（留出左侧 120px 导航栏）
+global SETTINGS_CTRLS := ""    ; 最近一次打开窗口的控件集合（供 GUI 回归测试直接操作，正式流程不读）
+
+; 页面包装：给 Add 出来的控件统一右移，并记住本页所有控件（供显隐切换）
+class SettingsPage {
+    __New(gui, dx) {
+        this.Gui := gui
+        this.DX := dx
+        this.Controls := []
+    }
+
+    Add(type, options, text := "") {
+        ctrl := this.Gui.Add(type, _SettingsOffsetX(options, this.DX), text)
+        this.Controls.Push(ctrl)
+        return ctrl
+    }
+
+    ; 构建器里的加粗小标题仍按 gui.SetFont(...) 写，这里转发给底层 Gui
+    SetFont(options, fontName := "") {
+        if (fontName = "")
+            this.Gui.SetFont(options)
+        else
+            this.Gui.SetFont(options, fontName)
+    }
+}
+
+; 只处理开头的 "xNNN"（各页构建器的选项串都以绝对 x 开头）。
+; UpDown 之类没有 x 的选项原样返回——它靠紧跟上一个 Edit 自动对齐，Edit 移了它跟着移。
+_SettingsOffsetX(options, dx) {
+    if RegExMatch(options, "i)^x(-?\d+)(?=\s|$)", &m)
+        options := "x" (Integer(m[1]) + dx) SubStr(options, m.Len + 1)
+    return options
+}
+
+; 页面显隐：只显示第 index 页的控件
+_SettingsShowPage(c, index) {
+    for i, page in c.pages {
+        show := (i = index)
+        for ctrl in page.Controls
+            ctrl.Visible := show
+    }
+    c.nav.Value := index
+}
 
 ; 打开设置窗口（托盘菜单调用；窗口已存在时仅前置显示）
 OpenSettings() {
     global MENU_TITLE
     global APP_VERSION
+    global SETTINGS_PAGE_NAMES, SETTINGS_PAGE_DX
+    global SETTINGS_CTRLS
 
     ; 窗口已打开时前置显示，避免重复创建
     if WinExist("设置 - " MENU_TITLE) {
@@ -17,43 +74,43 @@ OpenSettings() {
 
     settingsGui := Gui("+AlwaysOnTop", "设置 - " MENU_TITLE)
     settingsGui.OnEvent("Close", (*) => CloseSettings(settingsGui))
-    settingsGui.OnEvent("Escape", (*) => CloseSettings(settingsGui))
+    ; Esc：正在录制快捷键时先取消录制，不要顺手把窗口关掉
+    settingsGui.OnEvent("Escape", (*) => HotkeyBoxTakeEsc() ? 0 : CloseSettings(settingsGui))
     settingsGui.SetFont("s9", "Microsoft YaHei")
 
-    ; 页签分组：通用（启动相关）/ 指示器 / 剪贴板（粘贴）/ 截图（开关）/ 回收站 / 启动器 / 关于
-    ; 各功能模块开关归入各自页签，对应快捷键跟随所在页签，新增模块只需加页签
-    ; ⚠️ 页签条单独用 8pt：7 个页签在 9pt 下实测总宽 392px > 控件宽 360px，末尾的「关于」会被裁掉；
-    ;    8pt 实测 350px 可放下。页签内控件立刻恢复 9pt，正文观感不变。
-    settingsGui.SetFont("s8", "Microsoft YaHei")
-    tabCtl := settingsGui.Add("Tab3", "x14 y12 w360 h240", ["通用", "指示器", "剪贴板", "截图", "回收站", "启动器", "关于"])
-    settingsGui.SetFont("s9", "Microsoft YaHei")
+    ctrls := {}   ; 控件引用集合：各页构建器写入，底部「保存并重启」按钮回调读取
 
-    c := {}   ; 控件引用集合：各页签构建器写入，底部「保存并重启」按钮回调读取
-    _SettingsBuildGeneral(settingsGui, tabCtl, c)
-    _SettingsBuildIndicator(settingsGui, tabCtl, c)
-    _SettingsBuildClipboard(settingsGui, tabCtl, c)
-    _SettingsBuildScreenshot(settingsGui, tabCtl, c)
-    _SettingsBuildRecycleBin(settingsGui, tabCtl, c)
-    _SettingsBuildLauncher(settingsGui, tabCtl, c)
-    _SettingsBuildAbout(settingsGui, tabCtl, c)
+    ; ---- 左侧竖排导航（替代原 Tab3 页签）----
+    ctrls.nav := settingsGui.Add("ListBox", "x8 y12 w120 r11", SETTINGS_PAGE_NAMES)
+    ctrls.nav.OnEvent("Change", (*) => _SettingsShowPage(ctrls, ctrls.nav.Value))
 
-    ; ---- 页签外：底部按钮 ----
-    tabCtl.UseTab()    ; 回到页签外，底部按钮不受页签切换影响
-    btnSave := settingsGui.Add("Button", "x210 y264 w116 h28", "保存并重启")
-    btnSave.OnEvent("Click", (*) => SaveSettings(settingsGui, c))
-    btnCancel := settingsGui.Add("Button", "x326 y264 w56 h28", "取消")
+    ; ---- 各页内容：每页一个 SettingsPage 包装，控件记在 page.Controls ----
+    ctrls.pages := []
+    for build in [_SettingsBuildGeneral, _SettingsBuildIndicator, _SettingsBuildClipboard
+        , _SettingsBuildScreenshot, _SettingsBuildRecycleBin, _SettingsBuildLauncher
+        , _SettingsBuildAbout] {
+        page := SettingsPage(settingsGui, SETTINGS_PAGE_DX)
+        ctrls.pages.Push(page)
+        build.Call(page, ctrls)
+    }
+
+    ; ---- 底部按钮（不属于任何页，始终可见）----
+    btnSave := settingsGui.Add("Button", "x306 y264 w116 h28", "保存并重启")
+    btnSave.OnEvent("Click", (*) => SaveSettings(settingsGui, ctrls))
+    btnCancel := settingsGui.Add("Button", "x430 y264 w56 h28", "取消")
     btnCancel.OnEvent("Click", (*) => CloseSettings(settingsGui))
 
-    settingsGui.Show("w390 h300")
+    settingsGui.Show("w500 h300")
+    _SettingsShowPage(ctrls, 1)
+    SETTINGS_CTRLS := ctrls
     ; 沉浸式深色标题栏（Win11）：对齐应用暗色品牌，让窗口标题栏与暗色图标/工具栏同源；
     ; DWM 属性(20=DWMWA_USE_IMMERSIVE_DARK_MODE)在 Win10 或显卡不支持时静默失效，try 兜底不弹错
     try DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", settingsGui.Hwnd, "UInt", 20, "Int*", true, "UInt", 4)
 }
 
 ; ---- 通用页：启动相关设置 ----
-_SettingsBuildGeneral(gui, tabCtl, c) {
+_SettingsBuildGeneral(gui, c) {
     global StartupEnabled, SplashEnabled, DesktopShortcutEnabled
-    tabCtl.UseTab(1)
     gui.Add("GroupBox", "x28 y40 w332 h140", "启动选项")
     c.cbStartup := gui.Add("CheckBox", "x44 y64 w306", "开机自动启动")
     c.cbStartup.Value := StartupEnabled
@@ -63,34 +120,38 @@ _SettingsBuildGeneral(gui, tabCtl, c) {
     c.cbDesktopShortcut.Value := DesktopShortcutEnabled
 }
 
-; ---- 启动器页：开关 + 快捷键 + 文件搜索（开关关闭时快捷键输入框置灰）----
-_SettingsBuildLauncher(gui, tabCtl, c) {
-    global LauncherKey, LauncherEnabled, FileSearchEnabled
-    tabCtl.UseTab(6)
-    gui.Add("GroupBox", "x28 y40 w332 h196", "应用启动器")
+; ---- 启动器页：开关 + 快捷键 + 文件搜索 ----
+_SettingsBuildLauncher(gui, c) {
+    global LauncherEnabled, LauncherKey, LAUNCHER_KEY_DEFAULT, FileSearchEnabled
+    defaultKey := LAUNCHER_KEY_DEFAULT
+
+    gui.Add("GroupBox", "x28 y40 w332 h190", "应用启动器")
     c.cbLauncher := gui.Add("CheckBox", "x44 y62 w306", "启用应用启动器")
     c.cbLauncher.Value := LauncherEnabled
-    gui.Add("Text", "x44 y94 w64 h20", "快捷键")
-    ; 文本框直接填 AHK 原生格式（默认 ^+Space），保存后由 Hotkeys.ahk 重新注册
-    c.editLauncherKey := gui.Add("Edit", "x110 y90 w208 h22", LauncherKey)
-    gui.Add("Text", "x44 y122 w300 h18", "输入应用名运行；以 > 开头直接执行命令")
-    gui.Add("Text", "x44 y144 w300 h18", "AHK 原生格式（如 ^+Space），保存后重启生效")
+
+    c.hkLauncherStatus := gui.Add("Text", "x44 y116 w306 h14")
+    gui.Add("Text", "x44 y90 w64 h20", "快捷键")
+    c.hkLauncher := HotkeyBoxAdd(gui, "x110 y86 w150", LauncherKey
+        , (*) => _HotkeyChanged(c, c.hkLauncherStatus), c.hkLauncherStatus)
+    c.btnLauncherDefault := gui.Add("Button", "x266 y86 w72 h24", "恢复默认")
+    c.btnLauncherDefault.OnEvent("Click", (*) => _HotkeyReset(c.hkLauncher, defaultKey, c.hkLauncherStatus))
+    c.hkLauncher.Enabled := LauncherEnabled
+    c.cbLauncher.OnEvent("Click", (*) => _ToggleHotkeyBox(c.cbLauncher.Value, c.hkLauncher))
+
+    gui.Add("Text", "x44 y136 w306 h18", "输入应用名运行；以 > 开头直接执行命令")
     ; 文件搜索：独立开关（关闭只影响 ' 前缀，不影响启动器本身的搜索/运行）
-    c.cbFileSearch := gui.Add("CheckBox", "x44 y168 w306", "启用文件搜索")
+    c.cbFileSearch := gui.Add("CheckBox", "x44 y162 w306", "启用文件搜索")
     c.cbFileSearch.Value := FileSearchEnabled
-    ; 小字说明：文案较长（约 33 个汉字宽），给两行高度让它自然折行，避免被裁掉
-    gui.Add("Text", "x44 y190 w306 h34", "' 开头搜索文件；索引范围与深度在 config.ini 的 [FileSearch] 段")
-    ; 关闭时把快捷键输入框置灰：不注册热键，填了也不会生效（与指示器页的联动同款写法）
-    c.editLauncherKey.Enabled := LauncherEnabled
-    c.cbLauncher.OnEvent("Click", (*) => _ToggleLauncherEnabled(c.cbLauncher.Value, c.editLauncherKey))
+    ; 小字说明：不再把「去 config.ini 改哪个段」写进界面 —— 参数已内置，
+    ; 这里只说用户需要知道的那点行为（两种进入方式 + 有 Everything 就是全盘）
+    gui.Add("Text", "x44 y186 w306 h34", "' 开头或空输入按空格搜文件；装了 Everything 就查全盘")
 }
 
 ; ---- 指示器页 ----
-_SettingsBuildIndicator(gui, tabCtl, c) {
+_SettingsBuildIndicator(gui, c) {
     global IndicatorEnabled, AutoResetEnglishEnabled, AutoResetIdleSeconds
-    global AUTO_RESET_SECONDS_LABELS
-    tabCtl.UseTab(2)
-    gui.Add("GroupBox", "x28 y40 w332 h150", "功能开关")
+    global AUTO_RESET_SECONDS_LABELS, HOTKEY_RESERVED
+    gui.Add("GroupBox", "x28 y40 w332 h164", "功能开关")
     c.cbIndicator := gui.Add("CheckBox", "x44 y64 w306", "输入状态指示器")
     c.cbIndicator.Value := IndicatorEnabled
     ; 空闲自动复位到英文：依赖指示器提供中/英状态，指示器关闭时联动禁用
@@ -103,45 +164,120 @@ _SettingsBuildIndicator(gui, tabCtl, c) {
     c.cbAutoReset.Enabled := IndicatorEnabled
     c.ddlReset.Enabled := IndicatorEnabled
     c.cbIndicator.OnEvent("Click", (*) => _ToggleAutoResetEnabled(c.cbIndicator.Value, c.cbAutoReset, c.ddlReset))
+    ; CapsLock 是写死在 Boot.ahk 的固定热键：只在这里说明，不可改（原来在「快捷键」页单独列一行）
+    gui.Add("Text", "x44 y156 w306 h34", HOTKEY_RESERVED " 单击切换中/英（固定热键，不可修改）")
 }
 
-; ---- 剪贴板页：历史列表（开关 + 快捷键 + 保留条数 + 保留时间）----
-_SettingsBuildClipboard(gui, tabCtl, c) {
-    global ClipboardListEnabled, ClipListKey
+; ---- 剪贴板页：开关 + 快捷键 + 保留条数 / 保留时间 ----
+_SettingsBuildClipboard(gui, c) {
+    global ClipboardListEnabled, ClipListKey, CLIP_LIST_KEY_DEFAULT
     global CLIP_KEEP_DAYS_LABELS, ClipKeepDays
-    tabCtl.UseTab(3)
-    gui.Add("GroupBox", "x28 y40 w332 h136", "功能开关")
-    c.cbPaste := gui.Add("CheckBox", "x44 y62 w306", "剪贴板历史列表")
+    defaultKey := CLIP_LIST_KEY_DEFAULT
+
+    gui.Add("GroupBox", "x28 y40 w332 h168", "剪贴板历史")
+    c.cbPaste := gui.Add("CheckBox", "x44 y62 w306", "启用剪贴板历史列表")
     c.cbPaste.Value := ClipboardListEnabled
-    gui.Add("Text", "x44 y92 w64 h20", "快捷键")
-    c.editPasteKey := gui.Add("Edit", "x110 y88 w208 h22", ClipListKey)
+
+    ; 快捷键：状态行放在框下面，录制中/冲突都在这里出提示
+    c.hkPasteStatus := gui.Add("Text", "x44 y122 w306 h14")
+    gui.Add("Text", "x44 y96 w64 h20", "快捷键")
+    c.hkPaste := HotkeyBoxAdd(gui, "x110 y92 w150", ClipListKey
+        , (*) => _HotkeyChanged(c, c.hkPasteStatus), c.hkPasteStatus)
+    c.btnPasteDefault := gui.Add("Button", "x266 y92 w72 h24", "恢复默认")
+    c.btnPasteDefault.OnEvent("Click", (*) => _HotkeyReset(c.hkPaste, defaultKey, c.hkPasteStatus))
+    c.hkPaste.Enabled := ClipboardListEnabled
+    c.cbPaste.OnEvent("Click", (*) => _ToggleHotkeyBox(c.cbPaste.Value, c.hkPaste))
+
     ; 保留条数：可编辑下拉（常用档位可点选，也允许直接键入区间内任意值）
-    gui.Add("Text", "x44 y120 w64 h20", "保留条数")
-    c.editClipLimit := gui.Add("ComboBox", "x110 y116 w64", ["10", "30", "50", "100", "500"])
+    gui.Add("Text", "x44 y150 w64 h20", "保留条数")
+    c.editClipLimit := gui.Add("ComboBox", "x110 y146 w64", ["10", "30", "50", "100", "500"])
     c.editClipLimit.Text := Format("{}", ClipListLimit)
     ; 保留时间：固定 4 档下拉，回显当前档位（档位与标签见 Config.ahk 的 CLIP_KEEP_DAYS_OPTIONS/LABELS）
-    gui.Add("Text", "x44 y148 w64 h20", "保留时间")
-    c.ddlClipKeep := gui.Add("DropDownList", "x110 y144 w80", CLIP_KEEP_DAYS_LABELS)
+    gui.Add("Text", "x44 y178 w64 h20", "保留时间")
+    c.ddlClipKeep := gui.Add("DropDownList", "x110 y174 w80", CLIP_KEEP_DAYS_LABELS)
     c.ddlClipKeep.Value := ClipKeepDaysIndex(ClipKeepDays)
 }
 
-; ---- 截图页：区域截图（开关 + 跟随页签的快捷键文本框）----
-_SettingsBuildScreenshot(gui, tabCtl, c) {
-    global ScreenshotEnabled, ScreenshotKey
-    tabCtl.UseTab(4)
-    gui.Add("GroupBox", "x28 y40 w332 h84", "截图开关")
-    c.cbScreenshot := gui.Add("CheckBox", "x44 y62 w306", "区域截图")
+; ---- 截图页：区域截图（开关 + 快捷键）----
+_SettingsBuildScreenshot(gui, c) {
+    global ScreenshotEnabled, ScreenshotKey, SCREENSHOT_KEY_DEFAULT
+    defaultKey := SCREENSHOT_KEY_DEFAULT
+
+    gui.Add("GroupBox", "x28 y40 w332 h116", "区域截图")
+    c.cbScreenshot := gui.Add("CheckBox", "x44 y62 w306", "启用区域截图")
     c.cbScreenshot.Value := ScreenshotEnabled
-    gui.Add("Text", "x44 y92 w64 h20", "快捷键")
-    c.editShotKey := gui.Add("Edit", "x110 y88 w208 h22", ScreenshotKey)
+
+    c.hkShotStatus := gui.Add("Text", "x44 y122 w306 h14")
+    gui.Add("Text", "x44 y96 w64 h20", "快捷键")
+    c.hkShot := HotkeyBoxAdd(gui, "x110 y92 w150", ScreenshotKey
+        , (*) => _HotkeyChanged(c, c.hkShotStatus), c.hkShotStatus)
+    c.btnShotDefault := gui.Add("Button", "x266 y92 w72 h24", "恢复默认")
+    c.btnShotDefault.OnEvent("Click", (*) => _HotkeyReset(c.hkShot, defaultKey, c.hkShotStatus))
+    c.hkShot.Enabled := ScreenshotEnabled
+    c.cbScreenshot.OnEvent("Click", (*) => _ToggleHotkeyBox(c.cbScreenshot.Value, c.hkShot))
     ; 冻结画面为 Config.ahk 内置配置，设置页不展示开关或说明文字
+}
+
+; ---- 快捷键（跟着功能页走）：点击键位即录制 ----
+; 三个功能页各放一个录制框 + 一行 8pt 状态提示，共用下面这几个小工具。
+; 冲突可能跨页（剪贴板 / 截图 / 启动器各在一页），所以比较时把三处一起看。
+
+; 录制出新键位后：就地做一次跨页冲突检查，结果只落在刚编辑的那一行
+; 顺便清掉其他行的旧提示，避免冲突解除后别处还留着红字
+_HotkeyChanged(c, editedStatus) {
+    err := _HotkeyConflict(c)
+    for ctl in [c.hkPasteStatus, c.hkShotStatus, c.hkLauncherStatus] {
+        if (ctl.Hwnd = editedStatus.Hwnd)
+            _HotkeyStatus(ctl, err, err != "")
+        else
+            _HotkeyStatus(ctl, "")
+    }
+}
+
+; 三个可配置热键两两比对，返回第一条冲突提示（空串 = 无冲突）
+; 功能关闭的行不参与：那行本来就不注册热键，与 Save.ahk 的校验集合保持一致
+_HotkeyConflict(c) {
+    items := [
+        {Label: "剪贴板历史", Key: HotkeyBoxValue(c.hkPaste), On: c.cbPaste.Value},
+        {Label: "区域截图", Key: HotkeyBoxValue(c.hkShot), On: c.cbScreenshot.Value},
+        {Label: "应用启动器", Key: HotkeyBoxValue(c.hkLauncher), On: c.cbLauncher.Value}
+    ]
+    Loop items.Length {
+        i := A_Index
+        Loop items.Length {
+            j := A_Index
+            if (j <= i || !items[i].On || !items[j].On || items[i].Key = "" || items[j].Key = "")
+                continue
+            if (items[i].Key = items[j].Key)
+                return "与「" items[j].Label "」使用了相同的快捷键"
+        }
+    }
+    return ""
+}
+
+; 一行的小字状态（灰色中性 / 红色告警）
+_HotkeyStatus(ctl, text, isError := false) {
+    if !IsObject(ctl)
+        return
+    ctl.Value := text
+    try ctl.SetFont(isError ? "cC42B1C" : "c60646C")
+}
+
+; 复位一行为默认键
+_HotkeyReset(box, defaultValue, statusCtl) {
+    HotkeyBoxSet(box, defaultValue)
+    _HotkeyStatus(statusCtl, "已恢复默认：" HotkeyLabel(defaultValue))
+}
+
+; 功能开关关闭 → 该行键位置灰（不注册热键，填了也不会生效）
+_ToggleHotkeyBox(On, box) {
+    box.Enabled := On
 }
 
 ; ---- 回收站页：定时清空回收站（开关 + 保留天数 + 每日清空时刻）----
 ; 布局对齐其他页签：标签左缘 x44、输入框统一起点 x110，两行按同网格排列
-_SettingsBuildRecycleBin(gui, tabCtl, c) {
+_SettingsBuildRecycleBin(gui, c) {
     global RecycleBinEnabled, RBKeepDays, RBTime
-    tabCtl.UseTab(5)
     gui.Add("GroupBox", "x28 y40 w332 h150", "定时清空回收站")
     c.rbCheck := gui.Add("CheckBox", "x44 y62 w306", "自动清理回收站")
     c.rbCheck.Value := RecycleBinEnabled
@@ -154,7 +290,7 @@ _SettingsBuildRecycleBin(gui, tabCtl, c) {
     c.editKeepDays.Text := Format("{}", RBKeepDays)
     gui.Add("Text", "x44 y126 w64 h20", "执行时刻")
     ; 纯时间输入：时/分两个 Edit + UpDown 微调（Range 0-23 / 0-59），越界自动钳制；
-    ; 用原生 AHK 控件，天然受 Tab3 页签与布局管理，无日历、无日期、不串位
+    ; 用原生 AHK 控件，天然受页签与布局管理，无日历、无日期、不串位
     c.editTimeHour := gui.Add("Edit", "x110 y122 w40")
     c.uddTimeHour := gui.Add("UpDown", "Range0-23")
     gui.Add("Text", "x152 y126", ":")
@@ -168,9 +304,8 @@ _SettingsBuildRecycleBin(gui, tabCtl, c) {
 }
 
 ; ---- 关于页：版本信息 + 自动更新（精简文字，沿用 x28/x44 对齐网格）----
-_SettingsBuildAbout(gui, tabCtl, c) {
+_SettingsBuildAbout(gui, c) {
     global APP_VERSION, AutoUpdateEnabled
-    tabCtl.UseTab(7)
     ; 版本信息分组（一行精简）
     gui.Add("GroupBox", "x28 y40 w332 h64", "版本信息")
     gui.Add("Text", "x44 y62 w44 h20", "版本")
@@ -192,15 +327,11 @@ _SettingsBuildAbout(gui, tabCtl, c) {
     RefreshUpdateButton(c.btnUpdate)
     if A_IsCompiled && HasPendingUpdate()
         c.updStatus.Text := "发现新版本 v" PendingUpdateField("version") "，点按钮即可下载"
+    c.updProg.Visible := false                       ; 建页时的脉冲占位恢复隐藏
 }
 
 ; 指示器开关联动：关闭指示器时禁用「空闲自动复位到英文」相关控件（中/英状态检测不再运行）
 _ToggleAutoResetEnabled(On, cbAutoReset, ddlReset) {
     cbAutoReset.Enabled := On
     ddlReset.Enabled := On
-}
-
-; 启动器开关联动：关闭时禁用快捷键输入框（不注册热键，填了也不会生效）
-_ToggleLauncherEnabled(On, editLauncherKey) {
-    editLauncherKey.Enabled := On
 }

@@ -2,7 +2,7 @@
 ; 启动器 —— 内置文件索引（文件搜索的主引擎 / 兜底引擎）
 ; 为什么要有它：Everything 不是人人装、装了也可能 IPC 不可用（本机实测 1.4.1.1032 的
 ;   WM_COPYDATA QUERY2W 返回 FALSE），文件搜索必须有「不依赖第三方」的可靠实现。
-; 范围：config.ini [FileSearch] 的 Folders（; 分隔，支持 %USERPROFILE% 这类环境变量）
+; 范围：Config.ahk 的 FileSearchFolders（内置常量，; 分隔，支持 %USERPROFILE% 这类环境变量）
 ; 扫描：
 ;   - 栈式迭代，**不用递归**（递归深度不可控、且无法在中途让出线程）；
 ;   - 每 tick 最多约 15ms（SetTimer 周期 10ms），扫不完下个 tick 继续，绝不卡输入；
@@ -18,7 +18,7 @@
 ; 依赖：Config.ahk（FileSearch* 参数）、Match.ahk（LauncherInitials）、DebugLog.ahk
 ; ==================================================================
 
-; ----- 运行期参数（硬编码；用户可调项在 Config.ahk 的 [FileSearch]）-----
+; ----- 运行期参数（硬编码；范围等参数见 Config.ahk 的 FILE_SEARCH_* 常量）-----
 LAUNCHER_FILE_CACHE          := A_ScriptDir "\Data\launcher_files.txt"   ; 缓存文件
 LAUNCHER_FILE_TICK_MS        := 10    ; 扫描 tick 周期（毫秒）
 LAUNCHER_FILE_TICK_BUDGET_MS := 15    ; 单 tick 最多占用（毫秒）；SetTimer 实际节拍约 15.6ms
