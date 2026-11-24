@@ -23,6 +23,9 @@ src/Data/
 # 临时调试脚本与一次性探针（项目规则：永不提交，用完即删）
 tmp/
 
+# 设计稿与界面原型（HTML 原型 + 渲染效果图，本地留存不入库）
+docs/design/
+
 # 单测产物（CI 收集用，不入仓库）
 **/junit_unit_*.xml
 junit.xml
