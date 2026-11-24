@@ -81,6 +81,32 @@ alwaysApply: true
   总宽 392px > `w360`，末尾「关于」会被裁掉。正解是页签条单独用 8pt（实测 350px）或同步加宽窗口；
   改完后用 `TCM_GETITEMRECT(0x130A)` 读最后一项右边界核对，别只靠目测。
 
+- **加载期错误只认 `#ErrorStdOut`，`OnError` 兜不住 —— 单独运行的 `.ahk` 缺了它就是一颗「桌面弹模态框」的地雷**：用户桌面突然弹出标题为临时脚本名的 AHK 错误框（实测原文：`_tmp_focus_probe.ahk` / `Error: #Include file "src\Config\Config.ahk" cannot be opened.` / `Line: 4` / `The program will exit.`）。机理：`#Include` 找不到文件、`#Requires` 不满足、语法错都发生在**脚本开始执行之前**（加载期），此时 `OnError` 尚未注册、`GlobalError.ahk` 那套处理器完全没加载，AHK 只剩「弹模态框等人点」这一条路。**只有 `#ErrorStdOut` 这条加载期指令能把这些错误改写成 stderr**。反过来说，运行期异常由 `OnError` 负责 —— 两类错误两条防线，缺一条就会弹框。判据很实用：**`src/` 的产品代码早就被 `GlobalError.ahk` 接管、不弹框，所以只要弹出这种框，来源一定是「自己临时写的小 `.ahk`」**（测试脚本、`tmp/` 探针、沙箱脚本），不必去翻产品模块。
+  - **规则**：凡是要被**单独运行**的 `.ahk`（`test/**`、`tmp/**`、沙箱探针）**必须**带 `#ErrorStdOut`，与 `#Requires` / `#SingleInstance`（探针用 `Off`，其余脚本用 `Force`） / `#Warn All, StdOut` 一起作为文件头「四件套」（顺序照仓库既有测试脚本：`#Requires` → `#SingleInstance` → `#ErrorStdOut` → `#Warn`）。`src/**` 与 `Main.ahk` **不写**（产品脚本由 `GlobalError.ahk` 统一兜底，多写一条反而把 stderr 行为带进产品）。
+  - 已加门禁：`scripts\check_ahk_errorstdout.ps1` 扫 `test\`（排除 `test\lib\`）+ `tmp\`（排除 `tmp\ahkcheck\`），有违规 exit 1。`test\lib\` 是 Yunit 等**被 `#Include` 的库**，从不单独运行，写不写都不影响用户，故排除；把库也算进去只会让门禁永远红，然后被无视。`tmp\ahkcheck\` 是上一轮 `#Include` 加载实验的留档（A 是被 include 的片段、B 靠重复 include 做对照、C 是「是否被执行」探针），三份都刻意保持原样、加指令会改变实验条件，故同样排除（代价：它们重新具备弹框能力，但需要「人为改坏 + 手动双击」两个条件才触发）。门禁判断前会先剔除 `/* */` 块注释，避免「注释里写了一句 `#ErrorStdOut`」被当成真声明而假通过。
+  - **`#Include` 的相对路径基准是「当前脚本自己所在目录」，不是仓库根、也不是工作目录**：把探针放到 `tmp\` 下、却照抄 `Main.ahk` 的 `#Include "src\Config\Config.ahk"`，加载期第一行就失败 —— 这就是上面那个弹框的直接触发点。`tmp\` 下的探针一律写 `#Include "..\src\Config\Config.ahk"`，或干脆用 `#Include A_ScriptDir "\..\src\..."` 把话说明白。同理，**探针写自己的日志/结果文件时不要再叠一层 `tmp\`**：脚本已经在 `tmp\` 里，`A_ScriptDir "\_tmp_xxx.txt"` 就是 `tmp\_tmp_xxx.txt`，写成 `A_ScriptDir "\tmp\_tmp_xxx.txt"` 会落到 `tmp\tmp\`（目录不存在 → 静默失败或又一层错误）。
+  - **临时探针模板**（`tmp\` 下新建探针直接抄）：
+    ```autohotkey
+    #Requires AutoHotkey v2.0
+    #SingleInstance Off
+    #ErrorStdOut                          ; 加载期错误（#Include 缺失 / 语法错）→ 写 stderr，不弹模态框
+
+    #Include "..\src\Config\Config.ahk"   ; 相对「本脚本所在目录」，不是仓库根
+
+    OUT_FILE := A_ScriptDir "\_tmp_xxx.txt"   ; 别拼 "tmp\"：脚本已在 tmp\ 里
+    try FileDelete OUT_FILE
+    OnError Unexpected                    ; 顶层裸调用（不能放进 try），运行期异常也不弹框
+
+    ; ... 探针主体 ...
+
+    Unexpected(err, mode) {
+        try FileAppend(err.Message " @ " err.What " (line " err.Line ")`n", OUT_FILE, "UTF-8")
+        ExitApp 1                         ; 只写日志不退出 = 带着异常继续跑，结论全是假的
+    }
+    ```
+  - **`#ErrorStdOut` 下错误文本进 stderr，默认看不见**：自己跑要 `2>&1`（或 `2> 文件`）：Git Bash 里 `AutoHotkey64.exe tmp\x.ahk 2>&1`（实测普通脚本立即返回 exit=2；「进程句柄不释放、命令一直挂着」只见于 `/validate`，见「构建与 CI」一节那条），PowerShell 里建议 `Start-Process -Wait -PassThru -RedirectStandardError out.err`（本机 PS 5.1 对 GUI 程序用 `&` 取不到退出码，见「构建与 CI」一节）。**否则「加载期就失败」和「脚本一声不吭正常退出」在终端上长得一模一样**，会白查半天。
+  - ⚠️ 沙箱/CI 里跑测试脚本前先确认调用方**捕获了 stderr**（真正做重定向的是 `sandbox_bootstrap.cmd`（40/44/61 行）与 `guest_run_once.cmd`（73/76/92 行）；`run_tests_in_sandbox.ps1` 是宿主侧编排，全程没有 `RedirectStandard*`），不然加了 `#ErrorStdOut` 只是把「弹框」换成「静默失败」，排查难度反而上升。
+
 ## Windows 平台行为（不是本仓库的 bug）
 
 - **全屏置顶覆盖层会让 Explorer 重绘任务栏一帧，把「压在任务栏后面的窗口」短暂露出来**：现象是桌面有个窗口下边缘被任务栏压住（实测某个 Electron 窗口 `y=-9、高 1048`，底边 1039 > 任务栏顶 1030，被压 9px），按下 F1 时它“闪一下”。用 `SetWinEventHook` 抓 F1 全程（`FOREGROUND`/`SHOW`/`HIDE`/`REORDER`）后确认：**我们没激活任何窗口（`FOREGROUND` 0 次）、没有让任何第三方窗口显隐、任务栏也没有被重排（`REORDER` 0 次）**——窗口始终在原位，是任务栏那一帧没画出来才透出了它。**Windows 自带的 Win+Shift+S 在同样场景下也会闪**（日志里 `Windows.UI.Core.CoreWindow '屏幕截图'` 抢前台），所以这是系统级合成行为，别再当本仓库的 bug 追。

@@ -21,6 +21,7 @@
 
 #Requires AutoHotkey v2.0
 #SingleInstance Force
+#ErrorStdOut
 #Warn All, StdOut
 
 global APP_PID := 0
@@ -41,6 +42,14 @@ Fail(text) {
 }
 
 Pass(text) => Say("PASS: " text)
+
+; ---- 运行时异常兜底：写结果文件后退出，绝不弹模态框 ----
+;   加载期错误（#Include 缺失 / 语法错）由文件头的 #ErrorStdOut 兜住（写 stderr）；
+;   本函数负责运行期异常 —— 两者缺一，桌面上就会出现 AHK 模态错误框。
+Unexpected(err, mode) {
+    Say("ERROR: " err.Message " @ " err.What " (line " err.Line ")")
+    ExitApp 1
+}
 
 ; ---- 看门狗：兜底收屏 + 退出（GUI 脚本强制要求）----
 Watchdog(*) {
@@ -286,6 +295,7 @@ SetTimer Watchdog, -60000
 repo := A_Args.Length >= 1 ? A_Args[1] : "C:\work"
 OUT_FILE := DirExist("C:\out") ? "C:\out\hud_probe.txt" : A_Temp "\hud_probe.txt"
 try FileDelete OUT_FILE
+OnError Unexpected            ; 顶层裸调用（不能放进 try）：运行期异常也不弹框
 
 CoordMode "Mouse", "Screen"
 ; ⚠️ app 的主窗口是**隐藏**的（类 AutoHotkey，标题 = 脚本路径）：AHK 默认不匹配隐藏窗口，
