@@ -14,6 +14,23 @@ ZestCaps 项目自身代码以 [GNU Affero General Public License v3.0](LICENSE)
 - 项目主页与源码：<https://github.com/AutoHotkey/AutoHotkey>
 - 许可说明：<https://www.autohotkey.com/docs/v2/license.htm>
 
+### 分发形态说明（聚合，而非组合作品）
+
+本项目源码（`.ahk`）是**以 AutoHotkey 为运行环境的独立作品**，不是 AutoHotkey 的衍生作品；
+`Ahk2Exe` 生成的 exe 只是把「解释器」与「脚本」打包在同一个可执行文件里，属于把两个相互独立的
+程序聚合到一起分发（GPL-2.0 第 2 条末段：仅仅把作品放在同一存储介质上，并不使它们成为组合作品）。
+因此两部分**各自适用其自身许可**：
+
+| 部分 | 授权 |
+|------|------|
+| 本项目的脚本与源码 | GNU AGPL-3.0（本仓库 [LICENSE](LICENSE)） |
+| 内嵌的 AutoHotkey 解释器 | GNU GPL-2.0（全文见 [licenses/GPL-2.0.txt](licenses/GPL-2.0.txt)） |
+
+- 本项目**未修改** AutoHotkey 的任何代码，因此不产生「修改版解释器」的源码提供义务；如需
+  AutoHotkey 对应版本的源码，可直接取自上游发布页（上方链接）。
+- 若希望完全避开这一聚合分发的判定问题，可不使用编译版：直接从源码运行（本机安装 AutoHotkey
+  作为运行环境即可），此时仓库内容仅受 AGPL-3.0 约束。
+
 ## 2. Yunit（单元测试框架）
 
 - 组件：Yunit（AutoHotkey v2 分支），源自 [Uberi/Yunit](https://github.com/Uberi/Yunit)
