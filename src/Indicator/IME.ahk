@@ -186,3 +186,49 @@ IMEControlSend(imeWnd, cmd, value := 0) {
         , "uint", 2, "uint", 100, "ptr*", &out, "ptr")
     return ok ? out : -1
 }
+
+; ------------------------------------------------------------------
+; TSF-only 窗口（WebView2 / Tauri / Chromium）的中/英读取
+;
+; 这类窗口 ImmGetContext 返回 0，顶层窗口的默认 IME 窗口只是 IMM32 影子：
+;   既不会跟随真实按键变化，写它也改不了真实输入法。
+; 但「焦点子窗口」自己的默认 IME 窗口是活的 —— 实测（zgit + 微信输入法）：
+;   Open=1 时打 nihao 出拼音候选（中文），Open=0 时上屏明文字母（英文），三轮翻转均一一对应。
+; 注意同一窗口的 Conv 位在 TSF 下恒为 1，不能用（会把英文也判成中文）。
+; ------------------------------------------------------------------
+
+; 焦点所在的子窗口（没有焦点则退回传入窗口）—— Chrome/WebView2 的输入落在子窗口上，
+; 顶层窗口的 IME 窗口与它不是同一个，取错就永远读不到真实状态
+ImeFocusHwnd(hwnd) {
+    if !hwnd
+        return 0
+    tid := DllCall("user32\GetWindowThreadProcessId", "ptr", hwnd, "ptr", 0, "uint")
+    buf := Buffer(72, 0)                       ; GUITHREADINFO（x64）
+    NumPut("uint", 72, buf, 0)                 ; cbSize
+    if !DllCall("user32\GetGUIThreadInfo", "uint", tid, "ptr", buf, "int")
+        return hwnd
+    focus := NumGet(buf, 16, "ptr")            ; hwndFocus
+    return focus ? focus : hwnd
+}
+
+; 读 TSF-only 窗口的真实中/英：焦点子窗口 IME 窗口的 Open 位
+; 返回 1=中文 0=英文 -1=读不到
+ReadTSFOpen(hwnd) {
+    target := ImeFocusHwnd(hwnd)
+    if !target
+        return -1
+    imeWnd := DllCall("imm32\ImmGetDefaultIMEWnd", "ptr", target, "ptr")
+    if !imeWnd
+        return -1
+    return IMEControlSend(imeWnd, 5)           ; IMC_GETOPENSTATUS
+}
+
+; TSF-only 窗口的中/英判定（供 IME_Switch 与指示器共用，保证两边永远一致）
+;   读到 1 → 确定中文（1 不会被误报，可信）
+;   读到 0 → 无法区分「真英文」与「该窗口不维护 Open」，退回「上次切换」的跟踪状态
+TSFChineseState(hwnd, key) {
+    global IME_WindowStates
+    if (ReadTSFOpen(hwnd) = 1)
+        return true
+    return IME_WindowStates.Has(key) ? IME_WindowStates[key] : false
+}

@@ -107,6 +107,15 @@ alwaysApply: true
   - **`#ErrorStdOut` 下错误文本进 stderr，默认看不见**：自己跑要 `2>&1`（或 `2> 文件`）：Git Bash 里 `AutoHotkey64.exe tmp\x.ahk 2>&1`（实测普通脚本立即返回 exit=2；「进程句柄不释放、命令一直挂着」只见于 `/validate`，见「构建与 CI」一节那条），PowerShell 里建议 `Start-Process -Wait -PassThru -RedirectStandardError out.err`（本机 PS 5.1 对 GUI 程序用 `&` 取不到退出码，见「构建与 CI」一节）。**否则「加载期就失败」和「脚本一声不吭正常退出」在终端上长得一模一样**，会白查半天。
   - ⚠️ 沙箱/CI 里跑测试脚本前先确认调用方**捕获了 stderr**（真正做重定向的是 `sandbox_bootstrap.cmd`（40/44/61 行）与 `guest_run_once.cmd`（73/76/92 行）；`run_tests_in_sandbox.ps1` 是宿主侧编排，全程没有 `RedirectStandard*`），不然加了 `#ErrorStdOut` 只是把「弹框」换成「静默失败」，排查难度反而上升。
 
+- **TSF-only 窗口（WebView2 / Tauri / Chromium）的切中英：`WM_IME_CONTROL` 只是影子，必须发真按键**：用户在 zgit（Tauri + WebView2）里按 CapsLock 表现为「指示器变了、输入法没变」，日志明确有 `CapsLock: 短按 -> IME_Switch` / `IME: 切到中文 (zgit.exe)`，说明热键与判定都正常，坏在写通道。
+  - **判据**：`ImmGetContext(hwnd)` 返回 **0** 就是 TSF-only 窗口（这类窗口输入法走 TSF，IMM32 不参与）。此时 `ImmGetDefaultIMEWnd` 仍返回一个「IME 窗口」，`WM_IME_CONTROL` 的 `IMC_GET/SETOPENSTATUS`、`IMC_GET/SETCONVERSIONMODE` 也能读写成功、写后读回还真变了 —— **但真实输入法纹丝不动**，因为那是 IMM32 影子状态。经典 IMM 窗口（记事本、WinForms 等）返回非 0，原通道一直是对的，别一刀切。
+  - **只有真按键能切**，且两条硬约束：① **必须带按压时长**（`{LShift down}` → `Sleep 80` → `{LShift up}`）：`SendInput "{Shift}"` 这种瞬时 down/up 会被输入法当成按键抖动直接忽略，实测同一脚本 0ms 毫无反应、90ms 立刻出候选窗 —— 排查时极易误判成「按键也不通」；② **不要发孤立的修饰键 up**（如无脑 `{Shift up}` 清修饰键）：微信输入法会把它当成一次中英切换，等于切两次，净效果为零（实测踩过）。
+  - **`Shift` 与 `Ctrl+Space` 在这台机器上都有效**，但 `Shift` 的按下/松开本身参与 IME 的中英判定、脚本发的孤立 Shift 事件容易互相抵消；`Ctrl+Space` 组合语义明确、跨 IME 更稳，故默认用后者（见 `Config.ahk` 的 `IME_TSF_TOGGLE_KEY`）。
+  - **TSF-only 窗口的 `IMC_GETCONVERSIONMODE` 连「值」都不可信**：zgit 里恒报 `conv=1`（看着像中文），与真实中英无关。所以 `Indicator.ahk` 的判定必须用 `imcValid` 门控 —— 只要 `ImmGetContext=0`，`conv=1` 也不能当作中文。
+  - **但「焦点子窗口」自己的默认 IME 窗口是活的，`Open` 位可用**：顶层窗口的 `ImmGetDefaultIMEWnd` 是影子（写不进、也不跟随），可 `GetGUIThreadInfo` 取到 `hwndFocus`（Chromium 的 `Chrome_WidgetWin_1`），再对它取 `ImmGetDefaultIMEWnd`，读 `IMC_GETOPENSTATUS` 就与真实一一对应（实测 4 轮翻转：`Open=1` → 打 nihao 出候选；`Open=0` → 上屏明文）。同一窗口的 `Conv` 位仍恒为 1，只有 `Open` 能用。判定策略：**读到 1 才认中文**（1 不会误报），读到 0 退回跟踪状态（区分不了「真英文」与「该窗口不维护 Open」）。这样指示器与切换判断同源，不会出现「能切但徽标反着显示」。
+  - `VK_IME_ON(0x16)` / `VK_IME_OFF(0x1A)` 在本机微信输入法 + WebView2 上**无效**（发完状态不变），别指望用它做「定向」切换；翻转键（Ctrl+Space / Shift）才是唯一可用通道，所以状态只能靠上面的 Open 位来读。
+  - 验证手法（无人工观察也能判）：Gdip 截窗口 → **裁出输入框那一小块**再看（整窗截图会被图像去重判成「未变化」，而且太大看不清）；打 `nihao`，出候选窗=中文、原样字母=英文。两个前置坑：① 脚本要先 `SetProcessDpiAwarenessContext(-4)`，否则 125% 缩放下 `MouseClick` 坐标偏 25%，点击落在标签栏上、字符根本进不了输入框；② Tauri 窗口的坐标别按目测比例猜，先用截图量出输入框在窗口里的**百分比**（zgit 搜索框在宽 68.3% / 高 14.8%，曾按 51.6% 点了一路「提交历史」标签）。
+
 ## Windows 平台行为（不是本仓库的 bug）
 
 - **全屏置顶覆盖层会让 Explorer 重绘任务栏一帧，把「压在任务栏后面的窗口」短暂露出来**：现象是桌面有个窗口下边缘被任务栏压住（实测某个 Electron 窗口 `y=-9、高 1048`，底边 1039 > 任务栏顶 1030，被压 9px），按下 F1 时它“闪一下”。用 `SetWinEventHook` 抓 F1 全程（`FOREGROUND`/`SHOW`/`HIDE`/`REORDER`）后确认：**我们没激活任何窗口（`FOREGROUND` 0 次）、没有让任何第三方窗口显隐、任务栏也没有被重排（`REORDER` 0 次）**——窗口始终在原位，是任务栏那一帧没画出来才透出了它。**Windows 自带的 Win+Shift+S 在同样场景下也会闪**（日志里 `Windows.UI.Core.CoreWindow '屏幕截图'` 抢前台），所以这是系统级合成行为，别再当本仓库的 bug 追。

@@ -14,8 +14,14 @@
 ;      自动重复都会再切一次；② 阻塞等待期间热键可重入，于是不得不加 capsBusy 防重入、
 ;      看门狗兜底、强制释放修饰键这一串补丁。换成定时器后这些补丁全部消失。
 ;
-; 依赖：Config.ahk（CAPS_HOLD_MS / CAPS_MIN_TAP_MS / CAPS_REPEAT_GAP_MS）
-;       Indicator\IME.ahk（ReadIMEState / IMEIsChinese / SetIMEMode / 跟踪状态）
+; 切换通道（2026-11-24 起分两条路）：
+;   经典窗口（有 IMM 上下文）→ 下发 WM_IME_CONTROL，不产生按键；
+;   TSF-only 窗口（WebView2 / Tauri / Chromium，ImmGetContext=0）→ 发真按键，
+;   因为它们的输入法走 TSF，IMM32 的 open/conv 只是影子状态，写不进真实输入法。
+;
+; 依赖：Config.ahk（CAPS_HOLD_MS / CAPS_MIN_TAP_MS / CAPS_REPEAT_GAP_MS
+;                  / IME_TSF_TOGGLE_KEY / IME_TSF_KEY_HOLD_MS）
+;       Indicator\IME.ahk（ReadIMEState / IMEIsChinese / SetIMEMode / DetectIMCValid / 跟踪状态）
 ;       Indicator\Indicator.ahk（ShowInputIndicator）
 ; ==================================================================
 
@@ -115,14 +121,37 @@ CAPS_Switch() {
 }
 
 ; ==================================================================
-; 切中英：直接下发 WM_IME_CONTROL，不再伪造 Ctrl+Space
+; 切中英：经典窗口下发 WM_IME_CONTROL；TSF-only 窗口改发真按键
+;
+; 为什么分两条路（2026-11-24 实测）：
+;   WebView2 / Tauri / Chromium 这类窗口没有经典 IMM 上下文（ImmGetContext 返回 0），
+;   它们用 TSF 管理输入法。此时 WM_IME_CONTROL 读到/写到的都是 IMM32 的影子状态：
+;   写 IMC_SETOPENSTATUS 后「读回」确实变了，但真实输入法纹丝不动
+;   （现象：指示器切了、输入框还是原来那个中英状态，如 zgit 的搜索框）。
+;   这类窗口只有真按键（Shift / Ctrl+Space）能真正切，且必须带按压时长，见 TSF_ToggleIMEByKey。
 ; ==================================================================
 IME_Switch() {
+    hwnd := WinExist("A")
     activeKey := GetActiveProcKey()
-    state := ReadIMEState()                 ; 读数优先（真实状态）
+
+    if (hwnd && !DetectIMCValid(hwnd)) {
+        ; TSF-only：按键只能「翻转」，没有定向能力 —— 这正好等于用户按 CapsLock 的意图。
+        ; 先取当前状态再发键：发键后再读，影子状态可能已被按键改写，指示器就会反着显示。
+        ; 状态读法与指示器共用 TSFChineseState()（读到 Open=1 才算中文），两边不会各说各话
+        cur := TSFChineseState(hwnd, activeKey)
+        TSF_ToggleIMEByKey()
+        target := !cur
+        SetIMEWindowState(activeKey, target)
+        SetIMEChinese(target)
+        SetTimer ShowInputIndicator, -100       ; 等 IME 完成切换后再刷新指示器
+        DebugLog("IME(TSF): 按键切到" (target ? "中文" : "英文") " (" activeKey ")")
+        return
+    }
+
+    state := ReadIMEState(hwnd)                 ; 读数优先（真实状态）
     cur := state ? IMEIsChinese(state.Open, state.Conv) : GetIMEWindowState(activeKey)
     target := !cur
-    SetIMEMode(target)
+    SetIMEMode(target, hwnd)
     SetIMEChinese(target)
     SetIMEWindowState(activeKey, target)
     SetTimer ShowInputIndicator, -100       ; 等 IME 完成切换后再刷新指示器
@@ -130,14 +159,53 @@ IME_Switch() {
 }
 
 ; ==================================================================
+; 给 TSF-only 窗口发一次「中英切换」真按键
+;   ⚠️ 必须带按压时长（IME_TSF_KEY_HOLD_MS）：SendInput 瞬时 down/up 会被输入法当成
+;      按键抖动直接忽略 —— 实测同一脚本 0ms 无任何效果、90ms 正常出候选窗，排查时极易误判
+;      为「按键通道也不通」。
+;   ⚠️ 不要在发键前「清理修饰键」（例如无脑发 {Shift up}）：微信输入法会把这个孤立的
+;      Shift up 当成一次中英切换，等于先切一次再切一次，净效果为零（实测）。
+;      进入本函数时按下的 CapsLock 已被 $(CapsLock) 热键拦下，不会残留修饰键。
+; ==================================================================
+TSF_ToggleIMEByKey() {
+    global IME_TSF_TOGGLE_KEY, IME_TSF_KEY_HOLD_MS
+    if (IME_TSF_TOGGLE_KEY = "Ctrl+Space") {
+        SendInput "{LControl down}"
+        Sleep IME_TSF_KEY_HOLD_MS
+        SendInput "{Space down}"
+        Sleep 30
+        SendInput "{Space up}"
+        Sleep 20
+        SendInput "{LControl up}"
+    } else {
+        SendInput "{LShift down}"
+        Sleep IME_TSF_KEY_HOLD_MS
+        SendInput "{LShift up}"
+    }
+}
+
+; ==================================================================
 ; 定向把当前窗口输入法复位为英文（自动复位功能用，见 InputSwitch\AutoResetEnglish.ahk）
 ; 与 IME_Switch 的「翻转」不同：只在检测为中文时写一次英文，绝不把英文误切中文
 ; ==================================================================
 ResetIMEToEnglish() {
+    hwnd := WinExist("A")
+    activeKey := GetActiveProcKey()
+
+    ; TSF-only 窗口：不能用 WM_IME_CONTROL（写不进真实输入法），改发真按键
+    if (hwnd && !DetectIMCValid(hwnd)) {
+        if !TSFChineseState(hwnd, activeKey)
+            return false
+        TSF_ToggleIMEByKey()
+        SetIMEChinese(false)
+        SetIMEWindowState(activeKey, false)
+        DebugLog("自动复位(TSF): 中文 -> 英文 (" activeKey ")")
+        return true
+    }
+
     if !GetIMEChinese()
         return false
-    activeKey := GetActiveProcKey()
-    SetIMEMode(false)
+    SetIMEMode(false, hwnd)
     SetIMEChinese(false)
     SetIMEWindowState(activeKey, false)
     DebugLog("自动复位: 中文 -> 英文 (" activeKey ")")

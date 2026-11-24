@@ -147,8 +147,8 @@ _UpdateIndicator() {
             DebugLog("_UpdateIndicator: IME 检测异常(DllCall 抛错)，兜底为不确定状态(连续失败 #1)")
     }
 
-    if (conv = 1) {
-        ; 真实读到中文，锁定为中文并记录「该进程转换读法可信」（供后续 conv=0 时判断是否为真实英文）
+    if (conv = 1 && imcValid) {
+        ; 真实读到中文，且该窗口有经典 IMM 上下文 → 读数可信，锁定为中文
         chinese := true
         SetIMESawChinese(activeKey, true)
     } else if (conv = 0 && imcValid) {
@@ -157,12 +157,15 @@ _UpdateIndicator() {
     } else if (layout = false) {
         ; 非中文布局 → 确定英文（无论转换读法是否可信）
         chinese := false
-    } else if GetIMESawChinese(activeKey) {
+    } else if (imcValid && GetIMESawChinese(activeKey)) {
         ; 该进程曾真实读到过中文(WM_IME 有效，如 Trae/Electron)，此时 conv=0 是真实英文
         chinese := false
     } else {
-        ; TSF-only 窗口(WebView2/Tauri)：经典读法恒错，用「上次切换」跟踪状态兜底
-        chinese := GetIMEWindowState(activeKey)
+        ; TSF-only 窗口(WebView2/Tauri/Chromium，ImmGetContext=0)：转换读法只是 IMM32 影子，
+        ; 连 conv=1 都不可信（实测在 zgit 里恒报 1，与真实中英无关）。
+        ; 改读焦点子窗口自己的 IME 窗口 Open 位（实测跟随真实），读不到才退回跟踪状态；
+        ; 与 IME_Switch 共用同一函数，保证「指示器」和「切换判断」永远同源
+        chinese := TSFChineseState(activeHwnd, activeKey)
     }
 
     SetIMEChinese(chinese)
