@@ -241,6 +241,24 @@ LauncherSelectMove(0, -1)
 Check(LauncherSelRow = 0, "↑ 应回到网格行，实际 " LauncherSelRow)
 Check(LauncherSel = 1, "选中项应回到第 1 个扁平项，实际 " LauncherSel)
 
+; 选中必须只落在「一个单元格」上：早先只判行号，一行 6 个图标全高亮，
+; ←→ 移动看不出变化（用户以为方向键没有焦点框）
+; 「记事」只有 1 个应用（单列），换成能命中 2 项的「样」才有第二列可测
+LauncherEdit.Value := "样"
+LauncherRefresh()
+Sleep 150
+Check(SecItemCount(1) = 2, "「样」应命中 2 个应用用于列判定，实际 " SecItemCount(1))
+Check(LauncherSelCol = 0, "换查询后列应重置为 0，实际 " LauncherSelCol)
+Check(LauncherCellSelected(0, 0, LauncherView), "同行同列（第 1 项）应判为选中")
+Check(!LauncherCellSelected(0, 1, LauncherView), "同行第 2 列不应判为选中（那是整行高亮的 bug）")
+Check(!LauncherCellSelected(1, 0, LauncherView), "其它行第 1 列不应判为选中")
+LauncherSelectMove(1, 0)
+Check(LauncherSelCol = 1, "→ 后应到第 2 列，实际 " LauncherSelCol)
+Check(LauncherCellSelected(0, 1, LauncherView), "→ 后选中应转移到第 2 列")
+Check(!LauncherCellSelected(0, 0, LauncherView), "→ 后第 1 列应取消选中")
+LauncherSelectMove(-1, 0)
+Check(LauncherSelCol = 0, "← 后应回到第 1 列，实际 " LauncherSelCol)
+
 ; ------------------------------------------------------------------
 ; 命中测试：点映射到 (行, 列)
 ; ------------------------------------------------------------------

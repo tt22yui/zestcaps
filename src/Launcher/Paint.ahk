@@ -452,6 +452,15 @@ LauncherPaint(g, scale, view, pal, layout, il) {
     LauncherDrawHints(g, view["hint"], scale, W - 14 * scale, statusY + statusH / 2, pal)
 }
 
+; 网格/引擎的选中判定：行号与列号都要对上。
+;   ⚠️ 只判行号会让一行 6 个图标全部高亮，←→ 移动看不出变化（表现为「没有焦点框」）。
+;   抽成纯函数是为了让单测能钉住「同行其它列不算选中」。
+;   ⚠️ 传进来的 col 必须是 **0 基**：`for c, item in row["items"]` 的 c 是 1 基，
+;      要与 view["selC"] / hoverC 比较必须先减 1（否则第一列永远选不中、其余列右移一格）。
+LauncherCellSelected(rowGi, col, view) {
+    return (rowGi = view["selR"] && col = view["selC"])
+}
+
 ; ---- 网格行：背板 + 图标 + 名称 ----
 LauncherDrawGridRow(g, scale, row, isSel, view, pal, il, layout
     , argbText, argbDim, argbSel, argbHover, argbPlaceholderBg, argbAccent) {
@@ -460,13 +469,19 @@ LauncherDrawGridRow(g, scale, row, isSel, view, pal, il, layout
     padSize := layout["padSize"]
     iconSize := layout["iconSize"]
     for c, item in row["items"] {
-        cellX := padX + (c - 1) * cellW
+        col := c - 1                                  ; 1 基遍历下标 → 0 基列号
+        cellX := padX + col * cellW
         padLeft := cellX + (cellW - padSize) / 2
         padTop := row["y"] + 2
-        hovered := (row["gi"] = view["hoverR"] && c = view["hoverC"])
-        if isSel
+        cellSel := isSel && LauncherCellSelected(row["gi"], col, view)
+        hovered := (row["gi"] = view["hoverR"] && col = view["hoverC"])
+        if cellSel {
             LauncherFillRoundRect(g, argbSel, padLeft * scale, padTop * scale, padSize * scale, padSize * scale, 14 * scale)
-        else if hovered
+            ; 焦点框：只靠 14% 填充在深色下几乎看不出来，再补一圈强调色描边
+            LauncherStrokeRoundRect(g, LauncherArgbA(pal["accent"], 170)
+                , padLeft * scale, padTop * scale, padSize * scale, padSize * scale, 14 * scale
+                , Max(1, Round(1.5 * scale)))
+        } else if hovered
             LauncherFillRoundRect(g, argbHover, padLeft * scale, padTop * scale, padSize * scale, padSize * scale, 14 * scale)
 
         ix := cellX + (cellW - iconSize) / 2
@@ -478,7 +493,7 @@ LauncherDrawGridRow(g, scale, row, isSel, view, pal, il, layout
             , iconBg, iconFg, placeholder, scale, 13 * scale, "cell")
 
         nameY := padTop + padSize + 2
-        nameColor := isSel ? argbAccent : argbText
+        nameColor := cellSel ? argbAccent : argbText
         LauncherDrawText(g, item["name"], LauncherPaintFont("cell", scale)
             , LauncherPaintFormat(1, 3, false, 0), nameColor
             , cellX * scale, nameY * scale, cellW * scale, layout["cellNameH"] * scale)
@@ -496,8 +511,9 @@ LauncherDrawEngineRow(g, scale, row, isSel, view, pal, layout, argbAccent, argbB
         return
     cardW := (padW - gap * (n - 1)) / n
     for c, item in row["items"] {
-        x := padX + (c - 1) * (cardW + gap)
-        selected := isSel && (c = view["selC"])
+        col := c - 1                                  ; 1 基遍历下标 → 0 基列号
+        x := padX + col * (cardW + gap)
+        selected := isSel && LauncherCellSelected(row["gi"], col, view)
         LauncherFillRoundRect(g, selected ? argbCardSel : argbCardBg, x * scale, row["y"] * scale
             , cardW * scale, row["h"] * scale, 12 * scale)
         if selected
