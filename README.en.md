@@ -333,6 +333,20 @@ Run `build.bat` to compile the script into a standalone `output\zestcaps_v<versi
 
 Pushing a `v*` tag triggers GitHub Actions to build and publish a Release. Gates, in order: full `#Include`-chain syntax validation (`#Warn All`, must be output-silent), Yunit unit tests, and runtime load smoke; a tag that disagrees with `APP_VERSION` fails the build. GUI regression is non-blocking in CI — see the previous section.
 
+## Acknowledgements
+
+Parts of this project's design were informed by the following open-source projects on GitHub. Thanks to their authors:
+
+- [**ALTRun**](https://github.com/zhugecaomao/ALTRun) (GPL-3.0, AutoHotkey) — a lightweight Alfred-style launcher for
+  Windows. The launcher's interaction flow, the way indexes and matching are organised, and several engineering
+  practices (in-house test harness, error fallback and log throttling) were inspired by it.
+- [**sniplite**](https://github.com/MrTangLuyao/sniplite) (MIT, assembly + C) — a tiny screenshot / pin tool with OCR
+  and long-screenshot support. The interaction design of region selection, pinning and scrolling capture was informed
+  by it.
+
+Both are open-source projects on GitHub. Only design ideas and interaction patterns were referenced; all code here is an
+independent implementation — ALTRun is GPL-3.0 and none of its code was copied.
+
 ## License
 
 This project is released under the [GNU Affero General Public License v3.0](LICENSE), allowing free use, modification, and distribution; if you provide the service over a network, you must offer the corresponding source to users as required by the license. See the [LICENSE](LICENSE) file for details.

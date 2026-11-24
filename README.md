@@ -361,6 +361,18 @@ AutoHotkey64.exe test\run_gui_tests.ahk
 
 推送 `v*` 标签会触发 GitHub Actions 自动编译并发布 Release，前置门禁依次为：全链路语法校验（`#Warn All` 零输出）、Yunit 单测、运行期加载冒烟；tag 与 `APP_VERSION` 不一致会直接失败。GUI 回归在 CI 中非阻塞，见上一节。
 
+## 致谢
+
+部分设计思路参考了以下 GitHub 开源项目，感谢作者：
+
+- [**ALTRun**](https://github.com/zhugecaomao/ALTRun)（GPL-3.0，AutoHotkey）—— 轻量的 Windows 版 Alfred。
+  启动器的交互流程、索引与匹配的组织方式，以及若干工程实践（自测框架、异常兜底与日志限流）参考了它。
+- [**sniplite**](https://github.com/MrTangLuyao/sniplite)（MIT，汇编 + C）—— 轻量截图 / 贴图工具，带 OCR 与长截图。
+  截图选区、钉屏与滚动截图的交互设计参考了它。
+
+两个项目均为 GitHub 开源项目。本项目只参考其设计思路与交互方式，代码均为独立实现 —— 其中 ALTRun 为
+GPL-3.0，未复制其任何代码。
+
 ## License
 
 本项目基于 [GNU Affero General Public License v3.0](LICENSE) 开源发布，允许自由使用、修改与分发；若通过网络向用户提供服务，需按协议向用户提供对应源码。详情见 [LICENSE](LICENSE) 文件。
