@@ -1584,7 +1584,10 @@ Gdip_SaveBitmapToFile(pBitmap, sOutput, Quality:=75)
 	nSize := 0
 	_p := 0
 
-	SplitPath sOutput,,, &Extension
+	; ⚠️ 原移植版这里留着 v1 的命令式写法「SplitPath sOutput,,, &Extension」，
+	;    v2 已无命令语法，调用即抛「This line does not contain a recognized action」。
+	;    改成函数式调用（本仓库启动器绘制层要用这个函数存调试图时踩到）。
+	SplitPath(sOutput, , , &Extension)
 	if !RegExMatch(Extension, "^(?i:BMP|DIB|RLE|JPG|JPEG|JPE|JFIF|GIF|TIF|TIFF|PNG)$")
 		return -1
 	Extension := "." Extension
@@ -1818,7 +1821,7 @@ Gdip_CreateBitmapFromFile(sFile, IconNumber:=1, IconSize:="")
 	Ptr := A_PtrSize ? "UPtr" : "UInt"
 	, PtrA := A_PtrSize ? "UPtr*" : "UInt*"
 
-	SplitPath sFile,,, &Extension
+	SplitPath(sFile, , , &Extension)
 	if RegExMatch(Extension, "^(?i:exe|dll)$")
 	{
 		Sizes := IconSize ? IconSize : 256 "|" 128 "|" 64 "|" 48 "|" 32 "|" 16

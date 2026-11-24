@@ -23,6 +23,8 @@
 #Include "..\Common\Theme.ahk"
 #Include "..\Common\Monitor.ahk"
 #Include "..\Common\UiKit.ahk"
+#Include "Layout.ahk"      ; 几何纯函数（绘制与命中测试共用）
+#Include "Paint.ahk"       ; Gdip 绘制层（可在离屏位图上跑）
 #Include "Pinyin.ahk"      ; 必须先于 PinyinData.ahk：数据文件用顶层调用往它里面追加音节
 #Include "PinyinData.ahk"
 #Include "Match.ahk"
@@ -31,44 +33,35 @@
 #Include "FileIndex.ahk"   ; 内置文件索引（依赖 Match.ahk 的 LauncherInitials）
 #Include "FileSearch.ahk"  ; Everything 探测/查询 + 两路结果合并（依赖 FileIndex.ahk 的打分）
 
-; ----- 窗口几何（逻辑像素；4 的倍数）-----
-LAUNCHER_W         := 580
-LAUNCHER_H         := 276
-LAUNCHER_PAD       := 12
-LAUNCHER_EDIT_H    := 28
-LAUNCHER_LIST_TOP  := 50
-LAUNCHER_LIST_H    := 192
-LAUNCHER_STATUS_TOP := 250
-LAUNCHER_STATUS_H  := 18
-LAUNCHER_STATUS_LEFT_X  := 12
-LAUNCHER_STATUS_LEFT_W  := 330   ; 需放得下文件模式的两句长文案（引导文案实测 ≈305 逻辑像素）
-LAUNCHER_STATUS_RIGHT_X := 342
-LAUNCHER_STATUS_RIGHT_W := 226   ; 需放得下「↑↓ 选择 · Enter 打开 · Esc 退出文件模式」（实测 ≈211）
-LAUNCHER_ROWS      := 8       ; 结果最多显示几行（也是匹配结果条数上限）
-LAUNCHER_IDLE_MS   := 15000   ; 无任何交互多久自动关闭（防「浮窗没拿到焦点、Esc 也进不来」）
+; ----- 窗口与文案（几何常量在 Layout.ahk；这里只留输入框与文案）-----
+LAUNCHER_IDLE_MS   := 15000   ; 无任何交互多久自动关闭（防「浮窗没拿到键、Esc 也进不来」）
 LAUNCHER_FONT      := "Microsoft YaHei UI"
-LAUNCHER_FONT_PT   := 10
-LAUNCHER_ICON_SIZE  := 16     ; 小图标逻辑边长（像素；ListView 用 LVSIL_SMALL 那一份，实际按 DPI 放大）
-LAUNCHER_ICON_LARGE := 16     ; 大图标逻辑边长（本启动器只用小图标，取同值即可）
-LAUNCHER_HINT_TEXT  := "↑↓ 选择 · Enter 运行 · Esc 关闭"
+LAUNCHER_FONT_PT   := 11      ; 输入框字号（≈15px，与绘制层的标题 13.5px 拉开层次）
+LAUNCHER_EDIT_X    := 44      ; 输入框左边（图标 18+16 之后）
+LAUNCHER_EDIT_Y    := 15
+LAUNCHER_EDIT_W    := 486
+LAUNCHER_EDIT_H    := 22
+LAUNCHER_ICON_LARGE := 22     ; IL_Create 第二个参数（本模块只用一套图标，取同值）
+LAUNCHER_ICON_SIZE  := 22     ; 图标逻辑边长（Layout 也用它算行内矩形，两者必须一致）
+LAUNCHER_HINT_TEXT  := "↑↓ 选择 · ↵ 运行 · esc 关闭"
 LAUNCHER_EMPTY_TEXT := "没有匹配项"                                      ; 查询非空但没匹配
 LAUNCHER_IDLE_TEXT  := "输入应用名开始搜索，用过的应用会出现在这里"      ; 查询为空且暂无最近使用
-; 文件模式文案（右侧提示与左侧两句）
-LAUNCHER_FILE_HINT_TEXT     := "↑↓ 选择 · Enter 打开 · Esc 退出文件模式"
+; 文件模式文案
+LAUNCHER_FILE_HINT_TEXT     := "↑↓ 选择 · ↵ 打开 · esc 文件模式"
 LAUNCHER_FILE_GUIDE_TEXT    := "文件搜索：有 Everything 搜全盘，否则桌面/开始菜单"
 LAUNCHER_FILE_SCANNING_TEXT := "正在建立文件索引…"
 LAUNCHER_FILE_SEARCHING_TEXT := "正在搜索…"   ; Everything 异步查询在途（通常几十毫秒）
 
 ; 消息常量（避免正文里出现魔数）
-LVM_SETBKCOLOR     := 0x1001
-LVM_SETTEXTCOLOR   := 0x1024
-LVM_SETTEXTBKCOLOR := 0x1026
-LVSIL_SMALL        := 1       ; SetImageList 的「小图标列表」类型
 WM_CTLCOLOREDIT    := 0x0133
 WM_GETFONT         := 0x0031
 WM_KEYDOWN         := 0x0100
 WM_CHAR            := 0x0102
 WM_ACTIVATE        := 0x0006
+WM_MOUSEMOVE       := 0x0200
+WM_LBUTTONDOWN     := 0x0201
+WM_MOUSELEAVE      := 0x02A3
+WM_ERASEBKGND      := 0x0014
 VK_BACK            := 0x08
 VK_RETURN          := 0x0D
 VK_ESCAPE          := 0x1B
@@ -78,21 +71,27 @@ VK_SPACE           := 0x20
 
 ; ----- 会话状态（初始化必须早于任何顶层调用，见 lessons-learned「全局初始化顺序」）-----
 LauncherGui      := 0     ; 浮窗 Gui 对象（0 = 未打开）
-LauncherEdit     := 0     ; 查询输入框
-LauncherList     := 0     ; 结果列表（原生 ListView；-Hdr 双列：名称 / 位置）
-LauncherStatusLeft  := 0  ; 底部左：选中项的「来源 · 路径」
-LauncherStatusRight := 0  ; 底部右：固定操作提示
+LauncherEdit     := 0     ; 查询输入框（原生 Edit：IME 与光标必须靠它）
+LauncherCanvas   := 0     ; 画布控件（Picture，SS_BITMAP：整窗自绘内容由它承载）
+LauncherCanvasBitmap := 0 ; Gdip 位图（与画布同尺寸，物理像素）
+LauncherCanvasHbm := 0    ; 最近一次交给画布的 HBITMAP（换新后删旧的）
+LauncherScale    := 1     ; 本次会话的 DPI 缩放（A_ScreenDPI/96）
+LauncherView     := Map() ; 当前视图模型（绘制与测试共用，见 LauncherBuildView）
+LauncherHover    := 0     ; 悬停行（1 起；0 = 无）
+LauncherStatusLeftText  := ""  ; 状态栏左侧正文（纯文本，测试断言用）
+LauncherStatusRightText := ""  ; 状态栏右侧提示（纯文本，测试断言用）
 LauncherItems    := []    ; 索引（首次打开时建；UWP 后台刷新成功后重建）
 LauncherResults  := []    ; 当前匹配结果
 LauncherSel      := 0     ; 当前选中行（1 起；0 = 无）
 LauncherIdle     := 0     ; 最后一次交互的时刻（A_TickCount）
-LauncherIcons    := 0     ; 小图标列表（进程内复用；索引重建不重建它，图标序号才稳定）
+LauncherIcons    := 0     ; 图标列表（进程内复用；索引重建不重建它，图标序号才稳定）
 LauncherIconCache := Map()  ; 图标缓存：path（小写）→ 图标序号（0 = 无图标）
 LauncherShell    := 0     ; WScript.Shell（解析 .lnk 用，惰性创建）
 LauncherPal      := Map() ; 本次打开时的调色板快照
 LauncherEditBrush := 0    ; 输入框底色画刷（WM_CTLCOLOREDIT 返回它；关窗 DeleteObject）
 LauncherEditBk   := 0     ; 输入框背景色（COLORREF）
 LauncherEditFg   := 0     ; 输入框文字色（COLORREF）
+LauncherBuilt    := false ; 控件是否已建好（窗口对象存在 ≠ 可以绘制，见 lessons 的 ClipBuilt 条）
 LauncherFileModeFlag := false  ; 空查询按空格进入文件模式（没有 ' 前缀时靠它记住状态）
 LauncherFileActive   := false  ; 本次刷新是否处于文件模式（渲染与状态行用）
 LauncherFileQuery    := ""     ; 本次文件查询文本（状态行「查询为空」判定用）
@@ -117,14 +116,14 @@ LauncherToggle() {
 ; 打开 / 关闭
 ; ------------------------------------------------------------------
 LauncherOpen() {
-    global LauncherGui, LauncherEdit, LauncherList, LauncherStatusLeft, LauncherStatusRight
+    global LauncherGui, LauncherEdit, LauncherCanvas, LauncherCanvasBitmap, LauncherCanvasHbm
     global LauncherItems, LauncherSel, LauncherPal, LauncherIcons, LauncherIconCache
-    global LauncherUsage
+    global LauncherUsage, LauncherScale, LauncherBuilt, LauncherHover, LauncherView
     global LauncherFileModeFlag, LauncherFileActive, LauncherFileQuery, FileSearchEnabled
-    global LAUNCHER_W, LAUNCHER_H, LAUNCHER_PAD, LAUNCHER_EDIT_H, LAUNCHER_LIST_TOP
-    global LAUNCHER_LIST_H, LAUNCHER_STATUS_TOP, LAUNCHER_STATUS_H, LAUNCHER_FONT, LAUNCHER_FONT_PT
-    global LAUNCHER_STATUS_LEFT_X, LAUNCHER_STATUS_LEFT_W, LAUNCHER_STATUS_RIGHT_X
-    global LAUNCHER_STATUS_RIGHT_W, LVSIL_SMALL
+    global LAUNCHER_FONT, LAUNCHER_FONT_PT, LAUNCHER_EDIT_X, LAUNCHER_EDIT_Y
+    global LAUNCHER_EDIT_W, LAUNCHER_EDIT_H
+    global WM_KEYDOWN, WM_CHAR, WM_ACTIVATE, WM_CTLCOLOREDIT
+    global WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE, WM_ERASEBKGND
     if LauncherGui
         return
     ; 最近使用：每次打开读一次盘（后续按键只查内存快照，不重复读文件）
@@ -153,8 +152,11 @@ LauncherOpen() {
 
     pal := ThemeClipPal()
     LauncherPal := pal
+    LauncherScale := A_ScreenDPI / 96
+    LauncherHover := 0
+    LauncherBuilt := false
 
-    g := Gui("+AlwaysOnTop -Caption +ToolWindow +Border")
+    g := Gui("+AlwaysOnTop -Caption +ToolWindow")
     g.BackColor := pal["bg"]
     g.MarginX := 0
     g.MarginY := 0
@@ -162,41 +164,31 @@ LauncherOpen() {
     g.OnEvent("Escape", (*) => LauncherClose())
     LauncherGui := g
 
-    editW := LAUNCHER_W - LAUNCHER_PAD * 2
-    LauncherEdit := g.Add("Edit", "x" LAUNCHER_PAD " y" LAUNCHER_PAD " w" editW " h" LAUNCHER_EDIT_H, "")
-    LauncherList := g.Add("ListView"
-        , "x1 y" LAUNCHER_LIST_TOP " w" (LAUNCHER_W - 2) " h" LAUNCHER_LIST_H " -Hdr -Multi -Grid", ["名称", "位置"])
-    ; 普通模式只用第一列（列宽铺满、第二列宽 0 隐藏）；文件模式才把「位置」列放出来
-    LauncherList.ModifyCol(1, LAUNCHER_W - 8)
-    LauncherList.ModifyCol(2, 0)
-    ; 绑定小图标列表：必须在「往列表里加行」之前绑定，否则首屏那批行不会带图标
-    if LauncherIcons {
-        try LauncherList.SetImageList(LauncherIcons, LVSIL_SMALL)
-        catch as err
-            DebugLog("启动器: 绑定图标列表失败 - " err.Message)
-    }
-    ; 底部状态行：字体先用「次要文字」色，两个控件共用
-    g.SetFont("s9 c" pal["text_dim"], LAUNCHER_FONT)
-    LauncherStatusLeft := g.Add("Text"
-        , "x" LAUNCHER_STATUS_LEFT_X " y" LAUNCHER_STATUS_TOP " w" LAUNCHER_STATUS_LEFT_W
-        . " h" LAUNCHER_STATUS_H " +0x80", "")     ; 0x80=SS_NOPREFIX：路径里的 & 原样显示
-    LauncherStatusRight := g.Add("Text"
-        , "x" LAUNCHER_STATUS_RIGHT_X " y" LAUNCHER_STATUS_TOP " w" LAUNCHER_STATUS_RIGHT_W
-        . " h" LAUNCHER_STATUS_H " Right +0x80", LAUNCHER_HINT_TEXT)
-    g.SetFont("s" LAUNCHER_FONT_PT " c" pal["text"], LAUNCHER_FONT)
+    ; 画布先建：AHK v2 里**后建的控件在上层**，所以输入框必须后建才压得住画布
+    LauncherCanvas := g.Add("Picture", "x0 y0 w" LAUNCHER_W " h" LAUNCHER_H, "")
+    LauncherCanvasBitmap := LauncherCanvasCreate()
+    if !LauncherCanvasBitmap
+        DebugLog("启动器: 创建画布位图失败（会退化为纯色窗口）")
 
-    ; 输入变化即重排（程序设值不触发 Change，本模块也没有程序设查询的场景）
+    ; 输入框：去掉 3D 边框与滚动条，底色由 WM_CTLCOLOREDIT 交给主题色
+    LauncherEdit := g.Add("Edit", "x" LAUNCHER_EDIT_X " y" LAUNCHER_EDIT_Y
+        . " w" LAUNCHER_EDIT_W " h" LAUNCHER_EDIT_H " -E0x200 -VScroll", "")
+    try {
+        ; EM_SETMARGINS(0xD3)：左右内边距归零，文字起点才与绘制层的布局对齐
+        DllCall("SendMessage", "ptr", LauncherEdit.Hwnd, "uint", 0xD3, "ptr", 3, "ptr", 0)
+    } catch as err {
+        DebugLog("启动器: 设置输入框内边距失败 - " err.Message)
+    }
+
+    ; 输入变化即重排（程序设值不触发 Change，见 lessons-learned）
     LauncherEdit.OnEvent("Change", (*) => LauncherRefresh())
-    ; 单击某行 = 直接运行该行（Alfred 同款；同时也避开「点空白后焦点跑到 ListView、
-    ; 输入框再也收不到字」这个坑 —— 点击必然关窗，不存在后续输入）
-    LauncherList.OnEvent("Click", LauncherOnRowClick)
-    ; 点空白区（行下方）会把焦点交给 ListView，输入框就再也收不到字 —— 立刻抢回来。
-    ; 点中行时 Click 先执行（关窗），这条只在「点了空白」时才起作用。
-    ; ⚠️ 不能写成箭头函数：箭头函数里读 LauncherEdit 会被当成未赋值的局部变量
-    LauncherList.OnEvent("Focus", LauncherOnListFocus)
 
     LauncherPlace(&x, &y)
     g.Show("x" x " y" y " w" LAUNCHER_W " h" LAUNCHER_H)
+    LauncherBuilt := true
+    ; 首帧之前先把中日韩回退字体加载出来（否则开机后第一次绘制中文会卡几百毫秒、结果行空白）
+    LauncherPaintWarmUp()
+    LauncherApplyChrome()
     LauncherApplyTheme()
     LauncherEdit.Focus()
 
@@ -205,6 +197,10 @@ LauncherOpen() {
     OnMessage(WM_CHAR, LauncherOnChar)            ; 空输入时按空格进入文件模式（吞掉这次空格）
     OnMessage(WM_ACTIVATE, LauncherOnActivate)    ; 失焦即关
     OnMessage(WM_CTLCOLOREDIT, LauncherOnCtlColor) ; 输入框底色（父窗口收，按 lParam 过滤）
+    OnMessage(WM_MOUSEMOVE, LauncherOnMouseMove)   ; 悬停高亮
+    OnMessage(WM_LBUTTONDOWN, LauncherOnMouseDown) ; 点行即运行
+    OnMessage(WM_MOUSELEAVE, LauncherOnMouseLeave) ; 移出窗口清除悬停
+    OnMessage(WM_ERASEBKGND, LauncherOnEraseBkgnd) ; 不再擦背景（自绘整窗，擦了会闪）
     LauncherSel := 0
     LauncherIdleTouch()
     SetTimer(LauncherIdleCheck, 1000)
@@ -224,11 +220,13 @@ LauncherIndexDeferredRefresh() {
 }
 
 LauncherClose() {
-    global LauncherGui, LauncherEdit, LauncherList, LauncherStatusLeft, LauncherStatusRight
+    global LauncherGui, LauncherEdit, LauncherCanvas, LauncherCanvasBitmap, LauncherCanvasHbm
     global LauncherResults, LauncherSel, LauncherIdle, LauncherEditBrush, LauncherEditBk
-    global LauncherEditFg
+    global LauncherEditFg, LauncherBuilt, LauncherHover, LauncherView
+    global LauncherStatusLeftText, LauncherStatusRightText
     global LauncherFileModeFlag, LauncherFileActive, LauncherFileQuery
     global WM_KEYDOWN, WM_CHAR, WM_ACTIVATE, WM_CTLCOLOREDIT
+    global WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE, WM_ERASEBKGND
     if !LauncherGui
         return
     SetTimer(LauncherIdleCheck, 0)
@@ -237,6 +235,11 @@ LauncherClose() {
     OnMessage(WM_CHAR, LauncherOnChar, 0)
     OnMessage(WM_ACTIVATE, LauncherOnActivate, 0)
     OnMessage(WM_CTLCOLOREDIT, LauncherOnCtlColor, 0)
+    OnMessage(WM_MOUSEMOVE, LauncherOnMouseMove, 0)
+    OnMessage(WM_LBUTTONDOWN, LauncherOnMouseDown, 0)
+    OnMessage(WM_MOUSELEAVE, LauncherOnMouseLeave, 0)
+    OnMessage(WM_ERASEBKGND, LauncherOnEraseBkgnd, 0)
+    LauncherBuilt := false
     ; 画刷是本会话创建的 GDI 对象，关窗必须释放（否则每次打开泄漏一个）
     if LauncherEditBrush {
         try DllCall("gdi32\DeleteObject", "ptr", LauncherEditBrush)
@@ -247,12 +250,16 @@ LauncherClose() {
     try LauncherGui.Destroy()
     LauncherGui := 0
     LauncherEdit := 0
-    LauncherList := 0
-    LauncherStatusLeft := 0
-    LauncherStatusRight := 0
+    LauncherCanvas := 0
+    LauncherCanvasRelease()
+    LauncherPaintRelease()
     LauncherResults := []
     LauncherSel := 0
     LauncherIdle := 0
+    LauncherHover := 0
+    LauncherView := Map()
+    LauncherStatusLeftText := ""
+    LauncherStatusRightText := ""
     ; 文件模式状态与「命中缩小」都随会话结束清掉，下次打开从普通搜索开始
     LauncherFileModeFlag := false
     LauncherFileActive := false
@@ -288,39 +295,19 @@ LauncherColorRef(hex) {
     return (b << 16) | (g << 8) | r
 }
 
-; 按当前主题给窗口上色。必须在 Show 之后调用（ListView 的句柄此时才存在）。
+; 按当前主题上色。必须在 Show 之后调用（输入框句柄此时才存在）。
 ; 说明：
-;   - ListView 的三个颜色不走 AHK 选项（原生 ListView 没有对应属性），只能发消息；
-;   - 深色下再叠 SetWindowTheme("DarkMode_Explorer")：Win11 生效、Win10 可能无效，
-;     失败不影响上面三个颜色（已 try 包裹）；
-;   - 输入框靠父窗口的 WM_CTLCOLOREDIT 自绘底色（见 LauncherOnCtlColor），
-;     画刷只建一次，关窗释放 —— 否则「深色窗口配白输入框」。
+;   - 列表与状态栏都是 Gdip 自绘，颜色只来自 LauncherPal，这里不需要碰它们；
+;   - 输入框是原生 Edit：底色靠父窗口的 WM_CTLCOLOREDIT 交给主题色（见 LauncherOnCtlColor），
+;     画刷每次换主题重建、关窗释放 —— 否则「深色窗口配白输入框」。
 LauncherApplyTheme() {
-    global LauncherGui, LauncherList, LauncherPal, LauncherEditBrush, LauncherEditBk, LauncherEditFg
-    global LVM_SETBKCOLOR, LVM_SETTEXTCOLOR, LVM_SETTEXTBKCOLOR
+    global LauncherGui, LauncherPal, LauncherEditBrush, LauncherEditBk, LauncherEditFg
     if !LauncherGui
         return
     pal := LauncherPal
-    light := ThemeIsLight()
-    g := LauncherGui
-    g.BackColor := pal["bg"]
+    LauncherGui.BackColor := pal["surface"]
 
-    listBk := LauncherColorRef(pal["surface"])
-    listFg := LauncherColorRef(pal["text"])
-    if IsObject(LauncherList) {
-        hwnd := LauncherList.Hwnd
-        try {
-            DllCall("SendMessage", "ptr", hwnd, "uint", LVM_SETBKCOLOR, "ptr", 0, "ptr", listBk)
-            DllCall("SendMessage", "ptr", hwnd, "uint", LVM_SETTEXTCOLOR, "ptr", 0, "ptr", listFg)
-            DllCall("SendMessage", "ptr", hwnd, "uint", LVM_SETTEXTBKCOLOR, "ptr", 0, "ptr", listBk)
-        }
-        if !light {
-            ; 选中态的蓝底/白字由系统主题决定，换不了；DarkMode_Explorer 能让 Win11 跟上暗色
-            LauncherSetWindowTheme(hwnd, "DarkMode_Explorer")
-        }
-    }
-
-    ; 输入框：文字色 = 主文字，底色 = 卡片表面（比窗口底色略亮，形成「输入区」层次）
+    ; 输入框文字 = 主文字、底色 = 卡片表面（与绘制层窗口底同色，看不出接缝）
     LauncherEditBk := LauncherColorRef(pal["surface"])
     LauncherEditFg := LauncherColorRef(pal["text"])
     if LauncherEditBrush {
@@ -328,19 +315,89 @@ LauncherApplyTheme() {
         LauncherEditBrush := 0
     }
     try LauncherEditBrush := DllCall("gdi32\CreateSolidBrush", "uint", LauncherEditBk, "ptr")
-    ; 立刻让输入框重画一次，否则要先输入一个字才看到新底色
-    if IsObject(LauncherGui) && LauncherGui.Hwnd
-        DllCall("InvalidateRect", "ptr", LauncherGui.Hwnd, "ptr", 0, "int", 1)
+    ; 立刻重画整窗，否则要先输入一个字才看到新配色
+    LauncherPaintFrame()
 }
 
-; 把控件切到某个系统主题变体（暗色用 "DarkMode_Explorer"）。
-; AHK v2 没有内置封装，直接调 uxtheme；Win10 上对原生 Edit / ListView 常常无效，
-; 属「能生效更好、不生效也可接受」的装饰，故全程 try 包裹、失败返回 0。
-LauncherSetWindowTheme(hwnd, subAppName) {
+; 圆角窗口：Win11 走 DWM 的 DWMWA_WINDOW_CORNER_PREFERENCE(=33) = DWMWCP_ROUND(=2)；
+; Win10 没有这个属性，调用失败即保持直角（可以接受，不影响自绘内容）。
+LauncherApplyChrome() {
+    global LauncherGui
+    if !LauncherGui
+        return
+    pref := Buffer(4, 0)
+    NumPut("int", 2, pref, 0)
     try {
-        return DllCall("uxtheme\SetWindowTheme", "ptr", hwnd, "wstr", subAppName, "ptr", 0)
-    } catch {
-        return 0
+        DllCall("dwmapi\DwmSetWindowAttribute", "ptr", LauncherGui.Hwnd
+            , "int", 33, "ptr", pref.Ptr, "int", 4)
+    } catch as err {
+        DebugLog("启动器: 设置窗口圆角失败（Win10 正常现象）- " err.Message)
+    }
+}
+
+; ------------------------------------------------------------------
+; 画布：Gdip 位图 → HBITMAP → Picture 控件
+;   为什么不用 ListView：行高、选中色、两行文本都改不动（原生控件按系统主题画）。
+;   为什么不用窗口 WM_PAINT：AHK 的 Gui 自己在 wndproc 里画背景，抢不过它反而更脆。
+; ------------------------------------------------------------------
+LauncherCanvasCreate() {
+    global LauncherScale, LAUNCHER_W, LAUNCHER_H
+    LauncherPaintEnsure()      ; GDI+ 必须先启动：否则 Gdip_CreateBitmap 静默返回 0，整窗空白
+    pw := Round(LAUNCHER_W * LauncherScale)
+    ph := Round(LAUNCHER_H * LauncherScale)
+    bitmap := 0
+    try bitmap := Gdip_CreateBitmap(pw, ph, 0x26200A)   ; PixelFormat32bppARGB
+    catch as err {
+        DebugLog("启动器: 建画布位图失败 - " err.Message)
+        bitmap := 0
+    }
+    return bitmap
+}
+
+; 释放画布位图与最近一次交给控件的 HBITMAP（调用前窗口必须已销毁）
+LauncherCanvasRelease() {
+    global LauncherCanvasBitmap, LauncherCanvasHbm
+    if LauncherCanvasBitmap {
+        try Gdip_DisposeImage(LauncherCanvasBitmap)
+        LauncherCanvasBitmap := 0
+    }
+    if LauncherCanvasHbm {
+        try DllCall("gdi32\DeleteObject", "ptr", LauncherCanvasHbm)
+        LauncherCanvasHbm := 0
+    }
+}
+
+; 把当前 LauncherView 画到画布上。
+; 每帧换一张 HBITMAP 交给 Picture 控件（Gdip_CreateHBITMAPFromBitmap 负责正确的格式转换），
+; 比「共享 DIB 像素」稳：后者要自己处理 top-down 与 alpha 预乘，出错就是整块花屏。
+; ⚠️ 整段用 Critical("On") 包住 —— 参考 ALTRun 的实测（GPL-3.0，只借思路）：
+;    单帧绘制一旦超过 ~15ms（首次加载字体、机器忙），AHK 会放定时器插进来；插进来的
+;    重绘请求在「正在绘制」时不会重入、只会留下一个待处理的重绘，于是 WM_PAINT 反复来，
+;    表现为「结果行空白 + 定时器/热键全不响应，但窗口不算未响应」。不可中断时定时器会自动排队。
+LauncherPaintFrame() {
+    global LauncherCanvas, LauncherCanvasBitmap, LauncherCanvasHbm, LauncherView
+    global LauncherPal, LauncherScale, LauncherIcons, LauncherBuilt
+    if !LauncherBuilt || !IsObject(LauncherCanvas) || !LauncherCanvasBitmap
+        return
+    if !LauncherView.Count
+        return
+    Critical("On")
+    try {
+        g := Gdip_GraphicsFromImage(LauncherCanvasBitmap)
+        if !g
+            return
+        try LauncherPaint(g, LauncherScale, LauncherView, LauncherPal, LauncherLayout(), LauncherIcons)
+        Gdip_DeleteGraphics(g)
+        hbm := Gdip_CreateHBITMAPFromBitmap(LauncherCanvasBitmap)
+        if !hbm
+            return
+        old := LauncherCanvasHbm
+        LauncherCanvasHbm := hbm
+        try LauncherCanvas.Value := "HBITMAP:*" hbm
+        if old
+            try DllCall("gdi32\DeleteObject", "ptr", old)
+    } finally {
+        Critical("Off")
     }
 }
 
@@ -367,10 +424,12 @@ LauncherOnCtlColor(wParam, lParam, msg, hwnd) {
 ; ------------------------------------------------------------------
 
 ; 惰性创建图标列表（进程内只建一次：图标序号绑定在这个列表上，重建会让缓存失效）
-; ⚠️ IL_Create 只能传两个参数：本机实测（125% DPI）
-;      两参 IL_Create(16, 16)     → ImageList_GetIconSize = 20×20（小图标，16×1.25）
-;      三参 IL_Create(16, 32, 16) → 40×40（变成「大图标」那一套）
-;    列表是按 LVSIL_SMALL 绑的，绑 40×40 会在 24px 行高里被裁掉 —— 第三个参数绝对不要传。
+; ⚠️ IL_Create 的签名是 (InitialCount, GrowCount, LargeImageList)：**前两个是容量，第三个才决定尺寸**。
+;    本机实测（125%）：
+;      IL_Create(16, 16)     → 20×20（小图标 = SM_CXSMICON 16×1.25）
+;      IL_Create(16, 16, 1)  → 40×40（大图标 = SM_CXICON 32×1.25）
+;    这里必须用**大图标那套**：行内按 22 逻辑像素（≈28 物理）绘制，源图 40 是缩小、清晰；
+;    拿 20 的小图标放大 1.4 倍会糊成一片。
 LauncherIconsEnsure() {
     global LauncherIcons, LAUNCHER_ICON_SIZE, LAUNCHER_ICON_LARGE
     if LauncherIcons
@@ -379,7 +438,7 @@ LauncherIconsEnsure() {
     ;    变成无条件执行，于是 `err` 在没抛异常时是未赋值局部变量，
     ;    读 err.Message 直接抛「This local variable has not been assigned a value」
     try {
-        LauncherIcons := IL_Create(LAUNCHER_ICON_SIZE, LAUNCHER_ICON_LARGE)
+        LauncherIcons := IL_Create(LAUNCHER_ICON_SIZE, LAUNCHER_ICON_LARGE, true)
     } catch as err {
         LauncherIcons := 0
         DebugLog("启动器: 创建图标列表失败 - " err.Message)
@@ -439,10 +498,10 @@ LauncherIconIndexFromLink(linkPath) {
 ; 结果重排 / 选择 / 运行
 ; ------------------------------------------------------------------
 LauncherRefresh() {
-    global LauncherEdit, LauncherList, LauncherResults, LauncherSel, LauncherItems
+    global LauncherEdit, LauncherResults, LauncherSel, LauncherItems, LauncherView
     global LauncherFileModeFlag, LauncherFileActive, LauncherFileQuery, LauncherFileMaxResults
-    global FileSearchEnabled, LAUNCHER_ROWS, LAUNCHER_W
-    if !IsObject(LauncherList)
+    global FileSearchEnabled, LAUNCHER_ROWS
+    if !IsObject(LauncherEdit)
         return
     text := LauncherEdit.Value
     ; 文件模式由 FileSearch.ahk 的纯函数解析：' 前缀 或「空输入按空格」的标记
@@ -468,30 +527,10 @@ LauncherRefresh() {
         }
     }
 
-    ; 列宽：文件模式放出「位置」列（文件名 + 父目录），普通模式只留单列
-    try {
-        if LauncherFileActive {
-            LauncherList.ModifyCol(1, 212)
-            LauncherList.ModifyCol(2, LAUNCHER_W - 220)
-        } else {
-            LauncherList.ModifyCol(1, LAUNCHER_W - 8)
-            LauncherList.ModifyCol(2, 0)
-        }
-    }
-
-    LauncherList.Delete()
-    for item in LauncherResults {
-        iconIndex := LauncherIconIndex(item)
-        options := iconIndex ? "Icon" iconIndex : ""
-        if LauncherFileActive {
-            LauncherList.Add(options, item.name, LauncherFileSubtitle(item))
-        } else
-            LauncherList.Add(options, item.name)
-    }
+    ; 选中项复位到第一行；悬停高亮不跟随刷新（鼠标可能正好停在某行上，交给下一次移动修正）
     LauncherSel := LauncherResults.Length ? 1 : 0
-    if LauncherSel
-        LauncherList.Modify(1, "Select Vis")
-    LauncherRefreshStatus()
+    LauncherBuildView()
+    LauncherPaintFrame()
 }
 
 ; 文件结果的「位置」列：父目录（根目录下的条目就显示根本身）
@@ -526,8 +565,8 @@ LauncherCommandItem(cmd) {
 }
 
 LauncherSelect(delta) {
-    global LauncherSel, LauncherResults, LauncherList
-    if !IsObject(LauncherList) || !LauncherResults.Length
+    global LauncherSel, LauncherResults
+    if !LauncherResults.Length
         return
     next := LauncherSel + delta
     if next < 1
@@ -537,60 +576,146 @@ LauncherSelect(delta) {
     if next = LauncherSel
         return
     LauncherSel := next
-    LauncherList.Modify(next, "Select Vis")
-    LauncherRefreshStatus()
+    LauncherHover := 0        ; 键盘一动就把鼠标悬停态让位给键盘选中
+    LauncherBuildView()
+    LauncherPaintFrame()
     LauncherIdleTouch()
 }
 
-; 底部状态行：左侧「来源 · 路径」（超宽按像素截断），右侧固定提示
-; 两种「空」要分开说：查询为空且暂无最近使用 → 引导文案（首次打开别像坏了）；
-;                     查询非空但没命中     → 「没有匹配项」
-LauncherRefreshStatus() {
-    global LauncherStatusLeft, LauncherStatusRight, LauncherResults, LauncherSel, LauncherEdit
-    global LAUNCHER_STATUS_LEFT_W, LAUNCHER_HINT_TEXT, LAUNCHER_EMPTY_TEXT, LAUNCHER_IDLE_TEXT
-    global LAUNCHER_FILE_HINT_TEXT, LAUNCHER_FILE_GUIDE_TEXT, LAUNCHER_FILE_SCANNING_TEXT
-    global LAUNCHER_FILE_SEARCHING_TEXT
+; ------------------------------------------------------------------
+; 视图模型：把「结果 + 状态」压成一份绘制层能直接吃的结构
+;   抽出来是为了让 GUI 测试可以断言内容（自绘后没有控件文本可读了）。
+; ------------------------------------------------------------------
+LauncherBuildView() {
+    global LauncherView, LauncherResults, LauncherSel, LauncherHover, LauncherEdit
     global LauncherFileActive, LauncherFileQuery
+    global LauncherStatusLeftText, LauncherStatusRightText
+    global LAUNCHER_EMPTY_TEXT, LAUNCHER_IDLE_TEXT, LAUNCHER_FILE_GUIDE_TEXT
+    global LAUNCHER_FILE_SCANNING_TEXT, LAUNCHER_FILE_SEARCHING_TEXT
     global LauncherEverythingPending, LauncherEverythingPendingText
-    if !IsObject(LauncherStatusLeft) || !IsObject(LauncherStatusRight)
-        return
-    ; 预算换算成物理像素：LauncherTextWidthPx 用控件字体量出来的是物理像素，
-    ; 而控件宽度选项是逻辑像素（AHK 会按 A_ScreenDPI/96 放大），不换算会在高 DPI 下过度截断
-    leftMaxPx := Round((LAUNCHER_STATUS_LEFT_W - 4) * A_ScreenDPI / 96)
-    if LauncherFileActive {
-        LauncherStatusRight.Text := LAUNCHER_FILE_HINT_TEXT
-        if !LauncherResults.Length {
-            ; 固定文案（引导 / 扫描中 / 无匹配）不截断：它们的存在就是要被完整读到，
-            ; GUI 测试会按像素断言「放得下」，放不下就说明控件该加宽，而不是悄悄裁掉
-            if (LauncherFileQuery = "")
-                LauncherStatusLeft.Text := LAUNCHER_FILE_GUIDE_TEXT
-            else if (LauncherEverythingPending && LauncherEverythingPendingText = LauncherFileQuery)
-                LauncherStatusLeft.Text := LAUNCHER_FILE_SEARCHING_TEXT
-            else if (LauncherFileIndexScanning() && !LauncherFileIndexReady())
-                LauncherStatusLeft.Text := LAUNCHER_FILE_SCANNING_TEXT
-            else
-                LauncherStatusLeft.Text := LAUNCHER_EMPTY_TEXT
-            return
+
+    ; 模式：文件模式优先，其次 ">" 命令前缀，其余当应用搜索
+    mode := "app"
+    if LauncherFileActive
+        mode := "file"
+    else if IsObject(LauncherEdit) && SubStr(Trim(LauncherEdit.Value), 1, 1) = ">"
+        mode := "cmd"
+
+    rows := []
+    for item in LauncherResults {
+        sub := ""
+        if (mode = "file")
+            sub := LauncherFileSubtitle(item)          ; 父目录
+        else if (mode = "cmd")
+            sub := "cmd /c " item.path
+        rows.Push(Map(
+            "name", item.name,
+            "sub", sub,
+            "icon", LauncherIconIndex(item),           ; 0 = 无图标，绘制层画占位
+            "kind", item.kind))
+    }
+
+    ; 分组标题：空查询的最近使用才有；文件/命令只有一条也不加标题（徽章已表明）
+    group := ""
+    if (mode = "app" && rows.Length && Trim(LauncherEdit.Value) = "")
+        group := "最近使用"
+    else if (mode = "file" && rows.Length)
+        group := "文件"
+
+    ; 空状态：查询非空没命中 → 「没有匹配项」；首次打开无记录 → 引导
+    empty := 0
+    if !rows.Length {
+        if (mode = "file") {
+            if (LauncherFileQuery = "") {
+                empty := Map("t1", "文件搜索", "t2", LAUNCHER_FILE_GUIDE_TEXT)
+            } else if (LauncherEverythingPending && LauncherEverythingPendingText = LauncherFileQuery) {
+                empty := Map("t1", LAUNCHER_FILE_SEARCHING_TEXT, "t2", "Everything 正在返回结果")
+            } else if (LauncherFileIndexScanning() && !LauncherFileIndexReady()) {
+                empty := Map("t1", LAUNCHER_FILE_SCANNING_TEXT, "t2", "首次建立索引，通常几十秒")
+            } else {
+                empty := Map("t1", LAUNCHER_EMPTY_TEXT, "t2", "换个关键词试试")
+            }
+        } else if (mode = "cmd") {
+            empty := Map("t1", "输入命令后回车执行", "t2", "以 > 开头，整条交给 cmd 执行")
+        } else if (Trim(LauncherEdit.Value) = "") {
+            empty := Map("t1", "还没有使用记录", "t2", LAUNCHER_IDLE_TEXT)
+        } else {
+            empty := Map("t1", LAUNCHER_EMPTY_TEXT, "t2", "试试更短的关键词，或按 ' 搜索文件")
         }
-        index := LauncherSel
-        if (index < 1 || index > LauncherResults.Length)
-            index := 1
-        text := "文件 · " LauncherResults[index].path
-        LauncherStatusLeft.Text := LauncherTruncateToPx(text, LauncherStatusLeft.Hwnd, leftMaxPx)
-        return
     }
-    LauncherStatusRight.Text := LAUNCHER_HINT_TEXT
-    if !LauncherResults.Length {
-        query := IsObject(LauncherEdit) ? Trim(LauncherEdit.Value) : ""
-        LauncherStatusLeft.Text := (query = "") ? LAUNCHER_IDLE_TEXT : LAUNCHER_EMPTY_TEXT
-        return
-    }
+
+    ; 选中项：越界时回落到第一行（LauncherSel 可能来自上一次刷新）
     index := LauncherSel
-    if (index < 1 || index > LauncherResults.Length)
+    if (rows.Length && (index < 1 || index > rows.Length))
         index := 1
-    item := LauncherResults[index]
-    text := LauncherSourceLabel(item.kind) " · " item.path
-    LauncherStatusLeft.Text := LauncherTruncateToPx(text, LauncherStatusLeft.Hwnd, leftMaxPx)
+    if !rows.Length
+        index := 0
+
+    ; 状态栏：徽章 = 来源；正文 = 路径（文件模式给完整路径）
+    badge := ""
+    statusLeft := ""
+    if index {
+        item := LauncherResults[index]
+        badge := LauncherSourceLabel(item.kind)
+        statusLeft := item.path
+    }
+    ; 提示：文件模式即使没结果也要提示「esc 文件模式」（否则用户不知道自己在文件模式里）
+    hintKind := "none"
+    if index
+        hintKind := (mode = "file") ? "file" : "app"
+    else if (mode = "file")
+        hintKind := "file"
+    LauncherStatusLeftText := statusLeft
+    LauncherStatusRightText := LauncherHintText(hintKind)
+
+    LauncherView := Map(
+        "mode", mode,
+        "group", group,
+        "rows", rows,
+        "sel", index,
+        "hover", LauncherHover,
+        "empty", empty,
+        "badge", badge,
+        "statusLeft", statusLeft,
+        "hint", LauncherHintTokens(hintKind))
+}
+
+; 提示文案的单一来源：绘制用的 token 与测试断言的文本都由这里派生
+;   每组 {keys:[...], label:"..."}，组之间用 " · " 连接
+LauncherHintSpec(kind) {
+    if (kind = "file")
+        return [Map("keys", ["↑", "↓"], "label", "选择"), Map("keys", ["↵"], "label", "打开")
+            , Map("keys", ["esc"], "label", "文件模式")]
+    if (kind = "none")
+        return [Map("keys", ["esc"], "label", "关闭")]
+    return [Map("keys", ["↑", "↓"], "label", "选择"), Map("keys", ["↵"], "label", "运行")
+        , Map("keys", ["esc"], "label", "关闭")]
+}
+
+LauncherHintTokens(kind) {
+    tokens := []
+    spec := LauncherHintSpec(kind)
+    for gi, group in spec {
+        if (gi > 1)
+            tokens.Push(Map("t", " · "))
+        for key in group["keys"]
+            tokens.Push(Map("k", key))
+        tokens.Push(Map("t", " " group["label"]))
+    }
+    return tokens
+}
+
+LauncherHintText(kind) {
+    text := ""
+    spec := LauncherHintSpec(kind)
+    for gi, group in spec {
+        if (gi > 1)
+            text .= " · "
+        for key in group["keys"]
+            text .= key
+        text .= " " group["label"]
+    }
+    return text
 }
 
 ; 来源标签（状态行与测试共用）：开始菜单 / 手写 / UWP / 命令 / 文件
@@ -610,54 +735,8 @@ LauncherSourceLabel(kind) {
     return "其他"
 }
 
-; 按像素宽度截断文本（末尾补 …）。屏幕上的「放不下」是像素问题，不是字符数问题。
-LauncherTruncateToPx(text, hwnd, maxPx) {
-    if (maxPx <= 0 || !hwnd)
-        return text
-    if (LauncherTextWidthPx(text, hwnd) <= maxPx)
-        return text
-    ellipsis := "…"
-    length := StrLen(text)
-    while (length > 0) {
-        candidate := SubStr(text, 1, length)
-        ; 不要切出孤立代理：末位是高代理说明这一刀落在 emoji 中间，退一个码元再试
-        lastCode := Ord(SubStr(candidate, -1))
-        if (lastCode >= 0xD800 && lastCode <= 0xDBFF) {
-            length -= 1
-            continue
-        }
-        candidate .= ellipsis
-        if (LauncherTextWidthPx(candidate, hwnd) <= maxPx)
-            return candidate
-        length -= 1
-    }
-    return ellipsis
-}
-
-; 用控件自己的字体量一段文字的像素宽度（不依赖任何全局 DC / 字体状态）
-; 任何一步失败都返回 0：这个函数只服务「状态行截断」这种装饰性逻辑，绝不能因量宽失败弹错
-LauncherTextWidthPx(text, hwnd) {
-    global WM_GETFONT
-    hdc := DllCall("GetDC", "ptr", hwnd, "ptr")
-    if !hdc
-        return 0
-    width := 0
-    try {
-        hfont := DllCall("SendMessage", "ptr", hwnd, "uint", WM_GETFONT, "ptr", 0, "ptr", 0, "ptr")
-        previous := 0
-        if hfont
-            previous := DllCall("SelectObject", "ptr", hdc, "ptr", hfont, "ptr")
-        size := Buffer(8, 0)
-        DllCall("GetTextExtentPoint32", "ptr", hdc, "wstr", text, "int", StrLen(text), "ptr", size)
-        width := NumGet(size, 0, "Int")
-        if previous
-            DllCall("SelectObject", "ptr", hdc, "ptr", previous)
-    } catch {
-        width := 0
-    }
-    DllCall("ReleaseDC", "ptr", hwnd, "ptr", hdc)
-    return width
-}
+; 注：状态行的像素级截断已交给绘制层（Gdip 的 StringTrimming 省略号，见 Paint.ahk）；
+; 原来的 LauncherTruncateToPx / LauncherTextWidthPx 依赖「控件字体 + 控件句柄」，自绘后没有控件可量，已删。
 
 LauncherRun() {
     global LauncherResults, LauncherSel
@@ -835,19 +914,87 @@ LauncherOnActivate(wParam, lParam, msg, hwnd) {
     return ""
 }
 
-LauncherOnRowClick(ctrl, row) {
-    global LauncherSel
-    if !row
-        return
-    LauncherSel := row
-    LauncherRun()
+; ------------------------------------------------------------------
+; 鼠标：自绘之后没有控件承载「行」，命中测试直接算几何（与绘制同一套矩形）
+;   WM_LBUTTONDOWN 才投给父窗口：画布是静态控件，默认对命中测试透明；
+;   落在输入框上的点击会被 Edit 自己吃掉，不会走到这里。
+; ------------------------------------------------------------------
+LauncherOnMouseMove(wParam, lParam, msg, hwnd) {
+    global LauncherGui, LauncherHover, LauncherView, LauncherScale
+    if !LauncherGui || hwnd != LauncherGui.Hwnd
+        return ""
+    if !LauncherView.Count
+        return ""
+    LauncherMouseHit(lParam, &row)
+    if (row != LauncherHover) {
+        LauncherHover := row
+        LauncherView["hover"] := row
+        LauncherPaintFrame()
+    }
+    LauncherTrackLeave()
+    return ""
 }
 
-; 列表拿到焦点（点空白区）时把焦点交还输入框，保证「随时能继续打字」
-LauncherOnListFocus(ctrl, info) {
-    global LauncherEdit
-    if LauncherEdit
-        LauncherEdit.Focus()
+LauncherOnMouseDown(wParam, lParam, msg, hwnd) {
+    global LauncherGui, LauncherView, LauncherSel
+    if !LauncherGui || hwnd != LauncherGui.Hwnd
+        return ""
+    if !LauncherView.Count
+        return ""
+    LauncherMouseHit(lParam, &row)
+    if !row
+        return ""
+    LauncherSel := row
+    LauncherRun()          ; 点行即运行（Alfred 同款）
+    return 1
+}
+
+; 鼠标移出窗口：清掉悬停，否则行上会留一块高亮
+LauncherOnMouseLeave(wParam, lParam, msg, hwnd) {
+    global LauncherGui, LauncherHover, LauncherView
+    if !LauncherGui || hwnd != LauncherGui.Hwnd
+        return ""
+    if (LauncherHover = 0)
+        return ""
+    LauncherHover := 0
+    LauncherView["hover"] := 0
+    LauncherPaintFrame()
+    return ""
+}
+
+; 自绘整窗：不再让系统擦背景（擦了会先闪一下底色再被画布盖住）
+LauncherOnEraseBkgnd(wParam, lParam, msg, hwnd) {
+    global LauncherGui
+    if !LauncherGui || hwnd != LauncherGui.Hwnd
+        return ""
+    return 1
+}
+
+; lParam 高低字 → 客户区物理坐标 → 逻辑坐标 → 行号（0 = 不在任何行上）
+LauncherMouseHit(lParam, &row) {
+    global LauncherView, LauncherScale
+    row := 0
+    x := lParam & 0xFFFF
+    y := (lParam >> 16) & 0xFFFF
+    if (x = 0 && y = 0)
+        return
+    if !LauncherView.Count
+        return
+    rows := LauncherView["rows"]
+    row := LauncherRowAtPoint(LauncherLayout(), x / LauncherScale, y / LauncherScale
+        , LauncherView["group"] != "", rows.Length)
+}
+
+; 让系统在鼠标离开窗口时补一条 WM_MOUSELEAVE（TME_LEAVE 是一次性的，每次移动都要重挂）
+LauncherTrackLeave() {
+    global LauncherGui
+    if !LauncherGui
+        return
+    tme := Buffer(16, 0)
+    NumPut("uint", 16, tme, 0)
+    NumPut("uint", 0x2, tme, 4)                 ; TME_LEAVE
+    NumPut("ptr", LauncherGui.Hwnd, tme, 8)
+    try DllCall("TrackMouseEvent", "ptr", tme)
 }
 
 ; ------------------------------------------------------------------

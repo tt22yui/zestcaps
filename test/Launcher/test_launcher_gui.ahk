@@ -1,12 +1,15 @@
 ; ==================================================================
-; GUI 回归测试：应用启动器浮窗
+; GUI 回归测试：应用启动器浮窗（Gdip 自绘版）
 ; 覆盖（都是「只有真窗口里才看得见」的行为）：
-;   1) 打开后输入框 / 列表 / 状态行控件均已建好，且列表行数 == 结果条数
-;   2) 图标列表真的绑到了 ListView（LVM_GETIMAGELIST），并确实取到了图标
-;   3) 深/浅主题下列表底色（LVM_GETBKCOLOR）与调色板一致，输入框画刷已创建
-;   4) 底部状态行：左侧「来源 · 路径」随选中项变化、超宽按像素截断；右侧固定提示
-;   5) 无匹配时左侧显示「没有匹配项」
-;   6) Esc 能关窗（走 WM_KEYDOWN → OnMessage，必须是排队消息，故用 PostMessage）
+;   1) 打开后窗口 / 输入框 / 画布控件均已建好，画布位图已创建
+;   2) 图标列表尺寸正确（小图标那一套，Round(22 × DPI/96)）
+;   3) 深/浅主题下视图模型用的是对应调色板，输入框画刷已建/已重建
+;   4) 视图模型：行数、分组标题、选中行、状态栏徽章与正文、键位提示文案
+;   5) 无匹配 / 首次打开 → 空状态文案（自绘后没有控件文本，断言 view.empty）
+;   6) 文件模式：徽章、提示、行内二级路径（父目录）
+;   7) 命中测试：几何纯函数把点和行对应起来（点击行即运行的依据）
+;   8) 文案放得下：用 Gdip 真量一次宽度（静态控件截断是静默的）
+;   9) Esc 能关窗（走 WM_KEYDOWN → OnMessage，必须是排队消息，故用 PostMessage）
 ; 带看门狗（15 秒强制关窗退出），结果写入 %TEMP%\_tmp_launcher_gui.txt
 ; ⚠️ 本用例会创建可见窗口，只能在 Windows 沙箱里跑（test\sandbox\run_tests_in_sandbox.ps1），
 ;    不要在本机桌面弹窗。
@@ -85,14 +88,17 @@ Check(cond, label) {
     }
 }
 
-; 读 ListView 的某个颜色（0x1000 = LVM_GETBKCOLOR）
-ListViewColor(hwnd, message) {
-    return DllCall("SendMessage", "ptr", hwnd, "uint", message, "ptr", 0, "ptr", 0, "ptr")
-}
-
-; 读 ListView 当前绑定的图像列表句柄（0x1002 = LVM_GETIMAGELIST，wParam 1 = LVSIL_SMALL）
-ListViewImageList(hwnd) {
-    return DllCall("SendMessage", "ptr", hwnd, "uint", 0x1002, "ptr", 1, "ptr", 0, "ptr")
+; 用画布位图的 Gdip graphics 量一段文字的物理像素宽度
+TextWidthPx(text, role) {
+    global LauncherCanvasBitmap, LauncherScale
+    if !LauncherCanvasBitmap
+        return 0
+    g := Gdip_GraphicsFromImage(LauncherCanvasBitmap)
+    if !g
+        return 0
+    w := LauncherMeasureW(g, text, LauncherPaintFont(role, LauncherScale))
+    Gdip_DeleteGraphics(g)
+    return w
 }
 
 ; ------------------------------------------------------------------
@@ -127,38 +133,32 @@ LauncherOpen()
 Sleep 300
 
 Check(IsObject(LauncherGui) && WinExist("ahk_id " LauncherGui.Hwnd), "启动器窗口已打开")
-Check(IsObject(LauncherEdit) && IsObject(LauncherList), "输入框与结果列表已创建")
-Check(IsObject(LauncherStatusLeft) && IsObject(LauncherStatusRight), "底部状态行（左右两段）已创建")
-Check(LauncherStatusRight.Text = LAUNCHER_HINT_TEXT
-    , "右侧固定提示应为 [" LAUNCHER_HINT_TEXT "]，实际 [" LauncherStatusRight.Text "]")
+Check(IsObject(LauncherEdit) && IsObject(LauncherCanvas), "输入框与画布控件已创建")
+Check(LauncherCanvasBitmap != 0, "画布位图已创建（否则整窗没有内容）")
+Check(LauncherCanvasHbm != 0, "画布已输出过一帧（HBITMAP 非 0）")
+Check(IsObject(LauncherView) && LauncherView.Count > 0, "视图模型已构建")
 
 Step("主题与图标断言")
-; 主题：窗口底色 + 列表底色都要跟调色板一致（浅色下也不许出现深色窗口配白底列表）
+; 主题：调色板必须是当前主题那份（自绘后窗口底色也来自它）
 lgPal := ThemeClipPal()
-Check(LauncherGui.BackColor = lgPal["bg"]
-    , "窗口底色应为主题色 [" lgPal["bg"] "]，实际 [" LauncherGui.BackColor "]")
-lgExpectListBk := LauncherColorRef(lgPal["surface"])
-lgActualListBk := ListViewColor(LauncherList.Hwnd, 0x1000)
-Check(lgActualListBk = lgExpectListBk
-    , "列表底色应为 " lgExpectListBk "（" lgPal["surface"] "），实际 " lgActualListBk)
+Check(LauncherPal.Count > 0 && LauncherPal["surface"] = lgPal["surface"]
+    , "调色板应为当前主题（surface 期望 " lgPal["surface"] "，实际 " LauncherPal["surface"] ")")
+Check(LauncherGui.BackColor = lgPal["surface"]
+    , "窗口底色应与卡片表面一致 [" lgPal["surface"] "]，实际 [" LauncherGui.BackColor "]")
 Check(LauncherEditBrush != 0, "输入框底色画刷已创建（WM_CTLCOLOREDIT 才有刷子可返回）")
+Check(LauncherEditBk = LauncherColorRef(lgPal["surface"])
+    , "输入框底色应与卡片表面一致，实际 " LauncherEditBk)
 
-; 图标列表：IL_Create 成功时必须已绑到 ListView
-lgBoundIl := ListViewImageList(LauncherList.Hwnd)
-Check(LauncherIcons ? (lgBoundIl = LauncherIcons) : (lgBoundIl = 0)
-    , "ListView 已绑定图标列表（LauncherIcons=" LauncherIcons "，绑定=" lgBoundIl "）")
-
-; 图标尺寸：必须是「小图标」那套（Round(16 × DPI/96)），不能变成大图标
-; 回归：IL_Create 传第三个参数会让整张列表变成大图标（实测 125% DPI 下 40×40），
-;       而列表是按 LVSIL_SMALL 绑的，40×40 会撑破 24px 行高被裁掉
+; 图标源尺寸：必须**不小于**行内绘制尺寸（Round(22 × DPI/96)），否则会被放大而糊
+; ⚠️ IL_Create 的第三个参数才是「大图标」，前两个是容量 —— 传错就退回 20×20 小图标
 if LauncherIcons {
     lgIconCx := 0
     lgIconCy := 0
     lgSizeOk := DllCall("ImageList_GetIconSize", "ptr", LauncherIcons, "int*", &lgIconCx, "int*", &lgIconCy, "int")
-    lgExpectCx := Round(LAUNCHER_ICON_SIZE * A_ScreenDPI / 96)
+    lgNeedCx := Round(LAUNCHER_ICON_SIZE * A_ScreenDPI / 96)
     Check(lgSizeOk, "ImageList_GetIconSize 调用成功")
-    Check(lgIconCx = lgExpectCx
-        , "图标应为小图标尺寸 " lgExpectCx "（16 × " A_ScreenDPI "/96），实际 " lgIconCx "（cy=" lgIconCy "）")
+    Check(lgIconCx >= lgNeedCx
+        , "图标源边长应 ≥ 行内绘制 " lgNeedCx "（22 × " A_ScreenDPI "/96），实际 " lgIconCx "（cy=" lgIconCy "）")
     Check(lgIconCx = lgIconCy, "图标应保持正方形，实际 " lgIconCx "×" lgIconCy)
 }
 
@@ -167,18 +167,24 @@ if LauncherIcons {
 ; ------------------------------------------------------------------
 Step("最近使用断言")
 Sleep 100
-Check(LauncherResults.Length = 2, "空查询应只列 2 个有记录的应用，实际 " LauncherResults.Length)
-if (LauncherResults.Length >= 1)
-    Check(LauncherResults[1].name = "记事本 Test"
-        , "用得更多的应排第一，实际 " LauncherResults[1].name)
-if (LauncherResults.Length >= 2)
-    Check(LauncherResults[2].name = "手写样例", "第二项应为手写样例，实际 " LauncherResults[2].name)
-; 空查询下状态行同样要跟着选中项刷新（来源标签为 app）
-Check(InStr(LauncherStatusLeft.Text, "开始菜单 · ") = 1
-    , "空查询时左侧应显示「开始菜单 · 路径」，实际 [" LauncherStatusLeft.Text "]")
+lgRows := LauncherView["rows"]
+Check(lgRows.Length = 2, "空查询应只列 2 个有记录的应用，实际 " lgRows.Length)
+Check(LauncherView["group"] = "最近使用", "空查询应带「最近使用」分组标题，实际 [" LauncherView["group"] "]")
+if (lgRows.Length >= 1)
+    Check(lgRows[1]["name"] = "记事本 Test"
+        , "用得更多的应排第一，实际 " lgRows[1]["name"])
+if (lgRows.Length >= 2)
+    Check(lgRows[2]["name"] = "手写样例", "第二项应为手写样例，实际 " lgRows[2]["name"])
+Check(LauncherView["sel"] = 1, "刷新后应默认选中第 1 行，实际 " LauncherView["sel"])
+; 状态栏：徽章 = 来源标签，正文 = 路径
+Check(LauncherView["badge"] = "开始菜单"
+    , "空查询时徽章应为「开始菜单」，实际 [" LauncherView["badge"] "]")
+Check(LauncherStatusLeftText != "", "状态栏正文应显示选中项的路径")
+Check(LauncherStatusRightText = LAUNCHER_HINT_TEXT
+    , "右侧提示应为 [" LAUNCHER_HINT_TEXT "]，实际 [" LauncherStatusRightText "]")
 
 ; ------------------------------------------------------------------
-; 输入查询：结果行数 / 图标 / 状态行
+; 输入查询：结果行数 / 图标 / 状态栏
 ; ------------------------------------------------------------------
 Step("输入查询断言")
 lgSample := "记事"
@@ -187,10 +193,9 @@ LauncherEdit.Value := lgSample
 LauncherRefresh()
 Sleep 150
 
-Check(LauncherResults.Length > 0, "查询 [" lgSample "] 应有匹配结果")
-Check(LauncherList.GetCount() = LauncherResults.Length
-    , "列表行数应等于结果条数（行 " LauncherList.GetCount() " / 结果 " LauncherResults.Length "）")
-Check(LauncherSel = 1, "刷新后应默认选中第 1 行，实际 " LauncherSel)
+lgRows := LauncherView["rows"]
+Check(lgRows.Length > 0, "查询 [" lgSample "] 应有匹配结果")
+Check(LauncherView["group"] = "", "有查询时不应显示分组标题，实际 [" LauncherView["group"] "]")
 
 ; 图标：解析过的项都应进缓存，且至少一项真的拿到了图标（记事本 exe）
 lgIconTotal := LauncherIconCache.Count
@@ -202,24 +207,22 @@ for lgIconKey, lgIconVal in LauncherIconCache {
 Check(lgIconTotal > 0, "应至少尝试解析过一项图标（缓存 " lgIconTotal " 条）")
 Check(lgIconHits > 0, "应至少取到 1 个图标（成功 " lgIconHits " / 尝试 " lgIconTotal "）")
 
-; 状态行左侧：来源标签 + 路径（路径可能被截断，截断时后半段应是省略号）
+; 状态栏左侧：徽章 + 路径
 lgFirst := LauncherResults[1]
 lgExpectLabel := LauncherSourceLabel(lgFirst.kind)
-Check(InStr(LauncherStatusLeft.Text, lgExpectLabel " · ") = 1
-    , "左侧应以「" lgExpectLabel " · 」开头，实际 [" LauncherStatusLeft.Text "]")
-lgBody := SubStr(LauncherStatusLeft.Text, StrLen(lgExpectLabel) + 4)
-lgBodyOk := (lgBody = lgFirst.path)
-if (!lgBodyOk && SubStr(lgBody, -1) = "…")
-    lgBodyOk := (SubStr(lgFirst.path, 1, StrLen(lgBody) - 1) = SubStr(lgBody, 1, -1))
-Check(lgBodyOk, "左侧正文应是完整路径或它的截断，实际 [" lgBody "] vs [" lgFirst.path "]")
+Check(LauncherView["badge"] = lgExpectLabel
+    , "徽章应为「" lgExpectLabel "」，实际 [" LauncherView["badge"] "]")
+Check(LauncherStatusLeftText = lgFirst.path
+    , "状态栏正文应是完整路径，实际 [" LauncherStatusLeftText "] vs [" lgFirst.path "]")
 
-; 选中第 2 行 → 左侧文本随之变化（若只有 1 条则跳过，不计失败）
+; 选中第 2 行 → 状态栏正文随之变化（若只有 1 条则跳过，不计失败）
 if (LauncherResults.Length >= 2) {
-    lgBefore := LauncherStatusLeft.Text
+    lgBefore := LauncherStatusLeftText
     LauncherSelect(1)
     Sleep 100
     Check(LauncherSel = 2, "↓ 后选中行应为 2，实际 " LauncherSel)
-    Check(LauncherStatusLeft.Text != lgBefore, "选中行变化后左侧状态行应刷新")
+    Check(LauncherView["sel"] = 2, "视图模型的选中行应同步为 2，实际 " LauncherView["sel"])
+    Check(LauncherStatusLeftText != lgBefore, "选中行变化后状态栏正文应刷新")
 }
 
 ; 来源标签：三类索引项的标签各不相同（命令项单独验）
@@ -229,28 +232,38 @@ Check(LauncherSourceLabel("uwp") = "UWP", "uwp 的来源标签应为「UWP」")
 Check(LauncherSourceLabel("cmd") = "命令", "cmd 的来源标签应为「命令」")
 
 ; ------------------------------------------------------------------
-; 按像素截断：长文本必须被截到给定宽度以内且以省略号结尾
+; 命中测试：几何纯函数（点击行即运行就靠它把点映射到行）
 ; ------------------------------------------------------------------
-Step("像素截断断言")
-lgLongPath := "C:\Program Files\Some Very Long Vendor Name\Another Very Long Sub Folder\app.exe"
-lgTruncated := LauncherTruncateToPx(lgLongPath, LauncherStatusLeft.Hwnd, 120)
-Check(lgTruncated != lgLongPath, "超宽文本应被截断")
-Check(SubStr(lgTruncated, -1) = "…", "截断结果应以省略号结尾，实际 [" lgTruncated "]")
-lgWidth := LauncherTextWidthPx(lgTruncated, LauncherStatusLeft.Hwnd)
-Check(lgWidth <= 120, "截断后宽度应 ≤ 120px，实际 " lgWidth)
-Check(LauncherTruncateToPx("短", LauncherStatusLeft.Hwnd, 400) = "短", "不超宽时不应截断")
+Step("命中测试断言")
+lgLayout := LauncherLayout()
+lgHasGroup := (LauncherView["group"] != "")
+lgRowTop := LauncherRowY(lgLayout, 2, lgHasGroup)
+lgMidX := lgLayout["rowX"] + lgLayout["rowW"] / 2
+Check(LauncherRowAtPoint(lgLayout, lgMidX, lgRowTop + lgLayout["rowH"] / 2, lgHasGroup, 3) = 2
+    , "第 2 行中线应命中第 2 行")
+Check(LauncherRowAtPoint(lgLayout, lgMidX, lgRowTop - 2, lgHasGroup, 3) = 1
+    , "第 2 行上方的边界外一点应命中第 1 行")
+Check(LauncherRowAtPoint(lgLayout, lgMidX, LauncherListTop(lgLayout, lgHasGroup) - 4, lgHasGroup, 3) = 0
+    , "列表上方（分组标题区 / 输入区）不应命中任何行")
+Check(LauncherRowAtPoint(lgLayout, 2, lgRowTop + 10, lgHasGroup, 3) = 0
+    , "行左外（窗口内边距）不应命中任何行")
+Check(LauncherRowAtPoint(lgLayout, lgMidX, LauncherRowY(lgLayout, 4, lgHasGroup) + 10, lgHasGroup, 3) = 0
+    , "超出结果条数（第 4 行）不应命中")
 
 ; ------------------------------------------------------------------
-; 无匹配 → 左侧「没有匹配项」
+; 无匹配 → 空状态 + 徽章收起
 ; ------------------------------------------------------------------
 Step("无匹配断言")
 LauncherEdit.Value := "zzzzzzzzzz"
 LauncherRefresh()
 Sleep 100
 Check(LauncherResults.Length = 0, "无匹配查询应得空结果")
-Check(LauncherList.GetCount() = 0, "无匹配查询下列表应为空")
-Check(LauncherStatusLeft.Text = LAUNCHER_EMPTY_TEXT
-    , "无匹配时左侧应显示 [" LAUNCHER_EMPTY_TEXT "]，实际 [" LauncherStatusLeft.Text "]")
+Check(LauncherView["rows"].Length = 0, "无匹配查询时视图行数应为 0")
+Check(IsObject(LauncherView["empty"]) && LauncherView["empty"]["t1"] = LAUNCHER_EMPTY_TEXT
+    , "空状态首行应为 [" LAUNCHER_EMPTY_TEXT "]，实际 [" (IsObject(LauncherView["empty"]) ? LauncherView["empty"]["t1"] : "（无）") "]")
+Check(LauncherView["badge"] = "", "没有选中项时徽章应收起，实际 [" LauncherView["badge"] "]")
+Check(LauncherStatusRightText = LauncherHintText("none")
+    , "没有可选项时提示应只剩关闭，实际 [" LauncherStatusRightText "]")
 
 ; ------------------------------------------------------------------
 ; 拼音：中文条目用首字母 / 全拼都能搜到（纯英文条目行为不变）
@@ -273,7 +286,7 @@ Sleep 100
 Check(LauncherResults.Length = 1, "查询 [wx] 应只命中 1 条，实际 " LauncherResults.Length)
 Check(LauncherResults.Length >= 1 && LauncherResults[1].name = "微信 测试"
     , "首字母 wx 应命中「微信 测试」，实际 " (LauncherResults.Length ? LauncherResults[1].name : "（无结果）"))
-Check(LauncherList.GetCount() = LauncherResults.Length, "拼音命中后列表行数应与结果条数一致")
+Check(LauncherView["rows"].Length = LauncherResults.Length, "拼音命中后视图行数应与结果条数一致")
 ; 全拼：weixin → 命中同一项（88 档：全拼前缀）
 LauncherEdit.Value := "weixin"
 LauncherRefresh()
@@ -287,7 +300,7 @@ Sleep 100
 Check(LauncherResults.Length = 0, "wechat 不应命中任何条目，实际 " LauncherResults.Length)
 
 ; ------------------------------------------------------------------
-; 深色分支：ThemeMode 强制 dark 后重开一次，验证窗口/列表/输入框都换到深色板
+; 深色分支：ThemeMode 强制 dark 后重开一次，验证调色板与输入框画刷都换到深色板
 ; （沙箱的系统主题是浅色，不强制就永远测不到深色分支）
 ; ------------------------------------------------------------------
 Step("深色分支断言")
@@ -297,16 +310,16 @@ Sleep 150
 LauncherOpen()
 Sleep 250
 lgDarkPal := ThemeClipPal()
-Check(LauncherGui.BackColor = lgDarkPal["bg"]
-    , "深色窗口底色应为 [" lgDarkPal["bg"] "]，实际 [" LauncherGui.BackColor "]")
-lgDarkListBk := ListViewColor(LauncherList.Hwnd, 0x1000)
-lgDarkExpectBk := LauncherColorRef(lgDarkPal["surface"])
-Check(lgDarkListBk = lgDarkExpectBk
-    , "深色列表底色应为 " lgDarkExpectBk "（" lgDarkPal["surface"] "），实际 " lgDarkListBk)
+Check(LauncherPal["surface"] = lgDarkPal["surface"]
+    , "深色调色板应为 [" lgDarkPal["surface"] "]，实际 [" LauncherPal["surface"] "]")
+Check(LauncherGui.BackColor = lgDarkPal["surface"]
+    , "深色窗口底色应为 [" lgDarkPal["surface"] "]，实际 [" LauncherGui.BackColor "]")
 Check(LauncherEditBrush != 0, "深色下输入框画刷应已重建（不能沿用浅色画刷）")
 Check(LauncherEditBk = LauncherColorRef(lgDarkPal["surface"])
     , "深色下输入框底色应与深色板一致，实际 " LauncherEditBk)
 Check(ThemeIsLight() = false, "ThemeMode=dark 时 ThemeIsLight 应为 false")
+Check(LauncherCanvasBitmap != 0, "深色重开后画布位图应重新创建")
+Check(LauncherCanvasHbm != 0, "深色重开后应已画过一帧")
 ThemeMode := "auto"          ; 立刻恢复，后面的断言不依赖主题
 
 ; ------------------------------------------------------------------
@@ -319,18 +332,16 @@ if FileExist(LAUNCHER_USAGE_FILE)
     try FileDelete(LAUNCHER_USAGE_FILE)   ; 清掉使用记录，制造「首次打开」状态
 LauncherOpen()
 Sleep 250
-Check(LauncherResults.Length = 0, "无使用记录时空查询应为空结果")
-Check(LauncherStatusLeft.Text = LAUNCHER_IDLE_TEXT
-    , "空查询无记录时左侧应显示 [" LAUNCHER_IDLE_TEXT "]，实际 [" LauncherStatusLeft.Text "]")
-Check(LauncherStatusLeft.Text != LAUNCHER_EMPTY_TEXT
-    , "空查询无记录时不应显示「" LAUNCHER_EMPTY_TEXT "」")
-; 文案必须真的放得下（静态控件放不下就是静默截断，代码和日志都看不出来）
-lgStatusRect := Buffer(16, 0)
-DllCall("GetWindowRect", "ptr", LauncherStatusLeft.Hwnd, "ptr", lgStatusRect)
-lgStatusCtrlW := NumGet(lgStatusRect, 8, "int") - NumGet(lgStatusRect, 0, "int")
-lgIdleTextW := LauncherTextWidthPx(LAUNCHER_IDLE_TEXT, LauncherStatusLeft.Hwnd)
-Check(lgIdleTextW <= lgStatusCtrlW
-    , "引导文案应能完整显示（文字 " lgIdleTextW "px ≤ 控件 " lgStatusCtrlW "px）")
+Check(LauncherView["rows"].Length = 0, "无使用记录时空查询应为空结果")
+Check(IsObject(LauncherView["empty"]) && InStr(LauncherView["empty"]["t2"], "输入应用名") = 1
+    , "首次打开应给出引导文案，实际 [" (IsObject(LauncherView["empty"]) ? LauncherView["empty"]["t2"] : "（无）") "]")
+Check(LauncherView["empty"]["t1"] != LAUNCHER_EMPTY_TEXT
+    , "首次打开不应显示「" LAUNCHER_EMPTY_TEXT "」")
+; 文案必须真的放得下（自绘也会裁，只是从控件截断变成绘制层省略号）
+lgGuideW := TextWidthPx(LauncherView["empty"]["t2"], "empty2")
+lgGuideMax := Round((LAUNCHER_W - 40) * A_ScreenDPI / 96)
+Check(lgGuideW > 0 && lgGuideW <= lgGuideMax
+    , "引导文案应能完整显示（文字 " lgGuideW "px ≤ 可用 " lgGuideMax "px）")
 
 ; ------------------------------------------------------------------
 ; 文件搜索模式：空格进入 / ' 前缀 / 引导文案 / 无结果文案 / Esc 只退出模式
@@ -346,39 +357,31 @@ DllCall("PostMessage", "ptr", lgEditHwnd2, "uint", 0x0102, "ptr", 0x20, "ptr", 0
 Sleep 200
 Check(LauncherFileActive, "空输入按空格应进入文件模式")
 Check(LauncherEdit.Value = "", "这次空格应被吞掉（输入框仍为空），实际 [" LauncherEdit.Value "]")
-Check(LauncherResults.Length = 0, "文件模式空查询不应列出文件，实际 " LauncherResults.Length)
-Check(LauncherStatusLeft.Text = LAUNCHER_FILE_GUIDE_TEXT
-    , "空查询左侧应显示 [" LAUNCHER_FILE_GUIDE_TEXT "]，实际 [" LauncherStatusLeft.Text "]")
-Check(LauncherStatusRight.Text = LAUNCHER_FILE_HINT_TEXT
-    , "文件模式右侧提示应为 [" LAUNCHER_FILE_HINT_TEXT "]，实际 [" LauncherStatusRight.Text "]")
-; 两句长文案都必须真的放得下（放不下就是静默截断，代码与日志都看不出来）
-lgLeftRect := Buffer(16, 0)
-DllCall("GetWindowRect", "ptr", LauncherStatusLeft.Hwnd, "ptr", lgLeftRect)
-lgLeftCtrlW := NumGet(lgLeftRect, 8, "int") - NumGet(lgLeftRect, 0, "int")
-lgGuideW := LauncherTextWidthPx(LAUNCHER_FILE_GUIDE_TEXT, LauncherStatusLeft.Hwnd)
-Check(lgGuideW <= lgLeftCtrlW
-    , "文件引导文案应能完整显示（文字 " lgGuideW "px ≤ 控件 " lgLeftCtrlW "px）")
-lgRightRect := Buffer(16, 0)
-DllCall("GetWindowRect", "ptr", LauncherStatusRight.Hwnd, "ptr", lgRightRect)
-lgRightCtrlW := NumGet(lgRightRect, 8, "int") - NumGet(lgRightRect, 0, "int")
-lgFileHintW := LauncherTextWidthPx(LAUNCHER_FILE_HINT_TEXT, LauncherStatusRight.Hwnd)
-Check(lgFileHintW <= lgRightCtrlW
-    , "文件模式提示应能完整显示（文字 " lgFileHintW "px ≤ 控件 " lgRightCtrlW "px）")
+Check(LauncherView["mode"] = "file", "视图模式应为 file，实际 [" LauncherView["mode"] "]")
+Check(LauncherView["rows"].Length = 0, "文件模式空查询不应列出文件，实际 " LauncherView["rows"].Length)
+Check(IsObject(LauncherView["empty"]) && LauncherView["empty"]["t2"] = LAUNCHER_FILE_GUIDE_TEXT
+    , "空查询应给出文件搜索引导，实际 [" (IsObject(LauncherView["empty"]) ? LauncherView["empty"]["t2"] : "（无）") "]")
+Check(LauncherStatusRightText = LAUNCHER_FILE_HINT_TEXT
+    , "文件模式提示应为 [" LAUNCHER_FILE_HINT_TEXT "]，实际 [" LauncherStatusRightText "]")
+; 引导文案必须真的放得下
+lgFileGuideW := TextWidthPx(LAUNCHER_FILE_GUIDE_TEXT, "empty2")
+Check(lgFileGuideW > 0 && lgFileGuideW <= Round((LAUNCHER_W - 40) * A_ScreenDPI / 96)
+    , "文件引导文案应能完整显示（文字 " lgFileGuideW "px）")
 
-; ' 前缀 + 查询：命中 notepad.exe，列表两列（名称 / 父目录）
+; ' 前缀 + 查询：命中 notepad.exe，行内带二级路径（父目录）
 LauncherEdit.Value := "'notepad"
 LauncherRefresh()
 Sleep 150
 Check(LauncherFileActive, "' 前缀应进入文件模式")
 Check(LauncherResults.Length >= 1, "「notepad」应命中文件，实际 " LauncherResults.Length)
 if (LauncherResults.Length >= 1) {
+    lgRows := LauncherView["rows"]
     Check(LauncherResults[1].kind = "file", "文件结果的 kind 应为 file，实际 " LauncherResults[1].kind)
-    Check(LauncherResults[1].name = "notepad.exe"
-        , "应命中 notepad.exe，实际 " LauncherResults[1].name)
-    Check(LauncherList.GetCount() = LauncherResults.Length, "列表行数应等于文件结果条数")
-    Check(InStr(LauncherStatusLeft.Text, "文件 · ") = 1
-        , "文件模式左侧应以「文件 · 」开头，实际 [" LauncherStatusLeft.Text "]")
-    Check(LauncherList.GetText(1, 2) != "", "文件结果第二列应显示父目录")
+    Check(lgRows[1]["name"] = "notepad.exe"
+        , "应命中 notepad.exe，实际 " lgRows[1]["name"])
+    Check(lgRows[1]["sub"] != "", "文件结果应带父目录（行内二级路径），实际空")
+    Check(LauncherView["badge"] = "文件"
+        , "文件模式徽章应为「文件」，实际 [" LauncherView["badge"] "]")
 }
 
 ; 无结果：文案回到「没有匹配项」
@@ -386,8 +389,8 @@ LauncherEdit.Value := "'zzzzzzzzzz"
 LauncherRefresh()
 Sleep 100
 Check(LauncherResults.Length = 0, "无匹配文件查询应得空结果")
-Check(LauncherStatusLeft.Text = LAUNCHER_EMPTY_TEXT
-    , "文件模式无结果时应显示 [" LAUNCHER_EMPTY_TEXT "]，实际 [" LauncherStatusLeft.Text "]")
+Check(IsObject(LauncherView["empty"]) && LauncherView["empty"]["t1"] = LAUNCHER_EMPTY_TEXT
+    , "文件模式无结果时应显示 [" LAUNCHER_EMPTY_TEXT "]，实际 [" (IsObject(LauncherView["empty"]) ? LauncherView["empty"]["t1"] : "（无）") "]")
 
 ; Esc 只退出文件模式，不关窗（' 前缀被去掉，剩余文本继续当应用查询）
 DllCall("PostMessage", "ptr", lgEditHwnd2, "uint", 0x0100, "ptr", 0x1B, "ptr", 0)
@@ -395,8 +398,12 @@ Sleep 250
 Check(IsObject(LauncherGui) && WinExist("ahk_id " LauncherGui.Hwnd), "文件模式下的 Esc 不应关窗")
 Check(!LauncherFileActive, "Esc 后应回到普通搜索")
 Check(LauncherEdit.Value = "zzzzzzzzzz", "Esc 应只去掉 ' 前缀（实际 [" LauncherEdit.Value "]）")
-Check(LauncherStatusRight.Text = LAUNCHER_HINT_TEXT
-    , "退出文件模式后右侧提示应恢复 [" LAUNCHER_HINT_TEXT "]")
+; 退出后仍在「无结果的普通搜索」，按设计提示只剩 esc（不再提文件模式）
+Check(LauncherView["mode"] = "app", "退出文件模式后视图模式应为 app，实际 [" LauncherView["mode"] "]")
+Check(LauncherStatusRightText != LAUNCHER_FILE_HINT_TEXT
+    , "退出文件模式后不应再提示文件模式，实际 [" LauncherStatusRightText "]")
+Check(LauncherStatusRightText = LauncherHintText("none")
+    , "无结果时应只剩关闭提示，实际 [" LauncherStatusRightText "]")
 
 ; 再进一次文件模式（空格），输入为空时按 Backspace 也能退出模式
 LauncherEdit.Value := ""
@@ -420,6 +427,7 @@ DllCall("PostMessage", "ptr", lgEditHwnd, "uint", 0x0100, "ptr", 0x1B, "ptr", 0)
 Sleep 300
 Check(!IsObject(LauncherGui) || !LauncherGui, "Esc 后浮窗应已关闭")
 Check(!WinExist("ahk_id " lgEditHwnd), "Esc 后输入框窗口应已销毁")
+Check(LauncherCanvasBitmap = 0, "关窗后画布位图应已释放（否则每次开窗泄漏一张）")
 
 if FileExist(lgResultFile)
     try FileAppend FileRead(lgResultFile), "*"   ; 有重定向时回显明细
