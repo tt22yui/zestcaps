@@ -294,7 +294,7 @@ Tests live in `test\`; every suite signals success through its exit code (0 = pa
 | Suite | Entry | Notes |
 |-------|-------|-------|
 | Unit tests | `test\run_all_tests.ahk` | Yunit pure-logic tests (no windows); runs each `test\<module>\test_unit_<module>.ahk` and emits `junit_unit_*.xml` |
-| GUI regression | `test\run_gui_tests.ahk` | Interaction tests that create real windows (toolbar / selection / editor / pin / settings / clipboard window) and **need an interactive desktop**; non-blocking in CI, so **run it locally before a release** |
+| GUI regression | `test\run_gui_tests.ahk` | Interaction tests that create real windows (toolbar / selection / editor / pin / settings / clipboard window / launcher / tray) and **need an interactive desktop**; non-blocking in CI, so **run it locally before a release** |
 | Load smoke | `test\Load\test_*_load.ahk` | Executes each module's top-level code to catch runtime load errors that `-validate` cannot (Gdip startup, tray, hotkey registration) |
 
 ```bat
