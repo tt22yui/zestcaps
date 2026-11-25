@@ -6,6 +6,8 @@
 ;   Pinyin.ahk  —— LauncherPinyinEnsure / PinyinOf / HasCjk / IsPinyinQuery / PinyinFields
 ;   Index.ahk   —— LauncherApplyPinyin / LauncherUwpParse / LauncherUwpStampOf / LauncherUwpFresh
 ;   Usage.ahk   —— LauncherUsageParseValue / ParseSection / BoostFor / DaysSince / Record / Load
+;   Launcher.ahk —— LauncherParse（关键字解析：blank/file/cmd/url/text）/ LauncherPlaceFit（落位与
+;                   可用高度上限）/ LauncherFlow 的行过滤与上界夹取 / LauncherItemsFromFiles（应用项兜底）
 ; 单跑：AutoHotkey64 test\Launcher\test_unit_launcher.ahk
 ; 聚合：AutoHotkey64 test\run_all_tests.ahk
 ; 判定：失败数 > 0 时退出码非 0；详细结果见 junit_unit_launcher.xml 与 stdout
@@ -26,6 +28,15 @@ DEBUG_LOG_ENABLED := false                 ; 屏蔽日志写入，避免污染�
 #Include "..\..\src\Launcher\Match.ahk"
 #Include "..\..\src\Launcher\Index.ahk"
 #Include "..\..\src\Launcher\Usage.ahk"
+; LauncherParse（关键字解析）住在 Launcher.ahk 里；上面几个模块已被加载，这里重复 include 会被去重
+#Include "..\..\src\Launcher\Launcher.ahk"
+
+; 测试隔离：不扫盘、不写缓存、不联网（Launcher.ahk 的顶层 SetTimer 会在 5s 后调到这里）
+LauncherFileAutoStart := false
+LauncherUwpAutoRefresh := false
+LauncherIndexAutoRefresh := false
+LauncherEverythingEnabled := false
+LAUNCHER_FILE_CACHE := A_Temp "\_tmp_launcher_files_unit.txt"
 
 ; 测试用的 usage 文件：指到临时目录，绝不碰用户真实的 Data\launcher_usage.ini
 LAUNCHER_USAGE_FILE := A_Temp "\_tmp_launcher_usage_unit.ini"
@@ -156,6 +167,136 @@ class LauncherUnitTest {
         Yunit.Assert(LauncherUsageDaysSince("", now) = LAUNCHER_USAGE_DAYS_UNKNOWN, "时刻缺失应按「很久以前」处理")
         Yunit.Assert(LauncherUsageDaysSince(now, now) = 0, "同刻应为 0 天")
         Yunit.Assert(LauncherUsageDaysSince("20261121213000", now) = 0, "未来时刻按 0 天（改过系统时间）")
+    }
+
+    ; ---- 关键字解析：文件模式是「模式」，空输入也要判成 file ----
+    ; 回归背景：早先 LauncherParse 把「空文本」判在文件模式之前，按空格进文件模式后
+    ; text="" → 返回 blank → 界面与首页毫无区别、LauncherFileActive 也是 false（Esc 退化成关窗）
+    test_Parse关键字解析() {
+        global LauncherFileModeFlag, FileSearchEnabled
+        savedFlag := LauncherFileModeFlag
+        savedEnabled := FileSearchEnabled
+        try {
+            FileSearchEnabled := true
+
+            ; 普通搜索态
+            LauncherFileModeFlag := false
+            blankEmpty := LauncherParse("")
+            Yunit.Assert(blankEmpty["kind"] = "blank", "空串应为 blank，实际 " blankEmpty["kind"])
+            Yunit.Assert(blankEmpty["q"] = "", "空串的 q 应为空")
+            blankSpace := LauncherParse("   ")
+            Yunit.Assert(blankSpace["kind"] = "blank", "纯空格应为 blank，实际 " blankSpace["kind"])
+            cmdParsed := LauncherParse(">ping")
+            Yunit.Assert(cmdParsed["kind"] = "cmd", "> 开头应为 cmd，实际 " cmdParsed["kind"])
+            Yunit.Assert(cmdParsed["q"] = "ping", "命令应去掉前导 > 与空格，实际 [" cmdParsed["q"] "]")
+            urlParsed := LauncherParse("github.com")
+            Yunit.Assert(urlParsed["kind"] = "url", "裸域名应为 url，实际 " urlParsed["kind"])
+            Yunit.Assert(urlParsed["url"] = "https://github.com", "裸域名应补 https，实际 " urlParsed["url"])
+            textParsed := LauncherParse("报告")
+            Yunit.Assert(textParsed["kind"] = "text", "中文关键词应为 text，实际 " textParsed["kind"])
+            ; 回归：' 前缀曾有第二个文件模式入口（两套入口 = 两倍记忆成本），现已砍掉
+            quotePlain := LauncherParse("'报告")
+            Yunit.Assert(quotePlain["kind"] = "text", "' 前缀不应再进入文件模式，实际 " quotePlain["kind"])
+
+            ; 文件模式：空输入仍是 file（编辑器内容为空，q 也应为空）
+            LauncherFileModeFlag := true
+            fileEmpty := LauncherParse("")
+            Yunit.Assert(fileEmpty["kind"] = "file", "文件模式空输入应为 file，实际 " fileEmpty["kind"])
+            Yunit.Assert(fileEmpty["q"] = "", "文件模式空输入的 q 应为空，实际 [" fileEmpty["q"] "]")
+            fileText := LauncherParse("  报告  ")
+            Yunit.Assert(fileText["kind"] = "file", "文件模式下有关键词仍应为 file，实际 " fileText["kind"])
+            Yunit.Assert(fileText["q"] = "报告", "文件查询应去掉首尾空白，实际 [" fileText["q"] "]")
+            ; 文件模式优先于命令前缀：整段都是文件查询，不能因为以 > 开头就去执行命令
+            fileCmd := LauncherParse(">ping")
+            Yunit.Assert(fileCmd["kind"] = "file", "文件模式下 > 开头也应是文件查询，实际 " fileCmd["kind"])
+            ; 文件模式里 ' 就是普通字符（不再剥前缀）
+            fileQuote := LauncherParse("'报告")
+            Yunit.Assert(fileQuote["kind"] = "file" && fileQuote["q"] = "'报告"
+                , "文件模式里 ' 应原样保留，实际 kind=" fileQuote["kind"] " q=[" fileQuote["q"] "]")
+
+            ; 关掉「启用文件搜索」后，标记残留也不该生效（否则设置项与行为不符）
+            FileSearchEnabled := false
+            disabled := LauncherParse("")
+            Yunit.Assert(disabled["kind"] = "blank", "文件搜索关闭时应退回 blank，实际 " disabled["kind"])
+        } finally {
+            ; 断言失败会抛异常中断本用例：全局状态必须无论如何都复原，否则会污染后续用例
+            LauncherFileModeFlag := savedFlag
+            FileSearchEnabled := savedEnabled
+        }
+    }
+
+    ; ---- 落位与可用高度（纯几何，夹具硬编码）：主屏 + 偏移副屏两组 ----
+    ; 期望值一律写字面量：在断言里用同一套公式再算一遍等于和实现同源，恒绿抓不到错。
+    ; 偏移副屏那组是唯一能抓「(wb-wt) 写成 wb」「漏除 wt/scale」两类错的用例 ——
+    ; 主屏 wt=0 对这两类错完全免疫，而这次修的正是异缩放/偏移显示器场景。
+    test_落位与可用高度() {
+        ; ① 主屏 1366×728、125%：x = Round(683/1.25 - 380) = 166
+        ;                    y = Round(728*0.18/1.25) = 105
+        ;                    maxH = Floor(728/1.25) - 105 - 8 = 469
+        p1 := LauncherPlaceFit(0, 0, 1366, 728, 1.25)
+        Yunit.Assert(p1["x"] = 166, "主屏 x 应为 166（683/1.25−380），实际 " p1["x"])
+        Yunit.Assert(p1["y"] = 105, "主屏 y 应为 105（728×0.18/1.25），实际 " p1["y"])
+        Yunit.Assert(p1["maxH"] = 469, "主屏 maxH 应为 469（Floor(728/1.25)−105−8），实际 " p1["maxH"])
+        ; ② 偏移副屏（工作区在 y=1080、高仍 728）：y = Round(1080/1.25 + 104.832) = 969
+        ;                            maxH = Floor(1808/1.25) - 969 - 8 = 469（与主屏相同）
+        p2 := LauncherPlaceFit(0, 1080, 1366, 1808, 1.25)
+        Yunit.Assert(p2["y"] = 969, "偏移屏 y 应为 969（1080/1.25+104.832），实际 " p2["y"])
+        Yunit.Assert(p2["maxH"] = 469, "偏移屏 maxH 应仍为 469（1446−969−8），实际 " p2["maxH"])
+        ; ③ 100% 缩放：同样的工作区，落位与上限翻倍（缩放真的参与了换算）
+        p3 := LauncherPlaceFit(0, 0, 1366, 728, 1.0)
+        Yunit.Assert(p3["x"] = 303, "100% 下 x 应为 303（683−380），实际 " p3["x"])
+        Yunit.Assert(p3["y"] = 131, "100% 下 y 应为 131（728×0.18），实际 " p3["y"])
+        Yunit.Assert(p3["maxH"] = 589, "100% 下 maxH 应为 589（728−131−8），实际 " p3["maxH"])
+    }
+
+    ; ---- 流速布局：行过滤（主机制）+ 上界夹取（保险丝）----
+    test_高度上限行过滤() {
+        layout := LauncherLayout()
+        ; 首页两段各 1 行 = 66 + (26+104) + 6 + (26+104) + 10 + 34 = 376
+        ; ⚠️ Flow 的段是 Map（不是对象字面量）：用 {..} 会让 sec["title"] 抛 "no property named __Item"
+        secs := [Map("type", "grid", "count", 6, "kind", "app", "title", "常驻", "empty", 0)
+            , Map("type", "grid", "count", 6, "kind", "app", "title", "最近使用", "empty", 0)]
+        Yunit.Assert(LauncherFlow(layout, secs)["h"] = 376
+            , "两段各 1 行应算出 376，实际 " LauncherFlow(layout, secs)["h"])
+        Yunit.Assert(LauncherFlow(layout, secs, 0)["h"] = 376, "maxH=0 表示不限制，不应过滤")
+        ; 注入 353（≈800×480 屏的可用高度）：第二段的第一行底 332 + bottomPad 10 + statusH 34
+        ; = 376 > 353 → 该行放不下 → 整段丢弃（不留只有标题的空段），高度落到最小高度
+        tight := LauncherFlow(layout, secs, 353)
+        Yunit.Assert(tight["secs"].Length = 1
+            , "放不下的段应整段丢弃，实际剩 " tight["secs"].Length " 段")
+        Yunit.Assert(tight["h"] = layout["minH"]
+            , "丢弃后内容只有 240，应被最小高度夹到 " layout["minH"] "，实际 " tight["h"])
+
+        ; B 分支（引擎 + 文件）：225 + 39n。上限 320 时 n=2 得 303 ≤ 320、n=3 得 342 > 320
+        bSecs := [Map("type", "row", "title", "网页搜索", "kind", "web", "count", 1, "empty", 0)
+            , Map("type", "list", "title", "文件", "kind", "file", "count", 10, "empty", 0)]
+        bFit := LauncherFlow(layout, bSecs, 320)
+        Yunit.Assert(bFit["secs"].Length = 2
+            , "上限 320 时引擎段与文件段都应保留，实际 " bFit["secs"].Length)
+        Yunit.Assert(bFit["secs"][2]["rows"].Length = 2
+            , "上限 320 时文件段应只剩 2 行，实际 " bFit["secs"][2]["rows"].Length)
+        Yunit.Assert(bFit["h"] = 303, "上限 320 时窗口高应为 303（225+39×2），实际 " bFit["h"])
+        ; 被丢掉的行不许留下痕迹：行数 × 行高 + 底部留白 + 状态栏不得越过上限
+        lastRow := bFit["secs"][2]["rows"][2]
+        Yunit.Assert(lastRow["y"] + lastRow["h"] + layout["bottomPad"] + layout["statusH"] <= 320
+            , "最后一行底 + 留白 + 状态栏应落在上限内，实际 "
+                . (lastRow["y"] + lastRow["h"] + layout["bottomPad"] + layout["statusH"]))
+
+        ; 下限仍生效：内容很短时窗口不塌成一条
+        shortSecs := [Map("type", "list", "count", 1, "kind", "file", "title", "", "empty", 0)]
+        Yunit.Assert(LauncherFlow(layout, shortSecs)["h"] = layout["minH"]
+            , "内容极短时应夹到最小高度 " layout["minH"] "，实际 " LauncherFlow(layout, shortSecs)["h"])
+    }
+
+    ; ---- 文件结果转换：应用项（没有 isDir）混进来时不许抛 ----
+    test_文件结果转换容错() {
+        mixed := LauncherItemsFromFiles([{name: "微信", path: A_Temp "\_tmp_launcher_mixed_微信.lnk", kind: "app"}
+            , {name: "报告.pdf", path: A_Temp "\_tmp_launcher_mixed_报告.pdf", kind: "file", isDir: false}])
+        Yunit.Assert(mixed.Length = 2, "应转换出 2 项，实际 " mixed.Length)
+        Yunit.Assert(mixed[1]["kind"] = "app", "应用项 kind 应保持 app，实际 " mixed[1]["kind"])
+        Yunit.Assert(mixed[1]["tag"] = "LNK", "应用项标签应取自扩展名，实际 " mixed[1]["tag"])
+        Yunit.Assert(mixed[2]["kind"] = "file", "文件项 kind 应为 file，实际 " mixed[2]["kind"])
+        Yunit.Assert(mixed[2]["tag"] = "PDF", "文件项标签应为 PDF，实际 " mixed[2]["tag"])
     }
 
     ; ---- 记录读写：次数累加、中文名可回读、非法名不写 ----

@@ -4,7 +4,7 @@
 ;   ① 解析关键字：网址（URL/URI/本地路径）→ 关键词（' 文件 / > 命令 / 普通搜索）
 ;   ② 分流：
 ;        A 网址      → 「网页直达」大卡片 + 当前引擎（想搜这个词也随时能搜）
-;        B 应用无结果 → 当前引擎一行在上、文件结果列表在下（最多 10 条）
+;        B 应用无结果 → 当前引擎一行在上、文件结果列表在下（最多 10 条，且受一屏高度约束）
 ;        C 应用有结果 → 应用网格在上、当前引擎一行在下
 ;   ③ 执行：↵ 运行/打开/搜索；Ctrl+↵ 文件定位；Alt+1/2 换引擎（并记住上次用的）
 ;   引擎只显示当前这一家：另一家收在 Alt+N 键帽里，避免附属功能和应用结果抢同一视觉层
@@ -18,7 +18,8 @@
 ;   - 文件搜索：空输入按空格进入文件模式（唯一入口）；普通搜索在应用无结果时自动带出文件结果
 ;     （Everything 可用时优先，否则用内置索引，见 FileIndex.ahk / FileSearch.ahk）
 ;   - 窗口内容全部 Gdip 自绘（Layout.ahk 几何 + Paint.ahk 绘制）；输入框是原生 Edit（IME 必需）
-;   - 窗口宽固定、高度随内容（少结果就矮），圆角 Win11 走 DWM、Win10 走区域裁剪
+;   - 窗口宽固定、高度随内容（少结果就矮），但不超过光标所在显示器的工作区（见 LauncherMaxH）；
+;     圆角 Win11 走 DWM、Win10 走区域裁剪
 ; 依赖：Config.ahk、DebugLog.ahk、WebSearch.ahk（网址判定/引擎）、Pinyin(.ahk/Data)、
 ;       Match.ahk、Index.ahk、Usage.ahk、FileIndex.ahk、FileSearch.ahk、
 ;       Common\Theme.ahk、Common\Monitor.ahk、Common\UiKit.ahk、Layout.ahk（几何）、Paint.ahk（绘制）
@@ -47,8 +48,8 @@ LAUNCHER_EDIT_Y    := 21
 LAUNCHER_EDIT_W    := 566
 LAUNCHER_EDIT_H    := 22
 LAUNCHER_ICON_LARGE := 22     ; IL_Create 的容量参数（第三个参数 true 才是大图标）
-LAUNCHER_ICON_SIZE  := 40     ; 网格图标逻辑边长（与 Layout 的 iconSize 必须一致）
-LAUNCHER_GRID_MAX   := 12     ; 网格最多展示几项（6 列 × 2 行）
+; 网格图标边长（LAUNCHER_ICON_SIZE）只在 Layout.ahk 里定义一次，这里不再重复声明
+LAUNCHER_GRID_MAX   := LAUNCHER_COLS * 2   ; 网格最多展示几项（按列数派生：每段最多 2 行）
 LAUNCHER_FILE_LIST_MAX := 10  ; 文件结果列表最多几条
 LAUNCHER_HINT_TEXT  := "←→↑↓ 选择 · ↵ 运行 · esc 关闭"
 LAUNCHER_EMPTY_TEXT := "没有匹配项"
@@ -57,7 +58,6 @@ LAUNCHER_IDLE_TEXT  := "输入应用名开始搜索，用过的应用会出现�
 LAUNCHER_FILE_HINT_TEXT     := "↑↓ 选择 · ↵ 打开 · esc 文件模式"
 LAUNCHER_FILE_GUIDE_TEXT    := "文件搜索：有 Everything 搜全盘，否则桌面与下载"
 LAUNCHER_FILE_SCANNING_TEXT := "正在建立文件索引…"
-LAUNCHER_FILE_SEARCHING_TEXT := "正在搜索…"
 
 ; 消息常量（避免正文里出现魔数）
 WM_CTLCOLOREDIT    := 0x0133
@@ -86,10 +86,15 @@ LauncherGui      := 0     ; 浮窗 Gui 对象（0 = 未打开）
 LauncherEdit     := 0     ; 查询输入框（原生 Edit：IME 与光标必须靠它）
 LauncherCanvas   := 0     ; 画布控件（Picture，SS_BITMAP：整窗自绘内容由它承载）
 LauncherCanvasBitmap := 0 ; Gdip 位图（与画布同尺寸，物理像素）
+LauncherCanvasScale := 1  ; 建上面那张位图时用的缩放（LauncherApplySize 判断「要不要重建」用）
 LauncherCanvasHbm := 0    ; 最近一次交给画布的 HBITMAP（换新后删旧的）
-LauncherScale    := 1     ; 本次会话的 DPI 缩放（A_ScreenDPI/96）
+LauncherScale    := 1     ; 本次会话的 DPI 缩放（光标所在显示器那一档，见 DpiScaleAt）
 LauncherView     := Map() ; 当前视图模型（绘制与测试共用，见 LauncherBuildView）
 LauncherWinH     := 0     ; 当前窗口逻辑高度（随内容变）
+LauncherMaxH     := 0     ; 本次会话可用高度上限（逻辑像素；0 = 不限），由 LauncherPlace 写入
+; 测试/诊断开关：0 = 用真实工作区算出的上限；非 0 = 强制该逻辑高度。
+; 与 LauncherIndexAutoRefresh / LauncherFileAutoStart / LauncherUwpAutoRefresh 同风格，不进 config.ini
+LauncherMaxHOverride := 0
 LauncherLastQuery := ""  ; 上一次的查询文本（变化时才重置选中位置）
 LauncherSelRow   := 0     ; 选中行（LauncherRows 的下标，0 起）
 LauncherSelCol   := 0     ; 选中列（该行内第几个，0 起）
@@ -139,7 +144,7 @@ LauncherOpen() {
     global LauncherGui, LauncherEdit, LauncherCanvas, LauncherCanvasBitmap, LauncherCanvasHbm
     global LauncherItems, LauncherSel, LauncherPal, LauncherIcons, LauncherIconCache
     global LauncherUsage, LauncherScale, LauncherBuilt, LauncherView, LauncherWinH
-    global LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC
+    global LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC, LauncherLastQuery
     global LauncherFileModeFlag, LauncherFileActive, LauncherFileQuery, FileSearchEnabled
     global LAUNCHER_FONT, LAUNCHER_FONT_PT, LAUNCHER_EDIT_X, LAUNCHER_EDIT_Y
     global LAUNCHER_EDIT_W, LAUNCHER_EDIT_H, LAUNCHER_W, LAUNCHER_MIN_H
@@ -155,6 +160,9 @@ LauncherOpen() {
     LauncherFileQuery := ""
     ; 命中缩小状态一并清掉（FileSearch.ahk 与文件索引总是一起加载，这里仍用 try 兜一层）
     try LauncherFileSearchReset()
+    catch as err {
+        DebugLog("启动器: 重置文件搜索状态失败 - " err.Message)
+    }
     ; 文件索引缓存惰性读一次：先有旧缓存，用户第一次按 ' 就能搜到东西；
     ; 缓存缺失/过期时由 FileIndex 的延迟定时器在后台重建（不占打开耗时）
     if FileSearchEnabled
@@ -173,7 +181,12 @@ LauncherOpen() {
 
     pal := ThemeClipPal()
     LauncherPal := pal
-    LauncherScale := A_ScreenDPI / 96
+    ; DPI 口径必须与落位同一来源：落位按**光标所在显示器**的工作区算，画布尺寸与鼠标命中换算
+    ; 也必须用那一档缩放。A_ScreenDPI 只给主屏的值，混合缩放下整套几何会一起偏。
+    ; 顺序要求：这里先定好 LauncherScale，后面的 LauncherPlace 直接用它。
+    cx := 0, cy := 0
+    CursorPos(&cx, &cy)
+    LauncherScale := DpiScaleAt(cx, cy)
     LauncherSelRow := 0
     LauncherSelCol := 0
     LauncherHoverR := -1
@@ -251,7 +264,7 @@ LauncherClose() {
     global LauncherResults, LauncherSel, LauncherIdle, LauncherEditBrush, LauncherEditBk
     global LauncherEditFg, LauncherBuilt, LauncherView, LauncherSections, LauncherRows
     global LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC, LauncherWinH
-    global LauncherStatusLeftText, LauncherStatusRightText
+    global LauncherStatusLeftText, LauncherStatusRightText, LauncherLastQuery, LauncherMaxH
     global LauncherFileModeFlag, LauncherFileActive, LauncherFileQuery
     global WM_KEYDOWN, WM_CHAR, WM_SYSKEYDOWN, WM_ACTIVATE, WM_CTLCOLOREDIT
     global WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE, WM_ERASEBKGND
@@ -293,6 +306,7 @@ LauncherClose() {
     LauncherLastQuery := ""
     LauncherIdle := 0
     LauncherWinH := 0
+    LauncherMaxH := 0        ; 可用高度上限只在一次会话内有效，关窗即复位
     LauncherView := Map()
     LauncherStatusLeftText := ""
     LauncherStatusRightText := ""
@@ -302,19 +316,29 @@ LauncherClose() {
     LauncherFileQuery := ""
     ; 命中缩小状态一并清掉（FileSearch.ahk 与文件索引总是一起加载，这里仍用 try 兜一层）
     try LauncherFileSearchReset()
+    catch as err {
+        DebugLog("启动器: 重置文件搜索状态失败 - " err.Message)
+    }
 }
 
 ; 落位：光标所在显示器工作区的水平居中、垂直约 18% 处（Alfred / Spotlight 的习惯位置）
 ; ⚠️ 工作区来自 MonitorGetWorkArea，是物理像素；Gui.Show 的坐标是逻辑像素，
-;    未加 -DPIScale 时必须先除以 A_ScreenDPI/96（见 lessons-learned 的浮窗偏移条目）
+;    未加 -DPIScale 时必须先除以缩放比（见 lessons-learned 的浮窗偏移条目）。
+; 缩放比取全局 LauncherScale：它由 LauncherOpen 按**光标所在显示器**先算好（见 DpiScaleAt），
+; 这里不再自己算一份，否则画布尺寸 / 鼠标命中换算与落位会用上两套口径。
+; 几何本身在 Layout.ahk 的 LauncherPlaceFit（纯函数，可单测）；
+; 这里只负责「取光标 → 取工作区 → 落位」这三步，并写本次会话的可用高度上限 LauncherMaxH
+; （窗口高度随内容无限增长时，1366×768 这类屏幕上底边会被任务栏压住，连「空格 搜文件」
+; 这条唯一入口都看不见）。
 LauncherPlace(&x, &y) {
-    global LAUNCHER_W
-    scale := A_ScreenDPI / 96
+    global LAUNCHER_W, LauncherScale, LauncherMaxH, LauncherMaxHOverride
     cx := 0, cy := 0
     CursorPos(&cx, &cy)
     WorkAreaAt(cx, cy, &wl, &wt, &wr, &wb)
-    x := Round(((wl + wr) / 2) / scale - LAUNCHER_W / 2)
-    y := Round(wt / scale + (wb - wt) * 0.18 / scale)
+    plan := LauncherPlaceFit(wl, wt, wr, wb, LauncherScale)
+    x := plan["x"]
+    y := plan["y"]
+    LauncherMaxH := (LauncherMaxHOverride > 0) ? LauncherMaxHOverride : plan["maxH"]
 }
 
 ; ------------------------------------------------------------------
@@ -406,7 +430,7 @@ LauncherDwmRound(hwnd, pref) {
 ;   为什么不用窗口 WM_PAINT：AHK 的 Gui 自己在 wndproc 里画背景，抢不过它反而更脆。
 ; ------------------------------------------------------------------
 LauncherCanvasCreate(hLogical) {
-    global LauncherScale, LAUNCHER_W
+    global LauncherScale, LauncherCanvasScale, LAUNCHER_W
     LauncherPaintEnsure()      ; GDI+ 必须先启动：否则 Gdip_CreateBitmap 静默返回 0，整窗空白
     pw := Round(LAUNCHER_W * LauncherScale)
     ph := Round(hLogical * LauncherScale)
@@ -416,6 +440,8 @@ LauncherCanvasCreate(hLogical) {
         DebugLog("启动器: 建画布位图失败 - " err.Message)
         bitmap := 0
     }
+    ; 记下建这张位图时用的缩放：LauncherApplySize 的早退要靠它判断「尺寸是否真的同源」
+    LauncherCanvasScale := LauncherScale
     return bitmap
 }
 
@@ -424,9 +450,13 @@ LauncherCanvasCreate(hLogical) {
 ;      等 PaintFrame 换上新图后由它删旧的（见 PaintFrame 末尾）。
 LauncherApplySize(hLogical) {
     global LauncherGui, LauncherCanvas, LauncherCanvasBitmap, LauncherWinH, LAUNCHER_W
+    global LauncherScale, LauncherCanvasScale
     if !LauncherGui || !hLogical
         return false
-    if (hLogical = LauncherWinH && LauncherCanvasBitmap)
+    ; 早退必须同时比「高度」与「建图时的缩放」：新机器空首页算出的高度恰好等于
+    ; LAUNCHER_MIN_H（也就是开窗时的 LauncherWinH），只比高度就会早退，位图整场会话
+    ; 按旧缩放用（125% 屏上右下大片空白且零日志）。加上 scale 比较后，顺序类错误会自愈。
+    if (hLogical = LauncherWinH && LauncherCanvasBitmap && LauncherCanvasScale = LauncherScale)
         return false
     LauncherWinH := hLogical
     try LauncherGui.Move(, , LAUNCHER_W, hLogical)
@@ -601,6 +631,44 @@ LauncherFileSubtitle(item) {
     return (dir = "") ? item.path : dir
 }
 
+; 首页两段的组装：常驻（任务栏固定项，稳定可预期）→ 最近使用（按使用次数 + 新鲜度）
+; gridMax = 每段最多几项（两行 = LAUNCHER_GRID_MAX，一行 = layout["cols"]）。
+; 单独成函数是因为「两行放不下就收成一行」要按同一份代码重建一次：
+; 能不能装下由 LauncherFlow 试算，不在这里手写「固定开销 + 行高」的估算公式。
+LauncherBlankBuild(gridMax) {
+    global LauncherItems, LAUNCHER_IDLE_TEXT
+    secs := []
+    secItems := []
+    pinned := LauncherPinnedApps()
+    if (pinned.Length > gridMax) {
+        ; 截断只做一次：后面 recent 的上限与去重都读截断后的 pinned.Length
+        trimmed := []
+        Loop gridMax
+            trimmed.Push(pinned[A_Index])
+        pinned := trimmed
+    }
+    if pinned.Length {
+        items := LauncherItemsFromApps(pinned)
+        secs.Push(Map("type", "grid", "title", "常驻", "kind", "app", "count", items.Length, "empty", 0))
+        secItems.Push(items)
+    }
+    recent := LauncherRank(LauncherItems, "", gridMax + pinned.Length, LauncherItemBoost)
+    deduped := []
+    for item in recent {
+        ; 常驻里已经有的不再重复占位
+        if LauncherNameInList(item.name, pinned)
+            continue
+        deduped.Push(item)
+        if (deduped.Length >= gridMax)
+            break
+    }
+    items := LauncherItemsFromApps(deduped)
+    empty := items.Length ? 0 : Map("t1", "还没有使用记录", "t2", LAUNCHER_IDLE_TEXT)
+    secs.Push(Map("type", "grid", "title", "最近使用", "kind", "app", "count", items.Length, "empty", empty))
+    secItems.Push(items)
+    return Map("secs", secs, "items", secItems)
+}
+
 ; Everything 异步结果到了：窗口还在就重刷（当前不是该分支时刷新也无副作用）
 LauncherOnEverythingDone() {
     global LauncherGui
@@ -630,11 +698,12 @@ LauncherCommandItem(cmd) {
 LauncherParse(text) {
     global LauncherFileModeFlag, FileSearchEnabled
     t := Trim(text)
+    ; 文件模式是「模式」不是「前缀」：空输入也要返回 file，
+    ; 否则按空格后界面与首页毫无区别，LauncherFileActive 也会是 false（Esc 退化成关窗）
+    if (LauncherFileModeFlag && FileSearchEnabled)
+        return Map("kind", "file", "q", t)
     if (t = "")
         return Map("kind", "blank", "q", "")
-    parsed := LauncherFileParseQuery(text, LauncherFileModeFlag, FileSearchEnabled)
-    if parsed.isFile
-        return Map("kind", "file", "q", parsed.query)
     if (SubStr(t, 1, 1) = ">")
         return Map("kind", "cmd", "q", Trim(SubStr(t, 2)))
     if LauncherIsUrl(t)
@@ -662,8 +731,12 @@ LauncherItemsFromApps(apps) {
 LauncherItemsFromFiles(files) {
     items := []
     for f in files {
-        tag := f.isDir ? "DIR" : LauncherFileExtTag(f.path)
-        items.Push(LauncherDisplayItem(f.name, LauncherFileSubtitle(f), LauncherIconIndex(f), "file"
+        ; 内置文件搜索会把开始菜单应用一起返回（FileSearch.LauncherAppMatches），
+        ; 应用项没有 isDir：按原 kind 走，执行时才进得对通道（.lnk / uwp / 手写命令）
+        kind := (IsObject(f) && f.HasProp("kind")) ? f.kind : "file"
+        isDir := IsObject(f) && (kind = "file") && f.HasProp("isDir") && f.isDir
+        tag := isDir ? "DIR" : LauncherFileExtTag(f.path)
+        items.Push(LauncherDisplayItem(f.name, LauncherFileSubtitle(f), LauncherIconIndex(f), kind
             , LauncherFileColor(tag), tag, "", "", f))
     }
     return items
@@ -776,9 +849,10 @@ LauncherFileColor(tag) {
 LauncherBuildView(text) {
     global LauncherItems, LauncherSections, LauncherRows, LauncherView, LauncherResults
     global LauncherSel, LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC
-    global LauncherFileActive, LauncherFileQuery, LauncherLastQuery
+    global LauncherFileActive, LauncherFileQuery, LauncherLastQuery, LauncherMaxH
+    global FileSearchEnabled
     global LAUNCHER_GRID_MAX, LAUNCHER_FILE_LIST_MAX, LAUNCHER_EMPTY_TEXT, LAUNCHER_IDLE_TEXT
-    global LAUNCHER_FILE_GUIDE_TEXT
+    global LAUNCHER_FILE_GUIDE_TEXT, LAUNCHER_FILE_SCANNING_TEXT
 
     layout := LauncherLayout()
     ; 查询文本变了就把选中重置到第一项；异步刷新（Everything / 索引重建）不重置，
@@ -797,35 +871,32 @@ LauncherBuildView(text) {
     secItems := []
 
     if (mode = "blank") {
-        ; 首页两段：常驻（任务栏固定项，稳定可预期）→ 最近使用（按使用次数 + 新鲜度）
-        pinned := LauncherPinnedApps()
-        if pinned.Length {
-            items := LauncherItemsFromApps(pinned)
-            secs.Push(Map("type", "grid", "title", "常驻", "kind", "app", "count", items.Length, "empty", 0))
-            secItems.Push(items)
-        }
-        recent := LauncherRank(LauncherItems, "", LAUNCHER_GRID_MAX + pinned.Length, LauncherItemBoost)
-        deduped := []
-        for item in recent {
-            ; 常驻里已经有的不再重复占位
-            if LauncherNameInList(item.name, pinned)
-                continue
-            deduped.Push(item)
-            if (deduped.Length >= LAUNCHER_GRID_MAX)
-                break
-        }
-        items := LauncherItemsFromApps(deduped)
-        empty := items.Length ? 0 : Map("t1", "还没有使用记录", "t2", LAUNCHER_IDLE_TEXT)
-        secs.Push(Map("type", "grid", "title", "最近使用", "kind", "app", "count", items.Length, "empty", empty))
-        secItems.Push(items)
+        ; 首页两段的组装见 LauncherBlankBuild；能不能放两行由 LauncherFlow 试算决定
+        ; （窗口高度有上限时，两行网格会让底部的「空格 搜文件」被任务栏压住 —— 那是文件搜索唯一入口）
+        blank := LauncherBlankBuild(LAUNCHER_GRID_MAX)
+        if (LauncherMaxH > 0 && LauncherFlow(layout, blank["secs"])["h"] > LauncherMaxH)
+            blank := LauncherBlankBuild(layout["cols"])
+        secs := blank["secs"]
+        secItems := blank["items"]
     } else if (mode = "file") {
         if (p["q"] = "") {
             items := []
             empty := Map("t1", "文件搜索", "t2", LAUNCHER_FILE_GUIDE_TEXT)
         } else {
-            items := LauncherItemsFromFiles(LauncherFileSearch(p["q"], LAUNCHER_FILE_LIST_MAX))
+            ; ⚠️ 查询范围永远取满 LAUNCHER_FILE_LIST_MAX：LauncherFileSearch 会把「本次 limit 内的
+            ;    结果」写进 LauncherFileSearchLastPaths，那份集合是下一次按键「命中缩小」的输入
+            ;    （FileSearch.ahk 的 restrictMap）。在这里按屏幕高度缩小 limit，会让「多打一个字
+            ;    结果反而变少」。显示条数由下面统一的高度预算截断。
+            files := LauncherFileSearch(p["q"], LAUNCHER_FILE_LIST_MAX)
             try LauncherEverythingQuery(p["q"], LAUNCHER_FILE_LIST_MAX)
-            empty := items.Length ? 0 : Map("t1", LAUNCHER_EMPTY_TEXT, "t2", "换个关键词试试")
+            items := LauncherItemsFromFiles(files)
+            if items.Length
+                empty := 0
+            else {
+                ; 首次扫盘还没建好索引时，空态要说「正在建立索引」，别让用户以为真的没有
+                emptyText := LauncherFileIndexScanning() ? LAUNCHER_FILE_SCANNING_TEXT : "换个关键词试试"
+                empty := Map("t1", LAUNCHER_EMPTY_TEXT, "t2", emptyText)
+            }
         }
         secs.Push(Map("type", "list", "title", items.Length ? "文件" : "文件搜索", "kind", "file"
             , "count", items.Length, "empty", empty))
@@ -851,8 +922,22 @@ LauncherBuildView(text) {
         apps := LauncherRank(LauncherItems, LauncherNormalizeQuery(q), LAUNCHER_GRID_MAX, LauncherItemBoost)
         if apps.Length {
             ; C：应用网格在上、引擎卡片在下
+            ; 网格也照首页那套先试算：两行放不下就退成一行，别让引擎行（唯一换引擎入口）被挤掉
             appItems := LauncherItemsFromApps(apps)
-            secs.Push(Map("type", "grid", "title", "应用", "kind", "app", "count", appItems.Length, "empty", 0))
+            gridSec := Map("type", "grid", "title", "应用", "kind", "app", "count", appItems.Length, "empty", 0)
+            if (LauncherMaxH > 0 && appItems.Length > layout["cols"]) {
+                oneRow := Map("type", "grid", "title", "应用", "kind", "app", "count", layout["cols"], "empty", 0)
+                engineTrial := Map("type", "row", "title", "网页搜索", "kind", "web", "count", 1, "empty", 0)
+                if (LauncherFlow(layout, [gridSec, engineTrial], LauncherMaxH)["secs"].Length < 2) {
+                    ; 引擎行会被挤掉 → 网格先收成 1 行
+                    gridSec := oneRow
+                    trimmedApps := []
+                    Loop layout["cols"]
+                        trimmedApps.Push(appItems[A_Index])
+                    appItems := trimmedApps
+                }
+            }
+            secs.Push(gridSec)
             secItems.Push(appItems)
             engines := LauncherItemsFromEngines(q)
             secs.Push(Map("type", "row", "title", "网页搜索", "kind", "web", "count", engines.Length, "empty", 0))
@@ -862,14 +947,50 @@ LauncherBuildView(text) {
             engines := LauncherItemsFromEngines(q)
             secs.Push(Map("type", "row", "title", "网页搜索", "kind", "web", "count", engines.Length, "empty", 0))
             secItems.Push(engines)
-            fileItems := LauncherItemsFromFiles(LauncherFileSearch(q, LAUNCHER_FILE_LIST_MAX))
-            try LauncherEverythingQuery(q, LAUNCHER_FILE_LIST_MAX)
-            empty := fileItems.Length ? 0
-                : Map("t1", "没有匹配的文件", "t2", "按 ↵ 直接搜索「" q "」，或换个关键词")
-            secs.Push(Map("type", "list", "title", fileItems.Length ? "文件" : "文件搜索", "kind", "file"
-                , "count", fileItems.Length, "empty", empty))
-            secItems.Push(fileItems)
+            ; 文件段只在「启用文件搜索」时出现：设置页承诺「关闭只影响文件模式」，
+            ; 这里若照样渲染文件段（还照发 Everything 查询）就与承诺不符
+            if FileSearchEnabled {
+                ; 查询范围取满（理由同文件模式分支：limit 会进「命中缩小」的 restrictMap）
+                files := LauncherFileSearch(q, LAUNCHER_FILE_LIST_MAX)
+                try LauncherEverythingQuery(q, LAUNCHER_FILE_LIST_MAX)
+                fileItems := LauncherItemsFromFiles(files)
+                empty := fileItems.Length ? 0
+                    : Map("t1", "没有匹配的文件", "t2", "按 ↵ 直接搜索「" q "」，或换个关键词")
+                secs.Push(Map("type", "list", "title", fileItems.Length ? "文件" : "文件搜索", "kind", "file"
+                    , "count", fileItems.Length, "empty", empty))
+                secItems.Push(fileItems)
+            }
         }
+    }
+
+    ; 高度预算：几何只有 LauncherFlow 一个口径 —— 放不下的行由它直接不生成（行过滤是主机制），
+    ; 这里只把「实际留下的条数」回写到段与 items，让 countText / 结果条数 / flat 顺序三者一致
+    ; （否则段标题会写「12 项」而只显示 6 行，比不截断更误导）。
+    ; ⚠️ 搜索调用已按 LAUNCHER_FILE_LIST_MAX 取满：把 limit 交回 LauncherFileSearch 会污染
+    ;    下一次输入的「命中缩小」集合（FileSearch 会把本次 limit 内的结果记成 restrictMap）。
+    geom := LauncherFlow(layout, secs, LauncherMaxH)
+    if (LauncherMaxH > 0) {
+        ; 被截断的尾部段：LauncherFlow 不会为它生成任何行，段整体丢弃（免得剩一个空标题）
+        while (secs.Length > geom["secs"].Length) {
+            secs.Pop()
+            secItems.Pop()
+        }
+        for i, g in geom["secs"] {
+            kept := 0
+            for rowGeo in g["rows"]
+                kept += rowGeo["count"]
+            if (secs[i]["count"] = kept && secItems[i].Length = kept)
+                continue
+            if (secItems[i].Length > kept) {
+                DebugLog(Format("启动器: 结果按可用高度截断，显示 {} 条（搜到 {} 条，可用高度 {}）"
+                    , kept, secItems[i].Length, LauncherMaxH))
+                secItems[i].RemoveAt(kept + 1, secItems[i].Length - kept)
+            }
+            secs[i]["count"] := kept
+        }
+        ; 条数变少后用真实段列表重算一次：h 变紧凑，view.h 与 sections 自洽
+        ; （此时内容不会再被丢掉，所以不会反复）
+        geom := LauncherFlow(layout, secs, LauncherMaxH)
     }
 
     ; 扁平全部项（Run / Reveal 按 flat 下标取）
@@ -882,8 +1003,7 @@ LauncherBuildView(text) {
     }
     LauncherResults := all
 
-    ; 几何 + 把 items 切成视觉行
-    geom := LauncherFlow(layout, secs)
+    ; 把 items 切成视觉行
     viewSecs := []
     rowItems := []
     for i, g in geom["secs"] {
@@ -1169,8 +1289,10 @@ LauncherRun() {
 }
 
 ; 打开文件 / 文件夹：文件夹直接 Run(path)，文件用引号包住交给 ShellExecute
+; ⚠️ isDir 只有内置文件索引 / Everything 给的条目才有（开始菜单应用项没有这个字段），
+;    直接读会抛「no property named isDir」，故先判 HasProp
 LauncherRunFile(item) {
-    if item.isDir
+    if (item.HasProp("isDir") && item.isDir)
         Run(item.path)
     else
         Run("`"" item.path "`"")
@@ -1334,7 +1456,7 @@ LauncherOnChar(wParam, lParam, msg, hwnd) {
 
 ; 退出文件模式（不关窗）：清掉标记回到普通搜索，框里已有文字继续当应用查询
 LauncherExitFileMode() {
-    global LauncherFileModeFlag
+    global LauncherFileModeFlag, LauncherEdit
     LauncherFileModeFlag := false
     LauncherRefresh()
     LauncherIdleTouch()
@@ -1361,6 +1483,8 @@ LauncherOnMouseMove(wParam, lParam, msg, hwnd) {
     global LauncherGui, LauncherHoverR, LauncherHoverC, LauncherView
     if !LauncherGui || hwnd != LauncherGui.Hwnd
         return ""
+    ; 纯鼠标浏览也算交互：不续命的话 15 秒到点窗口会自己消失
+    LauncherIdleTouch()
     if !LauncherView.Count
         return ""
     LauncherMouseHit(lParam, &hit)
@@ -1381,6 +1505,8 @@ LauncherOnMouseDown(wParam, lParam, msg, hwnd) {
     global LauncherGui, LauncherView, LauncherSelRow, LauncherSelCol
     if !LauncherGui || hwnd != LauncherGui.Hwnd
         return ""
+    ; 点击同样是交互：续命一次，避免「点完刚好到空闲上限，窗口在执行前就关掉」
+    LauncherIdleTouch()
     if !LauncherView.Count
         return ""
     LauncherMouseHit(lParam, &hit)

@@ -10,6 +10,10 @@
 ;
 ; 依赖的模块级常量与会话全局全部在 ListUI.ahk 中定义，函数内以 global 声明访问。
 
+; 按「锚点所在显示器」取缩放比（DpiScaleAt）：Clipboard.ahk 已 include 过，重复 include 会被
+; AHK 去重；这里再写一次是为了「只 include Motion.ahk 的单测 / 探针」也能解析到该函数。
+#Include "..\..\Common\Monitor.ahk"
+
 ; ------------------------------------------------------------------
 ; 浮窗落位（纯几何，便于单测；所有参数必须同一坐标系下的像素）
 ;   落点就是**输入法指示器的位置**：光标右下方的 (offX, offY) 处（即 IND_OFFSET_X/Y），
@@ -186,26 +190,8 @@ ClipTransitionAbort() {
 }
 
 ; 物理像素 → AHK 逻辑像素的缩放比（本进程 DPI 感知，Gui.Move / 控件尺寸都会被 AHK 再缩放一次）
-; ⚠️ 不能直接用 A_ScreenDPI：多显示器各自设了不同缩放时它给的是主屏（系统）那一档，光标在副屏上
-;   就会按错的因子换算 —— 落点整体偏移，夹取用的工作区边界也跟着错。取法：用锚点问「它落在哪个
-;   显示器」（MonitorFromPoint）→ 取该显示器的有效 DPI（GetDpiForMonitor）。
-;   单屏 / 锚点在主屏时结果与 A_ScreenDPI 完全一致；API 拿不到（老系统）时回退到 A_ScreenDPI。
+; 实现在 Common\Monitor.ahk 的 DpiScaleAt（启动器落位与画布尺寸共用同一口径），这里只保留
+; 本模块的入口名，避免改动各处调用点与既有测试断言。
 ClipDpiScale(px, py) {
-    static MONITOR_DEFAULTTONEAREST := 2
-    static MDT_EFFECTIVE_DPI := 0
-    ; POINT 结构按值传：8 字节 = x 在低 32 位、y 在高 32 位（负数坐标靠补码天然成立）
-    pt := (py << 32) | (px & 0xFFFFFFFF)
-    hMon := 0
-    try
-        hMon := DllCall("MonitorFromPoint", "int64", pt, "uint", MONITOR_DEFAULTTONEAREST, "ptr")
-    if hMon {
-        dpiX := 0, dpiY := 0
-        try {
-            hr := DllCall("Shcore\GetDpiForMonitor", "ptr", hMon, "int", MDT_EFFECTIVE_DPI
-                , "uint*", &dpiX, "uint*", &dpiY, "int")
-            if (hr = 0 && dpiX >= 96)
-                return dpiX / 96
-        }
-    }
-    return A_ScreenDPI / 96
+    return DpiScaleAt(px, py)
 }

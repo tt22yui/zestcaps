@@ -163,11 +163,19 @@ LauncherFileScoreName(q, name, initials) {
 }
 
 ; 排序优先关系：分高 → 文件夹优先 → 路径短优先 → 路径字典序（保证结果稳定可复现）
+; ⚠️ isDir 必须当「可能缺字段」处理：LauncherFileMerge 的输入里混着开始菜单应用项
+;    （FileSearch.LauncherAppMatches 把 app/taskbar/manual/uwp 项 Push 进同一个数组），
+;    那些项没有 isDir。这里是**排序阶段**，比渲染更早触发：只要两条同分就抛
+;    "no property named isDir"，症状是「B 分支列表少几条 / 整段不出来」，极难归因。
+;    兜底就地内联（不要抽公共函数：test_unit_filesearch.ahk 的 include 链不含 Launcher.ahk，
+;    从那里调 Launcher.ahk 的函数会在「同分那一刻」抛 call to nonexistent function）。
 LauncherFileEntryBetter(a, b) {
     if (a.score != b.score)
         return a.score > b.score
-    if (a.item.isDir != b.item.isDir)
-        return a.item.isDir
+    aIsDir := (IsObject(a.item) && a.item.HasProp("isDir") && a.item.isDir)
+    bIsDir := (IsObject(b.item) && b.item.HasProp("isDir") && b.item.isDir)
+    if (aIsDir != bIsDir)
+        return aIsDir
     la := StrLen(a.item.path)
     lb := StrLen(b.item.path)
     if (la != lb)

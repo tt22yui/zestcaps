@@ -4,7 +4,8 @@
 ;     段有三种：grid（应用网格，6 列）/ list（文件列表，每项一行）/ row（引擎卡片并排）
 ;   为什么单独一层：绘制（Gdip）与命中测试（鼠标点击）用的是同一批矩形，
 ;   两边各写一遍必然漂移；抽成纯函数后可以单测「某个点落在哪一行哪一列」。
-;   单位：逻辑像素（与 Gui 的 w/h 选项一致）。绘制前统一乘 scale = A_ScreenDPI/96，
+;   单位：逻辑像素（与 Gui 的 w/h 选项一致）。绘制前统一乘 scale（启动器的 LauncherScale，
+;   取光标所在显示器那一档，见 Common\Monitor.ahk 的 DpiScaleAt），
 ;   鼠标命中测试则把物理坐标除以 scale 后再调用这里的函数。
 ; 依赖：无（常量 + 纯函数，可脱离 Launcher.ahk 单独 include 做单测）
 ; ==================================================================
@@ -19,6 +20,8 @@ LAUNCHER_CONTENT_TOP := 66    ; 内容顶边（搜索区 64 + 2）
 LAUNCHER_SEC_HEAD_H := 26     ; 段标题高度
 LAUNCHER_SEC_GAP    := 6      ; 段与段之间的间距
 LAUNCHER_BOTTOM_PAD := 10     ; 内容与状态栏之间的留白
+LAUNCHER_EDGE_PAD   := 8      ; 窗口与工作区边缘的最小留白（落位与高度上限共用）
+LAUNCHER_ANCHOR_Y_PCT := 0.18 ; 落位纵向锚点（工作区高度的百分比，Alfred/Spotlight 习惯位置）
 
 ; 网格（应用结果 / 最近使用）
 LAUNCHER_COLS       := 6      ; 每行几个
@@ -58,6 +61,8 @@ LauncherLayout() {
         "secHeadH", LAUNCHER_SEC_HEAD_H,
         "secGap", LAUNCHER_SEC_GAP,
         "bottomPad", LAUNCHER_BOTTOM_PAD,
+        "edgePad", LAUNCHER_EDGE_PAD,
+        "anchorY", LAUNCHER_ANCHOR_Y_PCT,
         "cols", LAUNCHER_COLS,
         "cellH", LAUNCHER_CELL_H,
         "cellW", Round((LAUNCHER_W - LAUNCHER_PAD_X * 2) / LAUNCHER_COLS),
@@ -82,44 +87,80 @@ LauncherLayout() {
 ; ------------------------------------------------------------------
 ; 流向布局：把「段列表」摊成「每段的顶边 + 每行的矩形 + 窗口总高」
 ;   sections: [{type:"grid"|"list"|"row", count:N, kind:"app"|"file"|"web"|"url"|"cmd", title:"", empty:bool}]
+;   maxH: 可用高度上限（逻辑像素）；0 = 不夹（老调用点与单测行为不变）
 ;   返回: Map("h", 窗口高,
 ;            "secs", [{y, headY, bodyY, bodyH, rows:[{y, h, count, kind, gi}]}])
 ;   gi（全局行号）用于导航：键盘只需要在 gi 上加减。
+;   高度预算只有这一个口径：调用方要「装不下就少显示几条」，别另写「固定开销 + 行高」的手算
+;   公式（第二份几何必然与这里漂移），把 maxH 传进来即可。
+;   两级机制，别互相顶：
+;     ① 行过滤（主机制）：放不下的行根本不生成 —— 它不存在，键盘也就选不到、Paint 也画不出来，
+;        因此不会出现「回车执行了一个看不见的项」，「可见行数 == 结果条数」这条不变式天然成立；
+;     ② 上界夹取（保险丝）：只剩「极端屏 + 已有最小行数仍放不下」时兜底，保证窗口绝不把
+;        状态栏顶出工作区（行过滤之后通常已不可达）。
+;   丢行顺序就是段的 y 顺序（段的先后本身就是产品优先级）：靠后的段先被牺牲。
+;   各分支的最小可达高度（内容高）：
+;     B（引擎 + 文件 n 条）= 225 + 39n；文件模式 = 135 + 39n；首页两段各 1 行 = 376；
+;     首页空态 = 184（被 minH 夹到 250）；C（网格 + 引擎）= 330（1 行网格）/ 434（2 行）；
+;     A（直达 + 引擎）= 294。故 1366×768@150%（maxH≈390）上 C 分支必定触发过滤、
+;     800×480@100%（maxH≈353）上首页与 C 都会触发 —— 这不是长尾，是常见档位。
 ; ------------------------------------------------------------------
-LauncherFlow(layout, sections) {
+LauncherFlow(layout, sections, maxH := 0) {
     padX := layout["padX"]
     padW := layout["w"] - padX * 2
     cols := layout["cols"]
     cellW := layout["cellW"]
+    ; 可用内容底边：状态栏必须始终可见，且最后一行与状态栏之间要留住 bottomPad 那道呼吸间隙。
+    ; ⚠️ 漏掉 bottomPad 会让 total = 最后一行底 + bottomPad + statusH 最多到 maxH + 10：
+    ;    ① 末尾保险丝被无谓触发（"行过滤后通常不会触发"的契约不成立）；
+    ;    ② 那 10px 留白被压成 0，最后一行紧贴状态栏。
+    bodyLimit := (maxH > 0) ? maxH - layout["statusH"] - layout["bottomPad"] : 0x7FFFFFFF
+    truncated := false
 
     y := layout["contentTop"]
     secs := []
     gi := 0
 
     for index, sec in sections {
+        if truncated
+            break                                   ; 已放不下：后面的段整段不显示
         if (index > 1)
             y += layout["secGap"]
         secY := y
         headH := sec["title"] != "" ? layout["secHeadH"] : 0
         bodyY := secY + headH
+        if (maxH > 0 && bodyY > bodyLimit) {
+            truncated := true
+            break                                   ; 连这一段的第一行都放不下
+        }
         rows := []
 
         if sec["empty"] {
+            if (maxH > 0 && bodyY + layout["emptyH"] > bodyLimit) {
+                truncated := true
+                break
+            }
             rows.Push(Map("y", bodyY, "h", layout["emptyH"], "count", 0, "kind", sec["kind"], "gi", 0))
-            bodyH := layout["emptyH"]
         } else if (sec["type"] = "grid") {
             n := sec["count"]
-            bodyH := Ceil(n / cols) * layout["cellH"]
             i := 0
             while (i < n) {
-                rows.Push(Map("y", bodyY + (i // cols) * layout["cellH"], "h", layout["cellH"]
+                rowY := bodyY + (i // cols) * layout["cellH"]
+                if (maxH > 0 && rowY + layout["cellH"] > bodyLimit) {
+                    truncated := true
+                    break
+                }
+                rows.Push(Map("y", rowY, "h", layout["cellH"]
                     , "count", Min(cols, n - i), "kind", sec["kind"], "gi", gi))
                 gi += 1
                 i += cols
             }
         } else if (sec["type"] = "row") {
-            bodyH := layout["engineH"]
-            rows.Push(Map("y", bodyY, "h", bodyH, "count", sec["count"], "kind", sec["kind"], "gi", gi))
+            if (maxH > 0 && bodyY + layout["engineH"] > bodyLimit) {
+                truncated := true
+                break
+            }
+            rows.Push(Map("y", bodyY, "h", layout["engineH"], "count", sec["count"], "kind", sec["kind"], "gi", gi))
             gi += 1
         } else {
             ; list：网页直达用大卡片高度，其余用列表行高
@@ -127,15 +168,28 @@ LauncherFlow(layout, sections) {
             rowH := isDirect ? layout["directH"] : layout["rowH"]
             gap := isDirect ? 0 : layout["rowGap"]
             n := sec["count"]
-            bodyH := n > 0 ? n * rowH + (n - 1) * gap : 0
             i := 0
             while (i < n) {
-                rows.Push(Map("y", bodyY + i * (rowH + gap), "h", rowH, "count", 1, "kind", sec["kind"], "gi", gi))
+                rowY := bodyY + i * (rowH + gap)
+                if (maxH > 0 && rowY + rowH > bodyLimit) {
+                    truncated := true
+                    break
+                }
+                rows.Push(Map("y", rowY, "h", rowH, "count", 1, "kind", sec["kind"], "gi", gi))
                 gi += 1
                 i += 1
             }
         }
 
+        ; 整段一行都放不下（连第一行都被过滤掉）：整段丢弃，别留一个只有标题的空段头
+        if !rows.Length {
+            truncated := true
+            break
+        }
+
+        ; 段高按「实际留下的行」算（不要再用段输入里的 n 推）：这样 h 与 rows 自洽，
+        ; 窗口不会在最后一行与状态栏之间空一大截，调用方回写段条数也有依据
+        bodyH := rows[rows.Length]["y"] + rows[rows.Length]["h"] - bodyY
         secs.Push(Map("y", secY, "headY", secY, "headH", headH, "bodyY", bodyY
             , "bodyH", bodyH, "rows", rows, "kind", sec["kind"], "type", sec["type"]
             , "title", sec["title"], "padW", padW, "cellW", cellW))
@@ -143,9 +197,29 @@ LauncherFlow(layout, sections) {
     }
 
     total := y + layout["bottomPad"] + layout["statusH"]
+    ; 保险丝：行过滤之后这里通常不会触发（内容高 ≤ maxH 是构造保证），只在「已有最小行数
+    ; 仍放不下」的极端屏上兜底，确保窗口绝不把状态栏顶出工作区。
+    if (maxH > 0 && total > maxH)
+        total := maxH
     if (total < layout["minH"])
         total := layout["minH"]
     return Map("h", total, "secs", secs, "rows", gi)
+}
+
+; ------------------------------------------------------------------
+; 落位与可用高度（纯几何：给定工作区与缩放，算 x / y / 可用高度上限）
+;   为什么单独成函数：这层一旦掺进 CursorPos / WorkAreaAt 就没法单测数值，
+;   而「异缩放副屏上落点是否对」正是这次要修的核心，必须能用固定夹具硬编码断言。
+;   wl/wt/wr/wb: 工作区（物理像素）；scale: 该显示器那一档缩放
+;   y 取工作区高度的 18%（锚点），maxH 是「y 到工作区底」扣掉底部留白后的逻辑高度。
+;   说明：不做「装不下就把 y 上移换空间」的二级落位——18% 锚点是设计意图，
+;   只在溢出时上移会让窗口位置不可预测；多换回的约 2 条结果由条数截断兜住。
+; ------------------------------------------------------------------
+LauncherPlaceFit(wl, wt, wr, wb, scale) {
+    x := Round(((wl + wr) / 2) / scale - LAUNCHER_W / 2)
+    y := Round(wt / scale + (wb - wt) * LAUNCHER_ANCHOR_Y_PCT / scale)
+    maxH := Floor(wb / scale) - y - LAUNCHER_EDGE_PAD
+    return Map("x", x, "y", y, "maxH", maxH)
 }
 
 ; 逻辑坐标 → 命中位置；未命中返回 0，否则 Map("gi", 全局行号, "c", 列号)

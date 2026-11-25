@@ -429,6 +429,8 @@ LauncherPaint(g, scale, view, pal, layout, il) {
     }
 
     ; ----- 状态栏 -----
+    ; 状态栏底用极淡 tint（6/255）即可：内容区已被 LauncherFlow 的行过滤限制在
+    ; (maxH - statusH - bottomPad) 以内，不会有内容行延伸到状态栏下面，所以不需要不透明底。
     LauncherHLine(g, argbBorder, 0, W, statusY, scale)
     Gdip_FillRectangle(g, LauncherPaintBrush(argbStatus), 0, statusY + Max(1, Round(scale)), W, statusH)
 
@@ -492,7 +494,9 @@ LauncherDrawGridRow(g, scale, row, isSel, view, pal, il, layout
         LauncherDrawRowIcon(g, il, item["icon"], ix * scale, iy * scale, iconSize * scale
             , iconBg, iconFg, placeholder, scale, 13 * scale, "cell")
 
-        nameY := padTop + padSize + 2
+        ; 名称区顶边：cellH(104) 已经包含背板下方的 2px 间隙，这里不再额外 +2
+        ; （多加会让两行名称的下沿溢出单元高、被裁掉 2px）
+        nameY := padTop + padSize
         nameColor := cellSel ? argbAccent : argbText
         LauncherDrawText(g, item["name"], LauncherPaintFont("cell", scale)
             , LauncherPaintFormat(1, 3, false, 0), nameColor

@@ -1,13 +1,16 @@
 ; ==================================================================
 ; 单元测试：启动器文件搜索 —— 文件名打分 / 目录扫描（深度·上限·排除自身）/
-;           缓存写读往返 / 文件模式解析 / Everything LIST2 解析（构造 Buffer 模拟回复）/
-;           两路结果合并去重 / 命中缩小
+;           缓存写读往返 / Everything LIST2 解析（构造 Buffer 模拟回复）/
+;           两路结果合并去重（含应用项混入的 isDir 兜底）/ 命中缩小
 ; 覆盖纯函数：
 ;   FileIndex.ahk —— LauncherFileExpandEnv / ResolveFolders / TrimDir / IsDriveRoot /
 ;                    IsUnder / CacheFresh / MakeItem / ScoreName / EntryBetter /
 ;                    CacheText / ParseCache / ScanSync / IndexReset / IndexSearch
-;   FileSearch.ahk —— LauncherFileParseQuery / LauncherFilePathKey / LauncherFileMerge /
-;                     LauncherEverythingParseList2 / LauncherFileSearch（命中缩小）
+;   FileSearch.ahk —— LauncherFilePathKey / LauncherFileMerge（含「同分混入应用项」「同分时
+;                     文件夹优先」两条回归）/ LauncherEverythingParseList2 /
+;                     LauncherFileSearch（命中缩小 + 显示条数不许污染缩小集）
+; 说明：LauncherFileParseQuery 已随「判定只留一处」删除，文件模式解析的断言见
+;       test_unit_launcher.ahk 的 test_Parse关键字解析
 ; 单跑：AutoHotkey64 test\Launcher\test_unit_filesearch.ahk
 ; 聚合：AutoHotkey64 test\run_all_tests.ahk
 ; 判定：失败数 > 0 时退出码非 0；详细结果见 junit_unit_filesearch.xml 与 stdout
@@ -202,23 +205,61 @@ class FileSearchUnitTest {
         Yunit.Assert(LauncherFileParseCache(withBom).stamp = "20261120213000", "BOM 不应影响时间戳解析")
     }
 
-    ; ---- 文件模式解析：唯一入口是「空格置标记」，' 前缀已移除 ----
-    test_文件模式解析() {
-        flagParsed := LauncherFileParseQuery("报告", true)
-        Yunit.Assert(flagParsed.isFile && flagParsed.query = "报告"
-            , "空格进入模式后整段文本都是文件查询，实际 isFile=" flagParsed.isFile " query=[" flagParsed.query "]")
-        normal := LauncherFileParseQuery("报告", false)
-        Yunit.Assert(!normal.isFile, "没有进入文件模式时一律是普通搜索")
-        ; 回归：' 前缀曾也是文件模式入口，两套入口等于两倍记忆成本，现已砍掉
-        quoteText := LauncherFileParseQuery("'报告", false)
-        Yunit.Assert(!quoteText.isFile, "' 前缀不应再进入文件模式")
-        quoteInMode := LauncherFileParseQuery("'报告", true)
-        Yunit.Assert(quoteInMode.isFile && quoteInMode.query = "'报告"
-            , "文件模式里 ' 就是普通字符，实际 query=[" quoteInMode.query "]")
-        disabled := LauncherFileParseQuery("报告", true, false)
-        Yunit.Assert(!disabled.isFile, "文件搜索开关关闭时不进文件模式")
-        cmd := LauncherFileParseQuery(">calc", false)
-        Yunit.Assert(!cmd.isFile, "> 前缀仍是命令模式，不应被文件模式抢走")
+    ; ---- 文件模式解析的相关断言已迁到 LauncherParse（LauncherFileParseQuery 已删除）----
+    ; 关键字分流只有一处实现：Launcher.ahk 的 LauncherParse 先判文件模式、再判 blank/cmd/url/text；
+    ; 见 test_unit_launcher.ahk 的 test_Parse关键字解析。
+
+    ; ---- 回归：文件结果里混入应用索引项（没有 isDir 字段）时，排序阶段不许抛 ----
+    ; 背景：FileSearch.ahk 把 LauncherAppMatches 的 app/taskbar/manual/uwp 项 Push 进 internal，
+    ; 而 LauncherFileEntryBetter 在「两条同分」时会比较文件夹优先 → 直接读 isDir 必抛
+    ; "no property named isDir"。关键在于它发生在**排序阶段**（早于渲染）：只修渲染层的话
+    ; 用户看到的「文件模式打字后列表不动」根本不会好，异常只是换了个位置。
+    test_合并时混入应用项不抛() {
+        appItem := {name: "Git Bash", key: "git bash", initials: "gb"
+            , path: "C:\fake\Git Bash.lnk", kind: "app", pyFull: "", pyInitials: ""}
+        fileItem := LauncherFileMakeItem("C:\fake\git-notes.md", false)   ; 两者都是前缀档 90
+        merged := []
+        caught := ""
+        try
+            merged := LauncherFileMerge("git", [appItem, fileItem], [], 10)
+        catch as err
+            caught := err.Message
+        Yunit.Assert(caught = "", "同分混入应用项不应抛异常，实际：" caught)
+        Yunit.Assert(merged.Length = 2, "两条都应保留，实际 " merged.Length)
+        ; 用路径键比对，别比 name（将来改显示名会把它搞红）
+        got := Map()
+        for it in merged
+            got[LauncherFilePathKey(it)] := true
+        Yunit.Assert(got.Has(LauncherFilePathKey(appItem))
+            , "应用项应仍在结果里，key=[" LauncherFilePathKey(appItem) "]")
+        Yunit.Assert(got.Has(LauncherFilePathKey(fileItem))
+            , "文件项应仍在结果里，key=[" LauncherFilePathKey(fileItem) "]")
+    }
+
+    ; ---- 同分时「文件夹优先」的语义不许被兜底敷衍掉 ----
+    ; 只断言「不抛」的话，把兜底写成 return false 也能全绿，但排序语义就没了
+    test_同分时文件夹优先() {
+        fileA := LauncherFileMakeItem("C:\fake\report-a.txt", false)
+        dirA := LauncherFileMakeItem("C:\fake\report-b", true)      ; 同为前缀档 90
+        merged := LauncherFileMerge("report", [fileA, dirA], [], 10)
+        Yunit.Assert(merged.Length = 2, "两条都应保留，实际 " merged.Length)
+        Yunit.Assert(merged[1].isDir
+            , "同分时文件夹应排前，实际第一项 isDir=" (merged[1].HasProp("isDir") ? merged[1].isDir : "缺字段"))
+    }
+
+    ; ---- 命中缩小：多打一个字母仍要能命中更长的那个文件 ----
+    ; ⚠️ 调用方必须给满额 limit（LAUNCHER_FILE_LIST_MAX）：本函数会把「本次 limit 内的结果」
+    ;    写进 LauncherFileSearchLastPaths，而那份集合是下一次输入的 restrictMap。
+    ;    矮屏上按「一屏能放几条」缩小 limit，就会出现「多打一个字结果反而变少」——
+    ;    显示条数的截断必须发生在渲染层（LauncherBuildView），不能传进这里。
+    test_命中缩小在多打一个字母后仍命中() {
+        LauncherFileIndexReset(["C:\t\rep1.txt", "C:\t\rep2.txt", "C:\t\rep3.txt", "C:\t\report-zzz.md"])
+        first := LauncherFileSearch("rep", 10)
+        Yunit.Assert(first.Length = 4, "「rep」应命中 4 条，实际 " first.Length)
+        second := LauncherFileSearch("report", 10)
+        Yunit.Assert(second.Length = 1
+            , "「report」应命中 report-zzz.md（命中缩小不能把更长前缀的真命中丢掉），实际 " second.Length)
+        LauncherFileIndexReset([])
     }
 
     ; ---- Everything LIST2 解析：正常 / 空列表 / 越界 data_offset / 畸形缓冲 ----

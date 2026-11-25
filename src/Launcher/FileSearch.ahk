@@ -75,20 +75,11 @@ LauncherFileSearchLastQuery   := ""      ; 上一次文件查询（小写，用�
 LauncherFileSearchLastPaths   := Map()   ; 上一次命中集（小写完整路径 → true）
 
 ; ------------------------------------------------------------------
-; 纯函数：查询解析 / 去重键 / 合并排序
+; 纯函数：去重键 / 合并排序
+; 说明：关键字分流（blank / file / cmd / url / text）统一在 Launcher.ahk 的 LauncherParse 里判定，
+;   原先这里还有一个 LauncherFileParseQuery（只做 isFile/query 两字段），已有生产调用点后成为死代码，
+;   已删除——判定只留一处，避免两处各判一次 FileSearchEnabled。
 ; ------------------------------------------------------------------
-
-; 解析输入框文本 → {isFile, query}
-;   文件模式只有一个入口：空输入按空格（LauncherFileModeFlag），此后整段文本都是文件查询；
-;   flagFileMode（空输入时按空格进入）→ 整段文本都是文件查询；
-;   其余 → 普通应用搜索。
-LauncherFileParseQuery(text, flagFileMode, enabled := true) {
-    ; 只有一个入口：空输入按空格置起 flagFileMode。
-    ; ' 前缀已移除（两个入口 = 两倍记忆成本），现在 ' 就是普通字符
-    if (!enabled || !flagFileMode)
-        return {isFile: false, query: ""}
-    return {isFile: true, query: Trim(text)}
-}
 
 ; 索引项的去重键（小写完整路径）；历史项可能没带 pathKey，兜底现算
 LauncherFilePathKey(item) {
