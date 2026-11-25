@@ -42,7 +42,6 @@ LauncherPaintFamily  := 0
 LauncherPaintFonts   := Map()
 LauncherPaintBrushes := Map()
 LauncherPaintFormats := Map()
-LauncherPaintIcons   := Map()
 LauncherPaintStarted := false
 LauncherPaintWarmUpDone := false
 
@@ -310,48 +309,43 @@ LauncherDrawGlobe(g, x, y, size, argb, scale) {
     Gdip_DeletePen(pen)
 }
 
-; 行内/单元图标：优先真图标（ImageList 取 HICON → Gdip 位图并缓存），否则「色块 + 首字」
-LauncherDrawRowIcon(g, il, index, x, y, size, argbBg, argbFg, placeholder, scale, radius := 0, fontRole := "cellsub", chars := 1) {
-    global LauncherPaintIcons
-    if (il && index > 0) {
-        if !LauncherPaintIcons.Has(index) {
-            pBitmap := 0
-            hIcon := 0
-            try {
-                hIcon := DllCall("ImageList_GetIcon", "ptr", il, "int", index - 1, "uint", 0x1, "ptr")
-                if hIcon
-                    pBitmap := Gdip_CreateBitmapFromHICON(hIcon)
-            } catch {
-                pBitmap := 0
-            }
-            if hIcon
-                try DllCall("DestroyIcon", "ptr", hIcon)
-            LauncherPaintIcons[index] := pBitmap
-        }
-        pBitmap := LauncherPaintIcons[index]
-        if pBitmap {
-            Gdip_DrawImage(g, pBitmap, x, y, size, size)
+; 行内/单元图标：优先真图标（按目标像素尺寸取图 + 高质量下采样，见 Launcher.ahk 的
+; LauncherIconBitmap），取不到才退回「色块 + 首字」。
+; ⚠️ x / y / px 全部是**物理像素**：取图与落位同一口径，源图与目标尺寸一一对应；
+;    旧签名是 (g, il, index, ..., size)，size 由 40 逻辑 ×1.25 得来却是拿 40 的源图放大 ——
+;    那一次二次重采样正是「图标发虚」的根因，现已删掉这条路径。
+; 落位取整：整数坐标才是 1:1 贴图，小数偏移会让 GDI+ 又插一次值（等于白缩放）。
+LauncherDrawRowIcon(g, item, px, x, y, argbBg, argbFg, placeholder, scale, radius := 0, fontRole := "cellsub", chars := 1) {
+    px := Round(px)
+    if (px > 0) {
+        bmp := LauncherIconBitmap(item, px)
+        if bmp {
+            Gdip_DrawImage(g, bmp, Round(x), Round(y), px, px)
             return
         }
     }
-    r := radius ? radius : Round(size * 0.23)
-    LauncherFillRoundRect(g, argbBg, x, y, size, size, r)
+    r := radius ? radius : Round(px * 0.23)
+    LauncherFillRoundRect(g, argbBg, x, y, px, px, r)
     if (placeholder != "") {
         font := LauncherPaintFont(fontRole, scale, true)
         fmt := LauncherPaintFormat(1, 0)
-        LauncherDrawText(g, SubStr(placeholder, 1, chars), font, fmt, argbFg, x, y, size, size)
+        LauncherDrawText(g, SubStr(placeholder, 1, chars), font, fmt, argbFg, x, y, px, px)
     }
 }
 
 ; ------------------------------------------------------------------
 ; 主绘制
 ; ------------------------------------------------------------------
-LauncherPaint(g, scale, view, pal, layout, il) {
+LauncherPaint(g, scale, view, pal, layout) {
     if !g
         return
     LauncherPaintEnsure()
     Gdip_SetSmoothingMode(g, 4)
     Gdip_SetTextRenderingHint(g, 4)
+    ; 图标要在这里显出「高质量」：图标位图已是目标像素尺寸，本行只兜住「被单独调用」
+    ; （探针 / 单测直接调 LauncherPaint）时的默认值。作用域只限 DrawImage：
+    ; 文字走 TextRenderingHint、线条与填充走 SmoothingMode，两者都不受 InterpolationMode 影响。
+    Gdip_SetInterpolationMode(g, 7)   ; HighQualityBicubic
 
     W := layout["w"] * scale
     H := view["h"] * scale
@@ -414,7 +408,7 @@ LauncherPaint(g, scale, view, pal, layout, il) {
             isSel := (row["gi"] = view["selR"])
             hovered := (row["gi"] = view["hoverR"])
             if (sec["type"] = "grid") {
-                LauncherDrawGridRow(g, scale, row, isSel, view, pal, il, layout
+                LauncherDrawGridRow(g, scale, row, isSel, view, pal, layout
                     , argbText, argbDim, argbSel, argbHover, argbPlaceholderBg, argbAccent)
             } else if (sec["type"] = "row") {
                 LauncherDrawEngineRow(g, scale, row, isSel, view, pal, layout, argbAccent, argbBorder
@@ -422,7 +416,7 @@ LauncherPaint(g, scale, view, pal, layout, il) {
             } else if (sec["kind"] = "url") {
                 LauncherDrawDirect(g, scale, row, isSel, layout, pal, argbAccent, argbText, argbWeak)
             } else {
-                LauncherDrawListRow(g, scale, row, isSel, hovered, layout, pal, il
+                LauncherDrawListRow(g, scale, row, isSel, hovered, layout, pal
                     , argbText, argbWeak, argbSel, argbHover, argbAccent, argbPlaceholderBg)
             }
         }
@@ -464,12 +458,13 @@ LauncherCellSelected(rowGi, col, view) {
 }
 
 ; ---- 网格行：背板 + 图标 + 名称 ----
-LauncherDrawGridRow(g, scale, row, isSel, view, pal, il, layout
+LauncherDrawGridRow(g, scale, row, isSel, view, pal, layout
     , argbText, argbDim, argbSel, argbHover, argbPlaceholderBg, argbAccent) {
     padX := layout["padX"]
     cellW := layout["cellW"]
     padSize := layout["padSize"]
     iconSize := layout["iconSize"]
+    iconPx := Round(iconSize * scale)                 ; 图标按**物理像素**取图与落位
     for c, item in row["items"] {
         col := c - 1                                  ; 1 基遍历下标 → 0 基列号
         cellX := padX + col * cellW
@@ -491,8 +486,8 @@ LauncherDrawGridRow(g, scale, row, isSel, view, pal, il, layout
         placeholder := (item["kind"] = "cmd") ? ">" : item["name"]
         iconBg := (item["kind"] = "cmd") ? LauncherArgbA(pal["accent"], 40) : argbPlaceholderBg
         iconFg := (item["kind"] = "cmd") ? argbAccent : argbDim
-        LauncherDrawRowIcon(g, il, item["icon"], ix * scale, iy * scale, iconSize * scale
-            , iconBg, iconFg, placeholder, scale, 13 * scale, "cell")
+        LauncherDrawRowIcon(g, item, iconPx, ix * scale, iy * scale
+            , iconBg, iconFg, placeholder, scale, Round(13 * scale), "cell")
 
         ; 名称区顶边：cellH(104) 已经包含背板下方的 2px 间隙，这里不再额外 +2
         ; （多加会让两行名称的下沿溢出单元高、被裁掉 2px）
@@ -530,8 +525,11 @@ LauncherDrawEngineRow(g, scale, row, isSel, view, pal, layout, argbAccent, argbB
         iconSize := 28
         ix := x + 14
         iy := row["y"] + (row["h"] - iconSize) / 2
-        LauncherDrawRowIcon(g, 0, 0, ix * scale, iy * scale, iconSize * scale
-            , LauncherArgb(item["color"]), LauncherArgb("FFFFFF"), item["tag"], scale, 8 * scale, "engname")
+        ; 引擎卡片没有真图标（kind="web" → LauncherIconBitmap 直接给 0），
+        ; 这里只画「色块 + 引擎短名」，与旧行为一致
+        LauncherDrawRowIcon(g, item, Round(iconSize * scale), ix * scale, iy * scale
+            , LauncherArgb(item["color"]), LauncherArgb("FFFFFF"), item["tag"], scale
+            , Round(8 * scale), "engname")
 
         textX := ix + iconSize + 11
         keyW := 50
@@ -591,7 +589,7 @@ LauncherDrawDirect(g, scale, row, isSel, layout, pal, argbAccent, argbText, argb
 }
 
 ; ---- 列表行：文件 / 命令 ----
-LauncherDrawListRow(g, scale, row, isSel, hovered, layout, pal, il
+LauncherDrawListRow(g, scale, row, isSel, hovered, layout, pal
     , argbText, argbWeak, argbSel, argbHover, argbAccent, argbPlaceholderBg) {
     padX := layout["padX"]
     padW := layout["w"] - padX * 2
@@ -609,8 +607,9 @@ LauncherDrawListRow(g, scale, row, isSel, hovered, layout, pal, il
     iconSize := layout["rowIcon"]
     ix := padX + layout["rowPadL"]
     iy := row["y"] + (row["h"] - iconSize) / 2
-    LauncherDrawRowIcon(g, il, item["icon"], ix * scale, iy * scale, iconSize * scale
-        , LauncherItemArgb(item, argbPlaceholderBg), LauncherArgb("FFFFFF"), item["tag"], scale, 5 * scale, "tag", 3)
+    LauncherDrawRowIcon(g, item, Round(iconSize * scale), ix * scale, iy * scale
+        , LauncherItemArgb(item, argbPlaceholderBg), LauncherArgb("FFFFFF"), item["tag"], scale
+        , Round(5 * scale), "tag", 3)
 
     textX := ix + iconSize + layout["iconGap"]
     rightPad := isSel ? 96 : 12
@@ -687,7 +686,6 @@ LauncherDrawHints(g, hints, scale, rightX, midY, pal) {
 ; ----------------------------------------------------------------
 LauncherPaintRelease() {
     global LauncherPaintFamily, LauncherPaintFonts, LauncherPaintBrushes, LauncherPaintFormats
-    global LauncherPaintIcons
     for k, font in LauncherPaintFonts
         if font
             Gdip_DeleteFont(font)
@@ -697,14 +695,13 @@ LauncherPaintRelease() {
     for k, fmt in LauncherPaintFormats
         if fmt
             Gdip_DeleteStringFormat(fmt)
-    for k, bmp in LauncherPaintIcons
-        if bmp
-            Gdip_DisposeImage(bmp)
     if LauncherPaintFamily
         Gdip_DeleteFontFamily(LauncherPaintFamily)
     LauncherPaintFamily := 0
     LauncherPaintFonts := Map()
     LauncherPaintBrushes := Map()
     LauncherPaintFormats := Map()
-    LauncherPaintIcons := Map()
+    ; 图标位图缓存住在 Launcher.ahk（LauncherIconBitmaps，与本次会话同生命周期）：
+    ; 由这里一并释放，避免「绘制层释放了、图标缓存还在」的半释放状态。
+    LauncherIconCacheRelease()
 }

@@ -236,16 +236,30 @@ Check(LauncherGui.BackColor = lgPal["surface"], "窗口底色应与卡片表面�
 Check(LauncherEditBrush != 0, "输入框底色画刷已创建")
 Check(LauncherEditBk = LauncherColorRef(lgPal["surface"]), "输入框底色应与卡片表面一致")
 
-if LauncherIcons {
-    lgIconCx := 0
-    lgIconCy := 0
-    DllCall("ImageList_GetIconSize", "ptr", LauncherIcons, "int*", &lgIconCx, "int*", &lgIconCy, "int")
-    ; ImageList 最大只给到系统大图标（32 逻辑 × DPI），网格按 40 逻辑画时是 1.25 倍放大；
-    ; 这里钉住「源图必须是大图标那套」，掉回小图标（20 物理）会糊得更明显
-    lgNeedCx := Round(32 * A_ScreenDPI / 96)
-    Check(lgIconCx >= lgNeedCx, "图标源应是大图标（≥ " lgNeedCx "），实际 " lgIconCx)
-    Check(lgIconCx = lgIconCy, "图标应保持正方形")
+; 图标：新方案不再有 ImageList，改为「按目标像素尺寸取图 + 惰性缓存」。
+; 这里钉两条不依赖真实图标资源的性质（图形栈本身可离线验证）：
+;   ① 返回值必须是**正好 px×px** 的位图 —— 这是「不再二次放大」的硬约束；
+;   ② 同一项同一尺寸第二次调用命中缓存（返回同一个指针）—— 惰性方案不能每帧重新提取。
+; 夹具用 A_AhkPath（当前解释器）：任何机器都存在且必然带图标资源，比 notepad.exe 稳。
+lgIconPx := Round(LAUNCHER_ICON_SIZE * LauncherScale)
+Check(lgIconPx > 0, "网格图标目标像素应为正数，实际 " lgIconPx)
+lgIconItem := Map("kind", "app", "path", A_AhkPath, "name", "AutoHotkey")
+lgIconBmp1 := LauncherIconBitmap(lgIconItem, lgIconPx)
+Check(lgIconBmp1 != 0, "应用项应能取到图标位图（px=" lgIconPx "）")
+if lgIconBmp1 {
+    lgIconW := 0
+    lgIconH := 0
+    Gdip_GetImageDimensions(lgIconBmp1, &lgIconW, &lgIconH)
+    Check(lgIconW = lgIconPx && lgIconH = lgIconPx
+        , "图标位图应正好 px×px（" lgIconPx "×" lgIconPx "），实际 " lgIconW "×" lgIconH)
+    lgIconBmp2 := LauncherIconBitmap(lgIconItem, lgIconPx)
+    Check(lgIconBmp2 = lgIconBmp1, "同一项同一尺寸第二次调用应命中缓存（返回同一指针）")
 }
+; 取不到图只能降级：不存在的路径必须返回 0 而不是抛错
+Check(LauncherIconBitmap(Map("kind", "file", "path", "C:\__nope__\x.exe"), 50) = 0
+    , "不存在的路径应返回 0（降级为色块 + 首字）")
+Check(LauncherIconBitmap(Map("kind", "cmd", "path", ">whoami"), 50) = 0
+    , "cmd 项不该有图标")
 
 ; 圆角：Win10 必须真的裁出区域；Win11 由 DWM 接管
 lgRgn := DllCall("gdi32\CreateRectRgn", "int", 0, "int", 0, "int", 1, "int", 1, "ptr")

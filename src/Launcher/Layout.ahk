@@ -31,7 +31,7 @@ LAUNCHER_ANCHOR_Y_PCT := 0.30
 LAUNCHER_COLS       := 6      ; 每行几个
 LAUNCHER_CELL_H     := 104    ; 单元高度（背板 72 + 名称两行）
 LAUNCHER_PAD_SIZE   := 72     ; 图标背板边长（选中时填色）
-LAUNCHER_ICON_SIZE  := 40     ; 图标边长（ImageList 大图标源 32 逻辑，放大 1.25 倍）
+LAUNCHER_ICON_SIZE  := 40     ; 图标边长（逻辑像素；125% 屏即 50 物理像素，源图按 256 取，见 LauncherIconBitmap）
 LAUNCHER_CELL_NAME_H := 30    ; 名称区高度（两行 × 15）
 
 ; 列表（文件结果）

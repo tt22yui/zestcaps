@@ -49,7 +49,6 @@ LAUNCHER_EDIT_X    := 50      ; 输入框左边（图标 22+18 之后）
 LAUNCHER_EDIT_Y    := 21
 LAUNCHER_EDIT_W    := 566
 LAUNCHER_EDIT_H    := 22
-LAUNCHER_ICON_LARGE := 22     ; IL_Create 的容量参数（第三个参数 true 才是大图标）
 ; 网格图标边长（LAUNCHER_ICON_SIZE）只在 Layout.ahk 里定义一次，这里不再重复声明
 LAUNCHER_GRID_MAX   := LAUNCHER_COLS * 2   ; 网格最多展示几项（按列数派生：首页「常用」最多 2 行）
 LAUNCHER_FILE_LIST_MAX := 10  ; 文件结果列表最多几条
@@ -113,9 +112,10 @@ LauncherRows     := []    ; 扁平视觉行（导航用：每行 { type, si, ite
 LauncherResults  := []    ; 当前所有可执行项（扁平，供 Run / Reveal 按下标取）
 LauncherSel      := 0     ; 当前项在 LauncherResults 里的下标（1 起；0 = 无）
 LauncherIdle     := 0     ; 最后一次交互的时刻（A_TickCount）
-LauncherIcons    := 0     ; 图标列表（进程内复用；索引重建不重建它，图标序号才稳定）
-LauncherIconCache := Map()  ; 图标缓存：path（小写）→ 图标序号（0 = 无图标）
 LauncherShell    := 0     ; WScript.Shell（解析 .lnk 用，惰性创建）
+; 图标位图缓存：`StrLower(path 或 AUMID) "|" px` → **正好 px×px** 的 Gdip 位图（0 = 取不到图）
+; 只在真正要画某一项时才提取（惰性），窗口关闭时由 LauncherIconCacheRelease() 整体释放。
+LauncherIconBitmaps := Map()
 LauncherPal      := Map() ; 本次打开时的调色板快照
 LauncherEditBrush := 0    ; 输入框底色画刷（WM_CTLCOLOREDIT 返回它；关窗 DeleteObject）
 LauncherEditBk   := 0     ; 输入框背景色（COLORREF）
@@ -147,7 +147,7 @@ LauncherToggle() {
 ; ------------------------------------------------------------------
 LauncherOpen() {
     global LauncherGui, LauncherEdit, LauncherCanvas, LauncherCanvasBitmap, LauncherCanvasHbm
-    global LauncherItems, LauncherSel, LauncherPal, LauncherIcons, LauncherIconCache
+    global LauncherItems, LauncherSel, LauncherPal
     global LauncherUsage, LauncherScale, LauncherBuilt, LauncherView, LauncherWinH
     global LauncherDpiCtx
     global LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC, LauncherLastQuery
@@ -181,7 +181,6 @@ LauncherOpen() {
             DebugLog("启动器: 建索引失败 - " err.Message)
         DebugLog("启动器: 索引 " LauncherItems.Length " 项，耗时 " (A_TickCount - started) " ms")
     }
-    LauncherIconsEnsure()
     ; UWP 清单缺失/过期时后台刷新；本轮成功后会回调重建索引并刷新列表
     LauncherUwpRefreshEnsure()
 
@@ -625,7 +624,7 @@ LauncherCanvasRelease() {
 ;    表现为「结果行空白 + 定时器/热键全不响应，但窗口不算未响应」。不可中断时定时器会自动排队。
 LauncherPaintFrame() {
     global LauncherCanvas, LauncherCanvasBitmap, LauncherCanvasHbm, LauncherView
-    global LauncherPal, LauncherScale, LauncherIcons, LauncherBuilt
+    global LauncherPal, LauncherScale, LauncherBuilt
     if !LauncherBuilt || !IsObject(LauncherCanvas) || !LauncherCanvasBitmap
         return
     if !LauncherView.Count
@@ -635,7 +634,7 @@ LauncherPaintFrame() {
         g := Gdip_GraphicsFromImage(LauncherCanvasBitmap)
         if !g
             return
-        try LauncherPaint(g, LauncherScale, LauncherView, LauncherPal, LauncherLayout(), LauncherIcons)
+        try LauncherPaint(g, LauncherScale, LauncherView, LauncherPal, LauncherLayout())
         Gdip_DeleteGraphics(g)
         hbm := Gdip_CreateHBITMAPFromBitmap(LauncherCanvasBitmap)
         if !hbm
@@ -670,78 +669,250 @@ LauncherOnCtlColor(wParam, lParam, msg, hwnd) {
 
 ; ------------------------------------------------------------------
 ; 图标
+;   目标：按「绘制时真正的像素尺寸」取图，一次取好、一次缩放，绝不二次重采样。
+;   旧方案的糊点：ImageList 只给 40×40（= 32 逻辑 × 125%），网格却按 50 物理像素画，
+;   40→50 这一次重采样由 GDI+ 默认的双线性完成 —— 看起来就是「图标发虚」。
+;   现在源图按 256 取、直接缩到目标像素（50），源：目标 ≈ 5:1 的高质量下采样。
+;
+;   探针实测（tmp/_tmp_icon_*.ahk，AutoHotkey64 v2.0.26，本机 125% DPI）：
+;     ① PrivateExtractIconsW **不能**直接喂 .lnk：本机 6 个开始菜单 .lnk 在 256/128/48/32
+;        四档全部 cnt=0、无 HICON；先解析 TargetPath 再喂同一个 exe 则四档全中。
+;        ⇒ .lnk 必须先经 WScript.Shell 解析 TargetPath（约 1.3 ms/次），这条路径必须保留。
+;     ② 256 档拿到的是**真 256**，不是小图放大：拉普拉斯高频能量 vs「48 双三次放大到 256」
+;        实测 5 个 exe 的比值为 2.0 / 2.2 / 2.9 / 3.7 / 4.2（比值≈1 才是纯放大）。
+;     ③ UWP（shell:AppsFolder\<AUMID>）走 IShellItemImageFactory 可用：GetImage 单次仅
+;        0.17 ms，但 SHCreateItemFromParsingName 建工厂要 6~15 ms（首个 47 ms）——所以必须
+;        惰性取、取完缓存，不能让首屏为它排队。⚠️ 该接口对 UWP 有上限：本机请求 100/256
+;        最多也只得到 44~55 px。请求 50 时 Terminal/设置给 55、PowerShell/安全中心只给 44，
+;        后者由 LauncherIconScale 放大到 50（1.14×）——这是全链路**唯一**的放大环节，
+;        属平台资产限制，不是没接对；能接受的底线是「别再拿 40 放大 1.25 倍」。
+;     ④ 单次「提取 + 缩放到 50」总耗时（10 次平均）：普通 exe 2.2~2.5 ms，UWP 6~15 ms；
+;        缓存命中时 0（只是一次 Map 查表）。
 ; ------------------------------------------------------------------
 
-; 惰性创建图标列表（进程内只建一次：图标序号绑定在这个列表上，重建会让缓存失效）
-; ⚠️ IL_Create 的签名是 (InitialCount, GrowCount, LargeImageList)：**前两个是容量，第三个才决定尺寸**。
-;    本机实测（125%）：
-;      IL_Create(16, 16)     → 20×20（小图标 = SM_CXSMICON 16×1.25）
-;      IL_Create(16, 16, 1)  → 40×40（大图标 = SM_CXICON 32×1.25）
-;    这里必须用**大图标那套**：行内按 22 逻辑像素（≈28 物理）绘制，源图 40 是缩小、清晰；
-;    拿 20 的小图标放大 1.4 倍会糊成一片。
-LauncherIconsEnsure() {
-    global LauncherIcons, LAUNCHER_ICON_SIZE, LAUNCHER_ICON_LARGE
-    if LauncherIcons
-        return LauncherIcons
-    ; ⚠️ catch 必须成块：写成「catch as err」+ 两行无花括号的语句时，第二行会脱离 catch
-    ;    变成无条件执行，于是 `err` 在没抛异常时是未赋值局部变量，
-    ;    读 err.Message 直接抛「This local variable has not been assigned a value」
-    try {
-        LauncherIcons := IL_Create(LAUNCHER_ICON_SIZE, LAUNCHER_ICON_LARGE, true)
-    } catch as err {
-        LauncherIcons := 0
-        DebugLog("启动器: 创建图标列表失败 - " err.Message)
-    }
-    return LauncherIcons
-}
+; 取图尺寸阶梯：从大到小试，拿第一个非 0 的 HICON。
+; 先 256 是因为「256 缩到 50」远比「48 缩到 50」清晰；128 兜住只带中图的程序，
+; 48/32 是最后兜底（很老的程序只带小图，总比没有强）。
+LAUNCHER_ICON_SIZES := [256, 128, 48, 32]
 
-; 取某一项的图标序号（0 = 无图标）。任何一步失败都只降级，绝不抛错中断渲染。
-; ⚠️ 实测：IL_Add 直接喂 .lnk 返回 0（它只认 exe/dll/ico 这类含图标资源的文件），
-;    所以必须有「解析 .lnk 的 TargetPath 再取一次」这条降级路径。
-LauncherIconIndex(item) {
-    global LauncherIcons, LauncherIconCache
-    if !LauncherIcons
+; 统一入口：返回**正好 px×px** 的 Gdip 位图（0 = 取不到图，绘制侧退回「色块 + 首字」）。
+;   px 是**物理像素**（绘制侧已乘过 scale）；「源图 → px」在这一处只采样一次：
+;   普通项是 256→50 / 256→28 的下采样；UWP 若只给 44 则是 44→50 的 1.14×（平台上限，见上）。
+;   惰性 + 进程内缓存：同一项同一尺寸只提取一次；窗口关闭时由 LauncherIconCacheRelease() 释放。
+;   ⚠️ 返回的位图**归缓存所有**：调用方只能拿它去画，不得 Gdip_DisposeImage / 改像素；
+;      要释放只能整批走 LauncherIconCacheRelease()（否则缓存里会留下野指针，下一帧直接崩）。
+LauncherIconBitmap(item, px) {
+    global LauncherIconBitmaps
+    px := Round(px)
+    if (px < 8 || !IsObject(item))
         return 0
-    cacheKey := StrLower(item.path)
-    if LauncherIconCache.Has(cacheKey)
-        return LauncherIconCache[cacheKey]
-    index := 0
-    try {
-        if LauncherKindIsApp(item.kind) {
-            ; 开始菜单 / 任务栏 / 桌面 / 快速启动 都是 .lnk：先直接取，取不到再解析目标
-            index := IL_Add(LauncherIcons, item.path)
-            if !index
-                index := LauncherIconIndexFromLink(item.path)
-        } else if (item.kind = "manual" && FileExist(item.path)) {
-            index := IL_Add(LauncherIcons, item.path)
-        } else if (item.kind = "file" && !item.isDir) {
-            ; 文件：IL_Add 只对 exe/dll/ico 这类含图标资源的文件有效，
-            ; 其它类型返回 0 → 无图标（受 try 保护，取不到就是没图标，绝不抛错）
-            index := IL_Add(LauncherIcons, item.path)
-        }
-        ; kind="uwp"（只有 AppID，拿不到文件）、kind="cmd" 与文件夹一律无图标
-    } catch as err {
-        index := 0
-        DebugLog("启动器: 取图标失败 [" item.path "] - " err.Message)
+    desc := LauncherIconDesc(item)
+    if !LauncherIconEligible(desc)
+        return 0
+    key := StrLower(desc.path) "|" px
+    if LauncherIconBitmaps.Has(key)
+        return LauncherIconBitmaps[key]
+    ; Gdip 必须已启动；本函数也可能被单测直接调用（不经 Paint），故在此兜一层
+    LauncherPaintEnsure()
+    bmp := 0
+    try bmp := LauncherIconRender(desc, px)
+    catch as err {
+        bmp := 0
+        DebugLog("启动器: 取图标失败 [" desc.path "] - " err.Message)
     }
-    LauncherIconCache[cacheKey] := index
-    return index
+    LauncherIconBitmaps[key] := bmp
+    return bmp
 }
 
-; 降级路径：把 .lnk 解析成 TargetPath 再取图标
-LauncherIconIndexFromLink(linkPath) {
-    global LauncherIcons, LauncherShell
-    index := 0
+; 取图需要的三元组 {kind, path, isDir}：
+;   显示项（LauncherDisplayItem）只带 kind 等展示字段，path / isDir 在 src 指向的原始索引项里；
+;   文件项反过来 —— kind 在显示项（"file"）、src 里的文件对象没有 kind。
+;   两边都可能各缺一半，所以在这里合并成一份，别让调用方各自猜。
+LauncherIconDesc(item) {
+    desc := {kind: LauncherItemProp(item, "kind")
+        , path: LauncherItemProp(item, "path")
+        , isDir: LauncherItemProp(item, "isDir", false)}
+    if (desc.path = "") {
+        src := LauncherItemProp(item, "src", 0)
+        if IsObject(src) {
+            desc.path := LauncherItemProp(src, "path")
+            if (desc.kind = "")
+                desc.kind := LauncherItemProp(src, "kind")
+            if !desc.isDir
+                desc.isDir := LauncherItemProp(src, "isDir", false)
+        }
+    }
+    return desc
+}
+
+; 该项有没有「真图标」可取：cmd / 文件夹 / 网页 / URL / 空路径 一律没有
+LauncherIconEligible(desc) {
+    if !IsObject(desc) || desc.path = ""
+        return false
+    if (desc.kind = "uwp")
+        return true                 ; 只有 AUMID，不判文件存在
+    if LauncherKindIsApp(desc.kind)
+        return FileExist(desc.path) ? true : false
+    if (desc.kind = "manual")
+        return FileExist(desc.path) ? true : false
+    if (desc.kind = "file") {
+        if (desc.isDir || DirExist(desc.path))
+            return false            ; 文件夹照旧无图标
+        return FileExist(desc.path) ? true : false
+    }
+    return false                    ; cmd / web / url / 其它
+}
+
+; 提取 + 缩放的完整链路：HICON（或 UWP 位图）→ Gdip 源位图 → px×px
+LauncherIconRender(desc, px) {
+    hIcon := 0
+    hbm := 0
+    if (desc.kind = "uwp") {
+        hbm := LauncherUwpImageBitmap(desc.path, px)
+        if !hbm
+            return 0
+    } else {
+        target := LauncherIconSourcePath(desc.path)
+        if (target = "")
+            return 0
+        hIcon := LauncherIconHicon(target)
+        if !hIcon
+            return 0
+    }
+    src := 0
+    if hIcon {
+        try src := Gdip_CreateBitmapFromHICON(hIcon)
+        DllCall("DestroyIcon", "ptr", hIcon)        ; HICON 归我们所有，转换完即删
+    } else {
+        try src := Gdip_CreateBitmapFromHBITMAP(hbm)
+        DllCall("gdi32\DeleteObject", "ptr", hbm)   ; HBITMAP 同样转换完即删
+    }
+    if !src
+        return 0
+    out := LauncherIconScale(src, px)
+    Gdip_DisposeImage(src)
+    return out
+}
+
+; 提取用的真实文件路径：返回 "" 表示「这一项没有可取图的目标」，调用方退回「色块 + 首字」。
+;   .lnk 必须先解析成 TargetPath（实测 PrivateExtractIconsW 对 .lnk 返回 0，它不跟随快捷方式；
+;   ExtractIconExW 同样返回 0），非 .lnk 则要求文件本身存在。
+;   ⚠️ SubStr(s, -4) 才是「末尾四个字符，含点」（".lnk"）；写 -3 只拿到 "lnk"，
+;      那个判断就恒为真 → 所有 .lnk 应用项都退回色块（真踩过：任务栏/桌面/开始菜单主体全无图标，
+;      而 app 项在索引里几乎全是 .lnk，等于功能倒退，不只是画质没提升）。
+LauncherIconSourcePath(path) {
+    lower := StrLower(path)
+    if (StrLen(lower) < 4 || SubStr(lower, -4) != ".lnk")
+        return FileExist(path) ? path : ""
+    return LauncherLinkTarget(path)
+}
+
+; .lnk → TargetPath（WScript.Shell 约 1.3 ms/次，只在缓存未命中时调用）
+;   三条降级都返回 ""（→ 无图标，绝不抛错，也不会拿 .lnk 自己去撞 PrivateExtractIconsW）：
+;     · TargetPath 为空（手工建的快捷方式 / 指向 AppUserModelID 的「应用快捷方式」）；
+;     · 指向目录（FileExist 对目录也返回属性串，所以必须单独 DirExist 判掉，
+;       否则会把目录喂给 PrivateExtractIconsW —— 结果虽然是 0，但白跑一轮 DllCall）；
+;     · 指向不存在的目标（软件已卸载，快捷方式还留着）。
+LauncherLinkTarget(linkPath) {
+    global LauncherShell
+    target := ""
     try {
         if !IsObject(LauncherShell)
             LauncherShell := ComObject("WScript.Shell")
         target := LauncherShell.CreateShortcut(linkPath).TargetPath
-        if (target != "" && FileExist(target))
-            index := IL_Add(LauncherIcons, target)
     } catch as err {
         DebugLog("启动器: 解析快捷方式失败 [" linkPath "] - " err.Message)
+        return ""
     }
-    return index
+    if (target = "")
+        return ""
+    if DirExist(target)
+        return ""
+    return FileExist(target) ? target : ""
+}
+
+; 按 LAUNCHER_ICON_SIZES 依次 PrivateExtractIconsW，返回第一个非 0 的 HICON（0 = 都没有）
+;   参数顺序：路径 / 图标序号 / 宽 / 高 / HICON 输出 / 图标 ID 输出 / 取几个 / flags；
+;   末尾的 "uint" 是**返回类型**（取到的图标个数），不是第九个参数。
+LauncherIconHicon(path) {
+    global LAUNCHER_ICON_SIZES
+    for px in LAUNCHER_ICON_SIZES {
+        hIcon := 0
+        iconId := 0
+        try DllCall("PrivateExtractIconsW", "wstr", path, "int", 0, "int", px, "int", px
+            , "ptr*", &hIcon, "uint*", &iconId, "uint", 1, "uint", 0, "uint")
+        if hIcon
+            return hIcon
+    }
+    return 0
+}
+
+; 源位图 → 正好 px×px（HighQualityBicubic）；返回新位图，源位图由调用方释放
+;   常态是下采样（256→50、256→28）；只有 UWP 拿到的 44 档资产会比 px 小，这里就成放大 ——
+;   宁可放大一档，也不要为了「理论纯洁」把 44 档 UWP 图标丢掉退回色块。
+LauncherIconScale(src, px) {
+    dst := Gdip_CreateBitmap(px, px)
+    if !dst
+        return 0
+    g := Gdip_GraphicsFromImage(dst)
+    if !g {
+        Gdip_DisposeImage(dst)
+        return 0
+    }
+    Gdip_SetInterpolationMode(g, 7)                                 ; HighQualityBicubic
+    DllCall("gdiplus\GdipSetPixelOffsetMode", "ptr", g, "int", 2)    ; HighQuality：避免边缘半像素偏移
+    Gdip_DrawImage(g, src, 0, 0, px, px)
+    Gdip_DeleteGraphics(g)
+    return dst
+}
+
+; UWP：只有 AUMID，走 IShellItemImageFactory::GetImage 直接拿目标尺寸的位图
+;   SIIGBF_ICONONLY = 0x8（要图标而不是缩略图）。实测该 flag 对 UWP 有效，
+;   但对普通文件（.exe/.lnk）返回 0x8004B200，所以本函数只给 kind="uwp" 用。
+LauncherUwpImageBitmap(aumid, px) {
+    pFactory := LauncherUwpImageFactory(aumid)
+    if !pFactory
+        return 0
+    hbm := 0
+    ; SIZE{cx, cy} 是两个 LONG，x64 按 8 字节值传递（高 4 字节 cy、低 4 字节 cx）
+    sizeVal := ((px & 0xFFFFFFFF) << 32) | (px & 0xFFFFFFFF)
+    try ComCall(3, pFactory, "int64", sizeVal, "int", 0x8, "ptr*", &hbm, "int")
+    try ComCall(2, pFactory)      ; Release：工厂用完即还（COM 引用不能漏）
+    return hbm
+}
+
+; SHCreateItemFromParsingName("shell:AppsFolder\<AUMID>", 0, IID_IShellItemImageFactory, &pFactory)
+LauncherUwpImageFactory(aumid) {
+    static iidBuf := 0
+    if !iidBuf {
+        iidBuf := Buffer(16, 0)
+        DllCall("ole32\CLSIDFromString", "wstr"
+            , "{bcc18b79-ba16-442f-80c4-8a59c30c463b}", "ptr", iidBuf, "int")
+    }
+    p := 0
+    try DllCall("shell32\SHCreateItemFromParsingName", "wstr", "shell:AppsFolder\" aumid
+        , "ptr", 0, "ptr", iidBuf.Ptr, "ptr*", &p, "int")
+    return p
+}
+
+; 释放全部缓存的图标位图（窗口关闭时由 Paint.ahk 的 LauncherPaintRelease 调用）
+LauncherIconCacheRelease() {
+    global LauncherIconBitmaps
+    for key, bmp in LauncherIconBitmaps
+        if bmp
+            try Gdip_DisposeImage(bmp)
+    LauncherIconBitmaps := Map()
+}
+
+; 取显示项/索引项的字段：显示项是 Map，索引项是对象字面量，两种都要认
+LauncherItemProp(item, name, def := "") {
+    if !IsObject(item)
+        return def
+    if (Type(item) = "Map")
+        return item.Has(name) ? item[name] : def
+    if item.HasProp(name)
+        return item.%name%
+    return def
 }
 
 ; ------------------------------------------------------------------
@@ -836,16 +1007,18 @@ LauncherParse(text) {
 ; 展示项：绘制层与执行层共用的数据结构（字段齐全，避免到处判空）
 ;   kind: app / manual / uwp / file / cmd / web / url
 ;   src : 原始条目（app/file/cmd）；web 项存关键词；url 项为 0
+;   图标不再在这里预先取（旧方案在此存 ImageList 序号）：绘制层按目标像素尺寸
+;   惰性取图并缓存，见 LauncherIconBitmap。
 ; ------------------------------------------------------------------
-LauncherDisplayItem(name, sub, icon, kind, color, tag, alt, url, src) {
-    return Map("name", name, "sub", sub, "icon", icon, "kind", kind
+LauncherDisplayItem(name, sub, kind, color, tag, alt, url, src) {
+    return Map("name", name, "sub", sub, "kind", kind
         , "color", color, "tag", tag, "alt", alt, "url", url, "src", src, "flat", 0)
 }
 
 LauncherItemsFromApps(apps) {
     items := []
     for a in apps
-        items.Push(LauncherDisplayItem(a.name, "", LauncherIconIndex(a), a.kind, "", SubStr(a.name, 1, 1), "", "", a))
+        items.Push(LauncherDisplayItem(a.name, "", a.kind, "", SubStr(a.name, 1, 1), "", "", a))
     return items
 }
 
@@ -857,8 +1030,10 @@ LauncherItemsFromFiles(files) {
         kind := (IsObject(f) && f.HasProp("kind")) ? f.kind : "file"
         isDir := IsObject(f) && (kind = "file") && f.HasProp("isDir") && f.isDir
         tag := isDir ? "DIR" : LauncherFileExtTag(f.path)
-        items.Push(LauncherDisplayItem(f.name, LauncherFileSubtitle(f), LauncherIconIndex(f), kind
-            , LauncherFileColor(tag), tag, "", "", f))
+        item := LauncherDisplayItem(f.name, LauncherFileSubtitle(f), kind
+            , LauncherFileColor(tag), tag, "", "", f)
+        item["isDir"] := isDir      ; 文件夹不吃图标（见 LauncherIconEligible）
+        items.Push(item)
     }
     return items
 }
@@ -875,7 +1050,7 @@ LauncherItemsFromEngines(keyword) {
     e := LauncherWebEngineById(active)
     if !IsObject(e)
         e := engines[1]
-    return [LauncherDisplayItem(e["name"], "「" keyword "」· " e["host"], 0, "web"
+    return [LauncherDisplayItem(e["name"], "「" keyword "」· " e["host"], "web"
         , e["color"], e["short"], other, LauncherWebSearchUrl(e, keyword), keyword)]
 }
 
@@ -899,7 +1074,7 @@ LauncherEngineSet(id) {
 }
 
 LauncherItemsFromUrl(url) {
-    return [LauncherDisplayItem(LauncherUrlHost(url), url, 0, "url", "", "", "", url, 0)]
+    return [LauncherDisplayItem(LauncherUrlHost(url), url, "url", "", "", "", url, 0)]
 }
 
 ; 文件类型标签（图标色块里显示）：扩展名去点、取前 3 位大写

@@ -8,7 +8,8 @@
 ;   Usage.ahk   —— LauncherUsageParseValue / ParseSection / BoostFor / Stat / Record / Load
 ;   Launcher.ahk —— LauncherParse（关键字解析：blank/file/cmd/url/text）/ LauncherPlaceFit（落位与
 ;                   可用高度上限）/ LauncherAnchorPointPure（落位锚点：前台窗口中心 / 光标兜底）/
-;                   LauncherFlow 的行过滤与上界夹取 / LauncherItemsFromFiles（应用项兜底）
+;                   LauncherFlow 的行过滤与上界夹取 / LauncherItemsFromFiles（应用项兜底）/
+;                   LauncherIconBitmap（图标位图：正好 px×px / 惰性缓存 / 取不到只降级）
 ; 单跑：AutoHotkey64 test\Launcher\test_unit_launcher.ahk
 ; 聚合：AutoHotkey64 test\run_all_tests.ahk
 ; 判定：失败数 > 0 时退出码非 0；详细结果见 junit_unit_launcher.xml 与 stdout
@@ -861,6 +862,103 @@ class LauncherUnitTest {
         }
         Yunit.Assert(caught = "", "缺 pyFull 不应抛异常，实际：" caught)
         Yunit.Assert(initialsScore = 0, "缺 pyFull 时拼音档整体不参与（wx 应为 0），实际 " initialsScore)
+    }
+
+    ; ---- 图标位图契约（LauncherIconBitmap）：正好 px×px / 惰性缓存 / 取不到只降级 ----
+    ;   为什么用 A_AhkPath 当夹具：它是当前解释器本身，任何机器上必然存在且必然带图标资源，
+    ;   比 notepad.exe 这类「可能被精简系统拿掉」的路径稳。
+    test_图标位图契约() {
+        ; ① 正常项：返回正好 px×px 的位图（「不再二次放大」的硬约束）
+        app := Map("kind", "app", "path", A_AhkPath, "name", "AutoHotkey")
+        bmp := LauncherIconBitmap(app, 50)
+        Yunit.Assert(bmp != 0, "解释器自身应能取到图标（50px）")
+        if bmp {
+            bmpW := 0
+            bmpH := 0
+            Gdip_GetImageDimensions(bmp, &bmpW, &bmpH)
+            Yunit.Assert(bmpW = 50 && bmpH = 50, "图标位图应正好 50×50，实际 " bmpW "×" bmpH)
+            ; ② 惰性缓存：同项同尺寸第二次调用返回同一个指针（不重新提取）
+            again := LauncherIconBitmap(app, 50)
+            Yunit.Assert(again = bmp, "同项同尺寸第二次调用应命中缓存（返回同一指针）")
+            ; ③ 尺寸是缓存键的一部分：换尺寸必须重新生成一张不同尺寸的位图
+            bmp28 := LauncherIconBitmap(app, 28)
+            Yunit.Assert(bmp28 != 0 && bmp28 != bmp, "不同尺寸应各自缓存（28 ≠ 50）")
+            if bmp28 {
+                w28 := 0
+                h28 := 0
+                Gdip_GetImageDimensions(bmp28, &w28, &h28)
+                Yunit.Assert(w28 = 28 && h28 = 28, "28px 位图应正好 28×28，实际 " w28 "×" h28)
+            }
+        }
+        ; ④ 取不到图只能降级（返回 0），绝不抛错
+        caught := ""
+        missing := -1
+        try missing := LauncherIconBitmap(Map("kind", "file", "path", "C:\__nope__\x.exe"), 50)
+        catch as err {
+            caught := err.Message
+        }
+        Yunit.Assert(caught = "", "不存在的路径不应抛异常，实际：" caught)
+        Yunit.Assert(missing = 0, "不存在的路径应返回 0，实际 " missing)
+        ; ⑤ cmd / 文件夹 / 空路径：本来就没有图标
+        Yunit.Assert(LauncherIconBitmap(Map("kind", "cmd", "path", ">whoami"), 50) = 0, "cmd 项不该有图标")
+        Yunit.Assert(LauncherIconBitmap(Map("kind", "file", "path", A_ScriptDir, "isDir", true), 50) = 0
+            , "文件夹不该有图标")
+        Yunit.Assert(LauncherIconBitmap(Map("kind", "app", "path", ""), 50) = 0, "空路径不该有图标")
+        ; ⑥ 穿过「显示项 → src」这一层（真实结构：kind 与 path 分居两层）
+        dispApp := LauncherDisplayItem("记事本", "", "app", "", "记", "", "", {name: "记事本", path: A_AhkPath, kind: "app"})
+        Yunit.Assert(LauncherIconBitmap(dispApp, 50) != 0, "显示项（path 在 src 里）也应取到图标")
+        ; 文件项正好相反：kind 在显示项（"file"）、src 的文件对象没有 kind —— 不能因此判成没图标
+        dispFile := LauncherDisplayItem("AutoHotkey.exe", A_ScriptDir, "file", "", "EXE", "", ""
+            , {name: "AutoHotkey.exe", path: A_AhkPath, isDir: false})
+        dispFile["isDir"] := false
+        Yunit.Assert(LauncherIconBitmap(dispFile, 50) != 0
+            , "文件显示项（kind 在显示项、path 在 src）也应取到图标")
+        ; ⑦ 释放后缓存清空（窗口关闭语义）：再取会重新生成
+        LauncherIconCacheRelease()
+        Yunit.Assert(LauncherIconBitmaps.Count = 0, "释放后缓存应为空，实际 " LauncherIconBitmaps.Count)
+        bmpAfter := LauncherIconBitmap(app, 50)
+        Yunit.Assert(bmpAfter != 0, "释放后重新取图应仍然可用")
+    }
+
+    ; ---- .lnk 应用项必须取到图标（任务栏/桌面/开始菜单里绝大多数应用项都是快捷方式）----
+    ;   PrivateExtractIconsW 不跟随快捷方式（实测 .lnk 直喂 256/128/48/32 四档全 0，
+    ;   而同一 .lnk 的 TargetPath 四档全中），所以这条路径只能靠「先解析 TargetPath 再取图」。
+    ;   夹具用 A_AhkPath 现造一个 .lnk，与机器上装了什么无关。
+    test_图标_快捷方式取图() {
+        lnkPath := A_Temp "\_tmp_launcher_icon_unit.lnk"
+        if FileExist(lnkPath)
+            try FileDelete lnkPath
+        lnkMade := false
+        try {
+            lnkShell := ComObject("WScript.Shell")
+            lnkShot := lnkShell.CreateShortcut(lnkPath)
+            lnkShot.TargetPath := A_AhkPath
+            lnkShot.Save()
+            lnkMade := FileExist(lnkPath) ? true : false
+        } catch as err {
+            lnkMade := false
+        }
+        Yunit.Assert(lnkMade, "前置：应能创建测试用 .lnk（" lnkPath "）")
+        bmpLnk := LauncherIconBitmap(Map("kind", "app", "path", lnkPath, "name", "快捷方式"), 50)
+        try FileDelete lnkPath
+        Yunit.Assert(bmpLnk != 0
+            , ".lnk 应用项应取到图标（必须先解析 TargetPath 再取图），实际 0 —— 图标会退化成色块")
+        lnkW := 0
+        lnkH := 0
+        Gdip_GetImageDimensions(bmpLnk, &lnkW, &lnkH)
+        Yunit.Assert(lnkW = 50 && lnkH = 50, ".lnk 取到的位图应正好 50×50，实际 " lnkW "×" lnkH)
+    }
+
+    ; ---- 关窗释放链路：LauncherPaintRelease（窗口关闭时调用）必须把图标缓存一起清掉 ----
+    ;   钉的是 Paint.ahk 里那次 LauncherIconCacheRelease() 调用；注掉它必须变红，
+    ;   否则缓存位图（及其 GDI+ 句柄）会跨会话泄漏。
+    test_图标_关窗释放缓存() {
+        app := Map("kind", "app", "path", A_AhkPath, "name", "AutoHotkey")
+        Yunit.Assert(LauncherIconBitmap(app, 50) != 0, "前置：应能取到图标位图")
+        Yunit.Assert(LauncherIconBitmaps.Count > 0, "前置：缓存里应有条目，实际 " LauncherIconBitmaps.Count)
+        LauncherPaintRelease()
+        Yunit.Assert(LauncherIconBitmaps.Count = 0
+            , "关窗（LauncherPaintRelease）后图标缓存应清空，实际 " LauncherIconBitmaps.Count)
     }
 }
 

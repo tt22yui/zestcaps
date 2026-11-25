@@ -10,7 +10,7 @@
 ; 同名快捷方式只留先扫到的：任务栏/桌面是用户刻意摆放的，比安装器写进开始菜单的更可信。
 ; 设计取舍：
 ;   - 不解析 .lnk：Run 走 ShellExecute，直接把 .lnk 路径丢给它即可，省掉 COM 解析
-;     （只有「取图标」才需要解析出 TargetPath，见 Launcher.ahk 的 LauncherIconIndex）
+;     （只有「取图标」才需要解析出 TargetPath，见 Launcher.ahk 的 LauncherLinkTarget）
 ;   - UWP 清单由 PowerShell 的 Get-StartApps 生成，约 0.6s，绝不能挂在打开路径上：
 ;     读缓存 + 缓存缺失/过期时后台刷新（只刷一次，成功才替换缓存）
 ; 缓存文件格式（UTF-8）：
