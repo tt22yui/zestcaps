@@ -56,7 +56,7 @@ SaveSettings(GuiObj, c) {
     FileSearchOn := c.cbFileSearch.Value
     pasteKey := HotkeyBoxValue(c.hkPaste)      ; 录制框内部存 AHK 原生串，框内文字只是可读写法
     shotKey := HotkeyBoxValue(c.hkShot)
-    launcherKey := HotkeyBoxValue(c.hkLauncher)
+    launcherHotkey := HotkeyBoxValue(c.hkLauncher)
     rbOn := c.rbCheck.Value
     editKeepDays := c.editKeepDays
     editTimeHour := c.editTimeHour
@@ -73,7 +73,7 @@ SaveSettings(GuiObj, c) {
     keys := [pasteKey, shotKey]
     labels := ["剪贴板列表", "区域截图"]
     if LauncherOn {
-        keys.Push(launcherKey)
+        keys.Push(launcherHotkey)
         labels.Push("应用启动器")
     }
     ; 空键位（录制框里按退格清除）单独提示：注册链路要求有一个可用的串，
@@ -149,7 +149,7 @@ SaveSettings(GuiObj, c) {
         ; 快捷键配置写回（重启后由 Hotkeys.ahk 读取并动态注册）
         IniWrite pasteKey, CONFIG_FILE, "Hotkeys", "ClipList"
         IniWrite shotKey, CONFIG_FILE, "Hotkeys", "Screenshot"
-        IniWrite launcherKey, CONFIG_FILE, "Hotkeys", "Launcher"
+        IniWrite launcherHotkey, CONFIG_FILE, "Hotkeys", "Launcher"
         ; 同步开机启动快捷方式（config.ini 状态与系统启动项保持一致）
         SetStartup(StartupOn)
         ; 同步桌面快捷方式（config.ini 状态与桌面快捷方式保持一致）
