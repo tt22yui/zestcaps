@@ -14,12 +14,14 @@
 ;   - 索引：任务栏固定项 / 桌面 / 快速启动 / 开始菜单的 .lnk（按此优先级去重）
 ;           + config.ini [LauncherApps] 手写项 + AppsFolder 应用（UWP）
 ;   - 中文名支持拼音：全拼（weixin → 微信）与首字母（wx → 微信）
-;   - 空查询首页：「常驻」（任务栏固定项）+「最近使用」两段网格（只收应用）
+;   - 空查询首页：单段「常用」网格（只收应用；按使用次数降序，门槛 = 用过 ≥2 次）
 ;   - 文件搜索：空输入按空格进入文件模式（唯一入口）；普通搜索在应用无结果时自动带出文件结果
 ;     （Everything 可用时优先，否则用内置索引，见 FileIndex.ahk / FileSearch.ahk）
 ;   - 窗口内容全部 Gdip 自绘（Layout.ahk 几何 + Paint.ahk 绘制）；输入框是原生 Edit（IME 必需）
-;   - 窗口宽固定、高度随内容（少结果就矮），但不超过光标所在显示器的工作区（见 LauncherMaxH）；
+;   - 窗口宽固定、高度随内容（少结果就矮），但不超过**焦点屏幕**的工作区（见 LauncherMaxH）；
 ;     圆角 Win11 走 DWM、Win10 走区域裁剪
+;   - DPI：本窗口单独走「线程级 PMv2 + Gui -DPIScale」，所有 Gui 坐标 / 尺寸都是物理像素
+;     （见 LauncherPx / LauncherAnchorPoint 的注释；其它模块仍保持进程的 System aware 不变）
 ; 依赖：Config.ahk、DebugLog.ahk、WebSearch.ahk（网址判定/引擎）、Pinyin(.ahk/Data)、
 ;       Match.ahk、Index.ahk、Usage.ahk、FileIndex.ahk、FileSearch.ahk、
 ;       Common\Theme.ahk、Common\Monitor.ahk、Common\UiKit.ahk、Layout.ahk（几何）、Paint.ahk（绘制）
@@ -49,11 +51,13 @@ LAUNCHER_EDIT_W    := 566
 LAUNCHER_EDIT_H    := 22
 LAUNCHER_ICON_LARGE := 22     ; IL_Create 的容量参数（第三个参数 true 才是大图标）
 ; 网格图标边长（LAUNCHER_ICON_SIZE）只在 Layout.ahk 里定义一次，这里不再重复声明
-LAUNCHER_GRID_MAX   := LAUNCHER_COLS * 2   ; 网格最多展示几项（按列数派生：每段最多 2 行）
+LAUNCHER_GRID_MAX   := LAUNCHER_COLS * 2   ; 网格最多展示几项（按列数派生：首页「常用」最多 2 行）
 LAUNCHER_FILE_LIST_MAX := 10  ; 文件结果列表最多几条
 LAUNCHER_HINT_TEXT  := "←→↑↓ 选择 · ↵ 运行 · esc 关闭"
 LAUNCHER_EMPTY_TEXT := "没有匹配项"
-LAUNCHER_IDLE_TEXT  := "输入应用名开始搜索，用过的应用会出现在这里"
+; 首页「常用」段的空态引导（一段两行：t1「还没有常用应用」+ t2 这句）。
+; 措辞必须点明门槛：用过 1 次不进来，用户否则会疑惑「我明明用过」。
+LAUNCHER_IDLE_TEXT  := "输入应用名开始搜索，用过 2 次以上的应用会出现在这里"
 ; 文件模式文案
 LAUNCHER_FILE_HINT_TEXT     := "↑↓ 选择 · ↵ 打开 · esc 文件模式"
 LAUNCHER_FILE_GUIDE_TEXT    := "文件搜索：有 Everything 搜全盘，否则桌面与下载"
@@ -88,7 +92,8 @@ LauncherCanvas   := 0     ; 画布控件（Picture，SS_BITMAP：整窗自绘内
 LauncherCanvasBitmap := 0 ; Gdip 位图（与画布同尺寸，物理像素）
 LauncherCanvasScale := 1  ; 建上面那张位图时用的缩放（LauncherApplySize 判断「要不要重建」用）
 LauncherCanvasHbm := 0    ; 最近一次交给画布的 HBITMAP（换新后删旧的）
-LauncherScale    := 1     ; 本次会话的 DPI 缩放（光标所在显示器那一档，见 DpiScaleAt）
+LauncherScale    := 1     ; 本次会话的 DPI 缩放（**焦点屏幕**那一档，见 LauncherAnchorPoint + DpiScaleAt）
+LauncherDpiCtx   := 0     ; 切 PMv2 之前的线程 DPI 上下文（0 = 没切过；关窗时成对恢复，见 LauncherOpen）
 LauncherView     := Map() ; 当前视图模型（绘制与测试共用，见 LauncherBuildView）
 LauncherWinH     := 0     ; 当前窗口逻辑高度（随内容变）
 LauncherMaxH     := 0     ; 本次会话可用高度上限（逻辑像素；0 = 不限），由 LauncherPlace 写入
@@ -144,6 +149,7 @@ LauncherOpen() {
     global LauncherGui, LauncherEdit, LauncherCanvas, LauncherCanvasBitmap, LauncherCanvasHbm
     global LauncherItems, LauncherSel, LauncherPal, LauncherIcons, LauncherIconCache
     global LauncherUsage, LauncherScale, LauncherBuilt, LauncherView, LauncherWinH
+    global LauncherDpiCtx
     global LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC, LauncherLastQuery
     global LauncherFileModeFlag, LauncherFileActive, LauncherFileQuery, FileSearchEnabled
     global LAUNCHER_FONT, LAUNCHER_FONT_PT, LAUNCHER_EDIT_X, LAUNCHER_EDIT_Y
@@ -152,7 +158,7 @@ LauncherOpen() {
     global WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE, WM_ERASEBKGND
     if LauncherGui
         return
-    ; 最近使用：每次打开读一次盘（后续按键只查内存快照，不重复读文件）
+    ; 常用（使用记录）：每次打开读一次盘（后续按键只查内存快照，不重复读文件）
     LauncherUsage := LauncherUsageLoad()
     ; 文件搜索状态复位：每次打开都从普通搜索开始；命中缩小状态一并清掉
     LauncherFileModeFlag := false
@@ -181,12 +187,37 @@ LauncherOpen() {
 
     pal := ThemeClipPal()
     LauncherPal := pal
-    ; DPI 口径必须与落位同一来源：落位按**光标所在显示器**的工作区算，画布尺寸与鼠标命中换算
-    ; 也必须用那一档缩放。A_ScreenDPI 只给主屏的值，混合缩放下整套几何会一起偏。
+    ; ---- 线程 DPI 上下文：只为本窗口切到 PMv2（-4 = PER_MONITOR_AWARE_V2），关窗成对恢复 ----
+    ; 为什么只改启动器、不动全局进程 DPI 感知（进程仍是 GetProcessDpiAwareness=1，System aware）：
+    ;   · 全局改 PMv2 会把剪贴板浮窗 / 截图 / 设置窗的坐标口径一起改掉，而那些模块是按
+    ;     System aware 的虚拟化行为调好的（见 lessons-learned「窗口没加 -DPIScale 时坐标会被
+    ;     再缩放一次」），一起改等于把它们的回归面全部重开；
+    ;   · 启动器要的是「一屏一个口径」：画布位图已经按目标屏 scale 建（LauncherCanvasCreate），
+    ;     窗口本身若仍被系统按系统 DPI 位图拉伸，就会「位图清晰、窗口发虚」，且 Gui.Show 的
+    ;     宽高还要再乘一次 A_ScreenDPI/96 —— 尺寸与鼠标命中变成两套单位。
+    ; SetThreadDpiAwarenessContext 是**线程级**的：本线程整个会话（含 OnMessage 回调、定时器）
+    ; 都按物理像素工作，于是 GetWindowRect（圆角裁剪）、鼠标消息 lParam、GetCursorPos 同源。
+    ; 代价：会话期内本线程里别的模块若也用「逻辑坐标 × A_ScreenDPI/96」摆窗口，在非系统 DPI
+    ; 的显示器上会偏移 —— 启动器是模态式短会话（几秒），且这些模块自身也会重算落位，风险可接受。
+    ; 兜底：上一次会话若在切到 PMv2 之后、开窗完成之前抛了异常（LauncherGui 还没赋值），
+    ; LauncherClose 会因「没窗口」提前返回而漏掉恢复 —— 这里先把残留的上下文还回去，
+    ; 保证「切一次、恢复一次」始终成对。
+    if LauncherDpiCtx {
+        try DllCall("SetThreadDpiAwarenessContext", "ptr", LauncherDpiCtx, "ptr")
+        LauncherDpiCtx := 0
+    }
+    try LauncherDpiCtx := DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
+    catch as err {
+        LauncherDpiCtx := 0
+        DebugLog("启动器: 切换线程 DPI 上下文失败（退回系统感知，窗口会按系统 DPI 缩放）- " err.Message)
+    }
+    ; DPI 口径必须与落位同一来源：先按**焦点屏幕**取锚点（前台窗口中心，取不到退回光标），
+    ; 再按锚点所在显示器取缩放。分开取（scale 按光标、工作区按焦点屏）就是两套口径 ——
+    ; 混缩放多屏上正是这条错会表现为「窗口跑到另一块屏」。
     ; 顺序要求：这里先定好 LauncherScale，后面的 LauncherPlace 直接用它。
-    cx := 0, cy := 0
-    CursorPos(&cx, &cy)
-    LauncherScale := DpiScaleAt(cx, cy)
+    ax := 0, ay := 0
+    LauncherAnchorPoint(&ax, &ay)
+    LauncherScale := DpiScaleAt(ax, ay)
     LauncherSelRow := 0
     LauncherSelCol := 0
     LauncherHoverR := -1
@@ -195,23 +226,27 @@ LauncherOpen() {
     LauncherBuilt := false
     LauncherWinH := LAUNCHER_MIN_H
 
-    g := Gui("+AlwaysOnTop -Caption +ToolWindow")
+    ; -DPIScale：从此 Gui 的 x/y/w/h 选项与 Gui.Move 都是**物理像素**，AHK 不再按
+    ; A_ScreenDPI/96 二次缩放；所有几何一律经 LauncherPx 换算（见该函数注释）。
+    g := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale")
     g.BackColor := pal["surface"]
     g.MarginX := 0
     g.MarginY := 0
-    g.SetFont("s" LAUNCHER_FONT_PT " c" pal["text"], LAUNCHER_FONT)
+    ; 字号按目标屏缩放补偿（AHK 的字体始终按 A_ScreenDPI 放大，与 -DPIScale 无关，见 LauncherFontPt）
+    g.SetFont("s" Format("{:.2f}", LauncherFontPt()) " c" pal["text"], LAUNCHER_FONT)
     g.OnEvent("Escape", (*) => LauncherClose())
     LauncherGui := g
 
     ; 画布先建：AHK v2 里**后建的控件在上层**，所以输入框必须后建才压得住画布
-    LauncherCanvas := g.Add("Picture", "x0 y0 w" LAUNCHER_W " h" LAUNCHER_MIN_H, "")
+    LauncherCanvas := g.Add("Picture"
+        , "x0 y0 w" LauncherPx(LAUNCHER_W) " h" LauncherPx(LAUNCHER_MIN_H), "")
     LauncherCanvasBitmap := LauncherCanvasCreate(LAUNCHER_MIN_H)
     if !LauncherCanvasBitmap
         DebugLog("启动器: 创建画布位图失败（会退化为纯色窗口）")
 
     ; 输入框：去掉 3D 边框与滚动条，底色由 WM_CTLCOLOREDIT 交给主题色
-    LauncherEdit := g.Add("Edit", "x" LAUNCHER_EDIT_X " y" LAUNCHER_EDIT_Y
-        . " w" LAUNCHER_EDIT_W " h" LAUNCHER_EDIT_H " -E0x200 -VScroll", "")
+    LauncherEdit := g.Add("Edit", "x" LauncherPx(LAUNCHER_EDIT_X) " y" LauncherPx(LAUNCHER_EDIT_Y)
+        . " w" LauncherPx(LAUNCHER_EDIT_W) " h" LauncherPx(LAUNCHER_EDIT_H) " -E0x200 -VScroll", "")
     try {
         ; EM_SETMARGINS(0xD3)：左右内边距归零，文字起点才与绘制层的布局对齐
         DllCall("SendMessage", "ptr", LauncherEdit.Hwnd, "uint", 0xD3, "ptr", 3, "ptr", 0)
@@ -223,7 +258,9 @@ LauncherOpen() {
     LauncherEdit.OnEvent("Change", (*) => LauncherRefresh())
 
     LauncherPlace(&x, &y)
-    g.Show("x" x " y" y " w" LAUNCHER_W " h" LAUNCHER_MIN_H)
+    ; 落位函数返回**逻辑**坐标（纯函数、可单测），窗口是物理像素：乘 scale 再交给 -DPIScale 的窗口
+    g.Show("x" LauncherPx(x) " y" LauncherPx(y)
+        . " w" LauncherPx(LAUNCHER_W) " h" LauncherPx(LAUNCHER_MIN_H))
     LauncherBuilt := true
     ; 首帧之前先把中日韩回退字体加载出来（否则开机后第一次绘制中文会卡几百毫秒、结果行空白）
     LauncherPaintWarmUp()
@@ -265,7 +302,7 @@ LauncherClose() {
     global LauncherEditFg, LauncherBuilt, LauncherView, LauncherSections, LauncherRows
     global LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC, LauncherWinH
     global LauncherStatusLeftText, LauncherStatusRightText, LauncherLastQuery, LauncherMaxH
-    global LauncherFileModeFlag, LauncherFileActive, LauncherFileQuery
+    global LauncherFileModeFlag, LauncherFileActive, LauncherFileQuery, LauncherDpiCtx
     global WM_KEYDOWN, WM_CHAR, WM_SYSKEYDOWN, WM_ACTIVATE, WM_CTLCOLOREDIT
     global WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE, WM_ERASEBKGND
     if !LauncherGui
@@ -319,22 +356,115 @@ LauncherClose() {
     catch as err {
         DebugLog("启动器: 重置文件搜索状态失败 - " err.Message)
     }
+    ; 成对恢复线程 DPI 上下文（从 LauncherOpen 切到 PMv2 起，整个窗口生命周期都属于本会话）。
+    ; 放在最后：窗口已销毁、消息钩子已注销，恢复后本线程重新回到进程的 System aware 口径，
+    ; 别的模块（剪贴板浮窗 / 截图 / 设置窗）不会继承这次临时切换。
+    if LauncherDpiCtx {
+        try DllCall("SetThreadDpiAwarenessContext", "ptr", LauncherDpiCtx, "ptr")
+        LauncherDpiCtx := 0
+    }
 }
 
-; 落位：光标所在显示器工作区的水平居中、垂直约 18% 处（Alfred / Spotlight 的习惯位置）
-; ⚠️ 工作区来自 MonitorGetWorkArea，是物理像素；Gui.Show 的坐标是逻辑像素，
-;    未加 -DPIScale 时必须先除以缩放比（见 lessons-learned 的浮窗偏移条目）。
-; 缩放比取全局 LauncherScale：它由 LauncherOpen 按**光标所在显示器**先算好（见 DpiScaleAt），
-; 这里不再自己算一份，否则画布尺寸 / 鼠标命中换算与落位会用上两套口径。
+; ------------------------------------------------------------------
+; DPI 换算：逻辑像素 ↔ 物理像素 / 字号补偿
+;   为什么集中成函数：窗口带 -DPIScale，所有交给 Gui 的坐标与尺寸都必须乘 scale；
+;   散着写 20 处 `* LauncherScale` 迟早漏一处（漏掉就是那条边按逻辑像素给、整窗错位）。
+; ------------------------------------------------------------------
+
+; 逻辑像素 → 物理像素（Gui 的 x/y/w/h、Gui.Move、控件尺寸、Show 的 w/h 全部走这里）
+LauncherPx(n) {
+    global LauncherScale
+    return Round(n * LauncherScale)
+}
+
+; 输入框字号（点，浮点，供 "s" 选项用）。
+; 探针实测（本机 125% 系统 DPI，A_ScreenDPI=120）：
+;   · 同一个 s12.5，无论 Gui 是否 -DPIScale、线程是 System aware 还是 PMv2，
+;     LOGFONT.lfHeight 都是 -22、TEXTMETRIC.tmHeight 都是 30 **物理像素** ——
+;     即 AHK 的 Gui 字体**始终**按 A_ScreenDPI/96 放大，`-DPIScale` 只关掉坐标/尺寸的缩放，
+;     管不到字号。
+;   · 因此在混合缩放下，「按目标屏 scale 建的画布」会配上一个按**系统** DPI 放大的字号：
+;     系统 125% + 目标屏 100% 时字会大 25%，系统 100% + 目标屏 150% 时字会小三分之一。
+; 补偿方式（实测验证过线性有效：ratio=0.8 时 s10 → lfHeight -17 ≈ 17.6 物理像素）：
+;   物理字高 = 设计字高 × A_ScreenDPI/96 × (pt / LAUNCHER_FONT_PT)
+;   令物理字高 = 设计字高 × LauncherScale ⇒ pt = LAUNCHER_FONT_PT × LauncherScale / (A_ScreenDPI/96)
+; 取整误差：字号换算回 lfHeight 只有整像素精度，150% 档实测会差 1px 左右（s15 → -25，理想 26）。
+;   视觉上不可见（正文字号每档差 3~4px），故不做二次微调，避免引入「猜字号」的魔数。
+LauncherFontPt() {
+    global LAUNCHER_FONT_PT, LauncherScale
+    ratio := A_ScreenDPI / 96
+    if (ratio <= 0)
+        return LAUNCHER_FONT_PT
+    return LAUNCHER_FONT_PT * LauncherScale / ratio
+}
+
+; ------------------------------------------------------------------
+; 落位锚点：优先「用户正在看的那块屏」= 前台窗口中心，取不到才退回光标
+; ------------------------------------------------------------------
+
+; 纯函数（可单测）：fgUsable 为真用前台窗口中心 (fgX, fgY)，否则用光标点 (cursorX, cursorY)
+LauncherAnchorPointPure(fgUsable, fgX, fgY, cursorX, cursorY) {
+    if fgUsable
+        return Map("x", fgX, "y", fgY)
+    return Map("x", cursorX, "y", cursorY)
+}
+
+; 取落位锚点（物理像素）：前台窗口中心；窗口不可用时退回光标位置。
+; 为什么不用光标：多屏下用户常常「在 A 屏看着程序、光标停在 B 屏」（甚至停在另一块屏的
+;   任务栏/自动隐藏区），启动器就开在了 B 屏；用前台窗口中心才等于「开在我正在看的屏」。
+; 排除这些「等于没有前台窗口」的情形：
+;   · 0 / 最小化（IsIconic）：没有可见区域，中心坐标无意义；
+;   · 桌面（Progman / WorkerW）与任务栏（Shell_TrayWnd / Shell_SecondaryTrayWnd）：
+;     它们的矩形可能铺满整屏或只占一条，中心点会给出「屏幕正中」或「任务栏正中」这种假锚点；
+;   · 宽高 ≤ 0 或坐标 ≤ -30000：最小化窗口 / 隐藏窗口的经典标记值（-32000）。
+; 全程 try：任何一步失败都退回光标，绝不让取锚点把开窗流程打断。
+LauncherAnchorPoint(&x, &y) {
+    cx := 0, cy := 0
+    CursorPos(&cx, &cy)                 ; 物理像素；取不到就保持 (0,0)（与旧行为一致）
+    fgUsable := false
+    fgX := 0, fgY := 0
+    try {
+        hwnd := DllCall("GetForegroundWindow", "ptr")
+        if hwnd && !DllCall("IsIconic", "ptr", hwnd, "int") {
+            cls := WinGetClass("ahk_id " hwnd)
+            if (cls != "Progman" && cls != "WorkerW"
+                && cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd") {
+                rect := Buffer(16, 0)
+                if DllCall("GetWindowRect", "ptr", hwnd, "ptr", rect) {
+                    l := NumGet(rect, 0, "int")
+                    t := NumGet(rect, 4, "int")
+                    r := NumGet(rect, 8, "int")
+                    b := NumGet(rect, 12, "int")
+                    if (r - l > 0 && b - t > 0 && l > -30000 && t > -30000) {
+                        fgX := (l + r) // 2
+                        fgY := (t + b) // 2
+                        fgUsable := true
+                    }
+                }
+            }
+        }
+    } catch {
+        fgUsable := false
+    }
+    anchor := LauncherAnchorPointPure(fgUsable, fgX, fgY, cx, cy)
+    x := anchor["x"]
+    y := anchor["y"]
+}
+
+; 落位：焦点屏幕工作区的水平居中、纵向约 30% 处（LAUNCHER_ANCHOR_Y_PCT）。
+; ⚠️ 工作区来自 MonitorGetWorkArea，是**物理像素**；LauncherPlaceFit 返回的是**逻辑**坐标
+;    （便于单测），落位 / 画布尺寸 / 鼠标命中换算统一用全局 LauncherScale —— 它由 LauncherOpen
+;    按**同一个** LauncherAnchorPoint 先算好（见 DpiScaleAt），这里不再自己算一份，
+;    否则「按光标屏取 scale、按焦点屏取工作区」又是双源。
 ; 几何本身在 Layout.ahk 的 LauncherPlaceFit（纯函数，可单测）；
-; 这里只负责「取光标 → 取工作区 → 落位」这三步，并写本次会话的可用高度上限 LauncherMaxH
+; 这里只负责「取锚点 → 取工作区 → 落位」这三步，并写本次会话的可用高度上限 LauncherMaxH
 ; （窗口高度随内容无限增长时，1366×768 这类屏幕上底边会被任务栏压住，连「空格 搜文件」
 ; 这条唯一入口都看不见）。
 LauncherPlace(&x, &y) {
     global LAUNCHER_W, LauncherScale, LauncherMaxH, LauncherMaxHOverride
-    cx := 0, cy := 0
-    CursorPos(&cx, &cy)
-    WorkAreaAt(cx, cy, &wl, &wt, &wr, &wb)
+    ax := 0, ay := 0
+    LauncherAnchorPoint(&ax, &ay)
+    WorkAreaAt(ax, ay, &wl, &wt, &wr, &wb)
     plan := LauncherPlaceFit(wl, wt, wr, wb, LauncherScale)
     x := plan["x"]
     y := plan["y"]
@@ -446,6 +576,8 @@ LauncherCanvasCreate(hLogical) {
 }
 
 ; 窗口高度随内容变：先挪窗口与画布，再重建同尺寸位图。
+;   hLogical 与 LauncherWinH 都是**逻辑**像素（与 Layout.ahk 的几何同单位），
+;   交给窗口 / 控件时经 LauncherPx 换成物理像素；位图尺寸则由 LauncherCanvasCreate 乘 scale。
 ;   ⚠️ 旧位图可以立刻释放，但**旧 HBITMAP 不能**：控件此刻仍引用它，
 ;      等 PaintFrame 换上新图后由它删旧的（见 PaintFrame 末尾）。
 LauncherApplySize(hLogical) {
@@ -459,9 +591,9 @@ LauncherApplySize(hLogical) {
     if (hLogical = LauncherWinH && LauncherCanvasBitmap && LauncherCanvasScale = LauncherScale)
         return false
     LauncherWinH := hLogical
-    try LauncherGui.Move(, , LAUNCHER_W, hLogical)
+    try LauncherGui.Move(, , LauncherPx(LAUNCHER_W), LauncherPx(hLogical))
     if IsObject(LauncherCanvas)
-        try LauncherCanvas.Move(0, 0, LAUNCHER_W, hLogical)
+        try LauncherCanvas.Move(0, 0, LauncherPx(LAUNCHER_W), LauncherPx(hLogical))
     oldBmp := LauncherCanvasBitmap
     LauncherCanvasBitmap := LauncherCanvasCreate(hLogical)
     if oldBmp
@@ -631,40 +763,23 @@ LauncherFileSubtitle(item) {
     return (dir = "") ? item.path : dir
 }
 
-; 首页两段的组装：常驻（任务栏固定项，稳定可预期）→ 最近使用（按使用次数 + 新鲜度）
-; gridMax = 每段最多几项（两行 = LAUNCHER_GRID_MAX，一行 = layout["cols"]）。
+; 首页单段「常用」的组装：按使用次数降序（门槛 2 次），最多 gridMax 项
+; gridMax = 最多几项（两行 = LAUNCHER_GRID_MAX，一行 = layout["cols"]）。
 ; 单独成函数是因为「两行放不下就收成一行」要按同一份代码重建一次：
 ; 能不能装下由 LauncherFlow 试算，不在这里手写「固定开销 + 行高」的估算公式。
+; 任务栏固定项不再单独成段（用户口径：首页只留「常用」）：它们照旧进索引、能搜到、能启动，
+; 启动后照样计入使用次数 —— 攒够次数才会出现在首页，钉过但不怎么用的项不再白占位置。
 LauncherBlankBuild(gridMax) {
-    global LauncherItems, LAUNCHER_IDLE_TEXT
+    global LauncherItems, LAUNCHER_IDLE_TEXT, LAUNCHER_USAGE_MIN_COUNT
     secs := []
     secItems := []
-    pinned := LauncherPinnedApps()
-    if (pinned.Length > gridMax) {
-        ; 截断只做一次：后面 recent 的上限与去重都读截断后的 pinned.Length
-        trimmed := []
-        Loop gridMax
-            trimmed.Push(pinned[A_Index])
-        pinned := trimmed
-    }
-    if pinned.Length {
-        items := LauncherItemsFromApps(pinned)
-        secs.Push(Map("type", "grid", "title", "常驻", "kind", "app", "count", items.Length, "empty", 0))
-        secItems.Push(items)
-    }
-    recent := LauncherRank(LauncherItems, "", gridMax + pinned.Length, LauncherItemBoost)
-    deduped := []
-    for item in recent {
-        ; 常驻里已经有的不再重复占位
-        if LauncherNameInList(item.name, pinned)
-            continue
-        deduped.Push(item)
-        if (deduped.Length >= gridMax)
-            break
-    }
-    items := LauncherItemsFromApps(deduped)
-    empty := items.Length ? 0 : Map("t1", "还没有使用记录", "t2", LAUNCHER_IDLE_TEXT)
-    secs.Push(Map("type", "grid", "title", "最近使用", "kind", "app", "count", items.Length, "empty", empty))
+    ; 常用 = 纯次数排序（门槛 LAUNCHER_USAGE_MIN_COUNT 次，同次数按最近一次使用降序，
+    ; 再按索引原序）；首页只有这一段，没有别的段可撞名，故满额取 gridMax 条、无需去重
+    frequent := LauncherRankFrequent(LauncherItems, gridMax
+        , LauncherItemUsageStat, LAUNCHER_USAGE_MIN_COUNT)
+    items := LauncherItemsFromApps(frequent)
+    empty := items.Length ? 0 : Map("t1", "还没有常用应用", "t2", LAUNCHER_IDLE_TEXT)
+    secs.Push(Map("type", "grid", "title", "常用", "kind", "app", "count", items.Length, "empty", empty))
     secItems.Push(items)
     return Map("secs", secs, "items", secItems)
 }
@@ -677,8 +792,14 @@ LauncherOnEverythingDone() {
 }
 
 ; 使用习惯加权：把 boost 计算包成具名函数再交给 Match.ahk
+; （boost 只做同档位加权；「常用」段的排序另有 LauncherItemUsageStat，见 LauncherBlankBuild）
 LauncherItemBoost(item) {
     return LauncherUsageBoost(item.name)
+}
+
+; 用量统计（次数 + 最后使用时刻）：交给 LauncherRankFrequent 做「常用」排序
+LauncherItemUsageStat(item) {
+    return LauncherUsageStat(item.name)
 }
 
 ; ">" 前缀的伪条目：直接交给 cmd 执行整条命令
@@ -777,30 +898,6 @@ LauncherEngineSet(id) {
     try LauncherWebEngineSave(id, LAUNCHER_PREFS_FILE)
 }
 
-; 名字是否已在这批条目里（首页「常驻」与「最近使用」去重用）
-LauncherNameInList(name, list) {
-    key := StrLower(name)
-    for item in list
-        if (StrLower(item.name) = key)
-            return true
-    return false
-}
-
-; 首页「常驻」：任务栏固定项（用户钉上去的就是天天用的），顺序按索引顺序，最多一行
-; 桌面快捷方式不置顶：桌面上常混着安装包/资料，全铺上来反而成噪音，它们通过「最近使用」自然浮现
-LauncherPinnedApps() {
-    global LauncherItems, LAUNCHER_GRID_MAX
-    out := []
-    for item in LauncherItems {
-        if (item.kind != "taskbar")
-            continue
-        out.Push(item)
-        if (out.Length >= LAUNCHER_GRID_MAX)
-            break
-    }
-    return out
-}
-
 LauncherItemsFromUrl(url) {
     return [LauncherDisplayItem(LauncherUrlHost(url), url, 0, "url", "", "", "", url, 0)]
 }
@@ -871,7 +968,7 @@ LauncherBuildView(text) {
     secItems := []
 
     if (mode = "blank") {
-        ; 首页两段的组装见 LauncherBlankBuild；能不能放两行由 LauncherFlow 试算决定
+        ; 首页单段「常用」的组装见 LauncherBlankBuild；能不能放两行由 LauncherFlow 试算决定
         ; （窗口高度有上限时，两行网格会让底部的「空格 搜文件」被任务栏压住 —— 那是文件搜索唯一入口）
         blank := LauncherBlankBuild(LAUNCHER_GRID_MAX)
         if (LauncherMaxH > 0 && LauncherFlow(layout, blank["secs"])["h"] > LauncherMaxH)
@@ -1282,8 +1379,9 @@ LauncherRun() {
         ToolTip("启动失败：" err.Message)
         SetTimer(() => ToolTip(), -3000)
     }
-    ; 最近使用只收「应用」：文件、命令、网页搜索都不算（见 Usage.ahk 的 frecency）
-    ; 任务栏 / 桌面 / 快速启动 的快捷方式同样是应用，一并计入，否则常驻项永远排在后面
+    ; 使用记录（「常用」）只收「应用」：文件、命令、网页搜索都不算
+    ; 任务栏 / 桌面 / 快速启动 的快捷方式同样是应用，一并计入 —— 任务栏固定项不再单独成段，
+    ; 只有在「常用」里攒够次数（≥2 次）才会出现在首页
     if succeeded && (LauncherKindIsApp(kind) || kind = "uwp")
         LauncherUsageRecord(item["name"])
 }

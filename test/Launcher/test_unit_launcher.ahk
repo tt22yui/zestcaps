@@ -1,13 +1,14 @@
 ; ==================================================================
-; 单元测试：Launcher 模块 —— 打分档位 / 取前 N / 最近使用加权（frecency）/ UWP 清单解析 /
+; 单元测试：Launcher 模块 —— 打分档位 / 取前 N / 常用（次数）加权 / 落位锚点 / UWP 清单解析 /
 ;           中文拼音（查表、全拼与首字母派生、拼音打分档位）
 ; 覆盖纯函数：
-;   Match.ahk   —— LauncherScore、LauncherScoreText、LauncherScorePinyin、LauncherRank、LauncherRankRecent
+;   Match.ahk   —— LauncherScore、LauncherScoreText、LauncherScorePinyin、LauncherRank、LauncherRankFrequent
 ;   Pinyin.ahk  —— LauncherPinyinEnsure / PinyinOf / HasCjk / IsPinyinQuery / PinyinFields
 ;   Index.ahk   —— LauncherApplyPinyin / LauncherUwpParse / LauncherUwpStampOf / LauncherUwpFresh
-;   Usage.ahk   —— LauncherUsageParseValue / ParseSection / BoostFor / DaysSince / Record / Load
+;   Usage.ahk   —— LauncherUsageParseValue / ParseSection / BoostFor / Stat / Record / Load
 ;   Launcher.ahk —— LauncherParse（关键字解析：blank/file/cmd/url/text）/ LauncherPlaceFit（落位与
-;                   可用高度上限）/ LauncherFlow 的行过滤与上界夹取 / LauncherItemsFromFiles（应用项兜底）
+;                   可用高度上限）/ LauncherAnchorPointPure（落位锚点：前台窗口中心 / 光标兜底）/
+;                   LauncherFlow 的行过滤与上界夹取 / LauncherItemsFromFiles（应用项兜底）
 ; 单跑：AutoHotkey64 test\Launcher\test_unit_launcher.ahk
 ; 聚合：AutoHotkey64 test\run_all_tests.ahk
 ; 判定：失败数 > 0 时退出码非 0；详细结果见 junit_unit_launcher.xml 与 stdout
@@ -49,10 +50,22 @@ TestBoostOf(item) {
     return TestBoostTable.Get(item.name, 0)
 }
 
+; 测试用的用量表（名 → {n: 次数, last: 时刻}）与统计函数，供 LauncherRankFrequent 用。
+; ⚠️ 返回的必须是**对象字面量**（LauncherRankFrequent 按 stat.n / stat.last 取字段，
+;    对象字面量不支持 stat["n"]，见 lessons-learned）
+TestStatTable := Map()
+TestStatOf(item) {
+    global TestStatTable
+    if !TestStatTable.Has(item.name)
+        return {n: 0, last: ""}
+    return TestStatTable[item.name]
+}
+
 ; 造一个假索引项（字段与 Index.ahk 真实产出保持一致：key / initials / pyFull / pyInitials）
 ; 拼音字段走 LauncherApplyPinyin（生产代码同一条路），避免测试自己另造一套口径
-MakeFakeItem(name) {
-    item := {name: name, path: "C:\fake\" name ".lnk", kind: "app"}
+; kind 可指定（taskbar / desktop / quicklaunch / app）：首页「常用」的夹具需要 taskbar 种类
+MakeFakeItem(name, kind := "app") {
+    item := {name: name, path: "C:\fake\" name ".lnk", kind: kind}
     item.key := StrLower(name)
     item.initials := LauncherInitials(name)
     LauncherApplyPinyin(item)
@@ -112,23 +125,55 @@ class LauncherUnitTest {
         Yunit.Assert(ranked2[1].name = "app", "完全匹配应仍排第一，实际 " ranked2[1].name)
     }
 
-    ; ---- 空查询 = 最近使用：按 boost 降序、无记录返回空数组 ----
-    test_空查询最近使用() {
-        global TestBoostTable
+    ; ---- 空查询 = 常用：只收次数 ≥ 2 的项，次数降序 → 最近使用降序 → 索引原序 ----
+    ; 用户口径：常用 = 用得多的（纯次数），不是「用得近的」；不做时间衰减。
+    test_空查询常用() {
+        global TestStatTable
         a := MakeFakeItem("WeChat")
         b := MakeFakeItem("Terminal")
         c := MakeFakeItem("Typora")
-        TestBoostTable := Map("WeChat", 12, "Terminal", 30)
-        recent := LauncherRank([a, b, c], "", 8, TestBoostOf)
-        Yunit.Assert(recent.Length = 2, "只用有记录的项，实际 " recent.Length)
-        Yunit.Assert(recent[1].name = "Terminal", "boost 高的应排第一，实际 " recent[1].name)
-        Yunit.Assert(recent[2].name = "WeChat", "boost 低的排第二，实际 " recent[2].name)
-        Yunit.Assert(LauncherRank([a, b, c], "", 8, 0).Length = 0, "没有 boostFn 时应返回空数组")
-        TestBoostTable := Map()
-        Yunit.Assert(LauncherRank([a, b, c], "", 8, TestBoostOf).Length = 0, "全部无记录时应返回空数组")
+        d := MakeFakeItem("OnlyOnce")
+        TestStatTable := Map(
+            "WeChat", {n: 3, last: "20261120213000"},
+            "Terminal", {n: 7, last: "20261101213000"},
+            "Typora", {n: 3, last: "20261125213000"},
+            "OnlyOnce", {n: 1, last: "20261126000000"})
+        frequent := LauncherRankFrequent([a, b, c, d], 8, TestStatOf, LAUNCHER_USAGE_MIN_COUNT)
+        Yunit.Assert(frequent.Length = 3, "只收次数 ≥ 2 的项（OnlyOnce 应被排除），实际 " frequent.Length)
+        Yunit.Assert(frequent[1].name = "Terminal", "次数最多的应排第一，实际 " frequent[1].name)
+        ; 同为 3 次时按最近一次使用降序：Typora(1125) 比 WeChat(1120) 更近
+        Yunit.Assert(frequent[2].name = "Typora", "同次数应按最近使用降序，实际 " frequent[2].name)
+        Yunit.Assert(frequent[3].name = "WeChat", "同次数里较旧的应排后，实际 " frequent[3].name)
+
+        ; 次数与时刻都相同 → 索引原序（稳定，不因遍历顺序抖动）
+        TestStatTable := Map(
+            "WeChat", {n: 2, last: "20261120213000"},
+            "Terminal", {n: 2, last: "20261120213000"},
+            "Typora", {n: 2, last: "20261120213000"})
+        stable := LauncherRankFrequent([a, b, c], 8, TestStatOf, LAUNCHER_USAGE_MIN_COUNT)
+        Yunit.Assert(stable.Length = 3, "三项都应进常用，实际 " stable.Length)
+        Yunit.Assert(stable[1].name = "WeChat" && stable[2].name = "Terminal" && stable[3].name = "Typora"
+            , "同次数同时刻应保持索引原序，实际 " stable[1].name "/" stable[2].name "/" stable[3].name)
+
+        ; 没有任何记录 → 空数组（空查询下不展示「全量列表」）
+        TestStatTable := Map()
+        Yunit.Assert(LauncherRankFrequent([a, b, c], 8, TestStatOf, LAUNCHER_USAGE_MIN_COUNT).Length = 0
+            , "全部无记录时应返回空数组")
+        ; 没有 statFn → 同样是空数组（与旧「没有 boostFn 返回空」的语义一致）
+        Yunit.Assert(LauncherRankFrequent([a, b, c], 8, 0, LAUNCHER_USAGE_MIN_COUNT).Length = 0
+            , "没有 statFn 时应返回空数组")
         ; limit 同样生效
-        TestBoostTable := Map("WeChat", 12, "Terminal", 30, "Typora", 6)
-        Yunit.Assert(LauncherRank([a, b, c], "", 1, TestBoostOf).Length = 1, "limit=1 应只返回 1 条")
+        TestStatTable := Map(
+            "WeChat", {n: 3, last: "20261120213000"},
+            "Terminal", {n: 7, last: "20261101213000"},
+            "Typora", {n: 3, last: "20261125213000"})
+        Yunit.Assert(LauncherRankFrequent([a, b, c], 1, TestStatOf, LAUNCHER_USAGE_MIN_COUNT).Length = 1
+            , "limit=1 应只返回 1 条")
+        ; LauncherRank 传空查询时也要走「常用」（不静默退化成空列表）
+        Yunit.Assert(LauncherRank([a, b, c], "", 8, 0, TestStatOf, LAUNCHER_USAGE_MIN_COUNT).Length = 3
+            , "LauncherRank 空查询应走常用排序，实际 "
+                . LauncherRank([a, b, c], "", 8, 0, TestStatOf, LAUNCHER_USAGE_MIN_COUNT).Length)
+        TestStatTable := Map()
     }
 
     ; ---- usage 解析：格式化成对、非法段各自丢弃 ----
@@ -153,20 +198,44 @@ class LauncherUnitTest {
         Yunit.Assert(LauncherUsageKey("a=b;c") = "a b c", "危险字符替换失败：" LauncherUsageKey("a=b;c"))
     }
 
-    ; ---- usage 加分：近 3 天 +20 / 近 14 天 +10 / 次数 ×2，总上限 30 ----
+    ; ---- usage 加分：纯次数（次数封顶 10 × 权重 3，上限 30），不看时间 ----
+    ; 签名只有次数：时间不参与打分（只在「常用」排序里做同次数的次序键，见 LauncherRankFrequent）
     test_usage加分() {
-        now := "20261120213000"
-        Yunit.Assert(LauncherUsageBoostFor(0, now, now) = 20, "刚用过 +20")
-        Yunit.Assert(LauncherUsageBoostFor(5, now, now) = 30, "5 次 (10) + 20 = 30，不应超上限")
-        Yunit.Assert(LauncherUsageBoostFor(20, now, now) = 30, "次数加分封顶后仍受总上限约束")
-        Yunit.Assert(LauncherUsageBoostFor(0, "20261110213000", now) = 10, "10 天前应为 +10")
-        Yunit.Assert(LauncherUsageBoostFor(3, "20261110213000", now) = 16, "10 天前 + 3 次 = 10 + 6")
-        Yunit.Assert(LauncherUsageBoostFor(0, "20260101000000", now) = 0, "很久以前不加新鲜度分")
-        Yunit.Assert(LauncherUsageBoostFor(4, "20260101000000", now) = 8, "很久以前只算次数")
-        Yunit.Assert(LauncherUsageBoostFor(0, "", now) = 0, "时刻缺失不加新鲜度分")
-        Yunit.Assert(LauncherUsageDaysSince("", now) = LAUNCHER_USAGE_DAYS_UNKNOWN, "时刻缺失应按「很久以前」处理")
-        Yunit.Assert(LauncherUsageDaysSince(now, now) = 0, "同刻应为 0 天")
-        Yunit.Assert(LauncherUsageDaysSince("20261121213000", now) = 0, "未来时刻按 0 天（改过系统时间）")
+        Yunit.Assert(LauncherUsageBoostFor(0) = 0, "没用过应是 0")
+        Yunit.Assert(LauncherUsageBoostFor(1) = 3, "1 次 = 3，实际 " LauncherUsageBoostFor(1))
+        Yunit.Assert(LauncherUsageBoostFor(2) = 6, "2 次 = 6，实际 " LauncherUsageBoostFor(2))
+        Yunit.Assert(LauncherUsageBoostFor(5) = 15, "5 次 = 15，实际 " LauncherUsageBoostFor(5))
+        Yunit.Assert(LauncherUsageBoostFor(10) = 30, "10 次 = 30（正好封顶）")
+        Yunit.Assert(LauncherUsageBoostFor(20) = 30, "次数加分封顶后仍受总上限约束")
+        Yunit.Assert(LauncherUsageBoostFor(-3) = 0, "负数按 0 次处理")
+        ; 记录里带着的时刻不参与打分：同一次数永远同一个分（这条钉住「不做时间衰减」）
+        sameCount := LauncherUsageParseSection("Typora=4|20200101000000`n微信=4|20261120213000")
+        Yunit.Assert(LauncherUsageBoostFor(sameCount["typora"].count)
+            = LauncherUsageBoostFor(sameCount["微信"].count)
+            , "同一次数（时刻相差多年）应得同一分数，实际 "
+                . LauncherUsageBoostFor(sameCount["typora"].count) " vs "
+                . LauncherUsageBoostFor(sameCount["微信"].count))
+        Yunit.Assert(LAUNCHER_USAGE_MIN_COUNT = 2, "常用门槛应为 2 次，实际 " LAUNCHER_USAGE_MIN_COUNT)
+    }
+
+    ; ---- usage 统计：LauncherUsageStat 供「常用」排序用，只读内存快照 ----
+    test_usage统计() {
+        global LauncherUsage
+        saved := LauncherUsage
+        try {
+            LauncherUsage := LauncherUsageParseSection(
+                "Typora=3|20261120213000`n微信=1|20261121213000")
+            stat := LauncherUsageStat("Typora")
+            Yunit.Assert(stat.n = 3, "次数应为 3，实际 " stat.n)
+            Yunit.Assert(stat.last = "20261120213000", "时刻不符：" stat.last)
+            ; 名称归一化：大小写与 ini 危险字符都按 LauncherUsageKey 的口径
+            Yunit.Assert(LauncherUsageStat("typora").n = 3, "小写名应能取到同一条记录")
+            missing := LauncherUsageStat("没有这个应用")
+            Yunit.Assert(missing.n = 0 && missing.last = "", "无记录应返回次数 0 与空时刻")
+            Yunit.Assert(LauncherUsageStat("").n = 0, "空名应返回 0 次（不得抛错）")
+        } finally {
+            LauncherUsage := saved
+        }
     }
 
     ; ---- 关键字解析：文件模式是「模式」，空输入也要判成 file ----
@@ -227,35 +296,55 @@ class LauncherUnitTest {
 
     ; ---- 落位与可用高度（纯几何，夹具硬编码）：主屏 + 偏移副屏两组 ----
     ; 期望值一律写字面量：在断言里用同一套公式再算一遍等于和实现同源，恒绿抓不到错。
+    ; 纵向锚点是工作区高度的 30%（LAUNCHER_ANCHOR_Y_PCT）。
     ; 偏移副屏那组是唯一能抓「(wb-wt) 写成 wb」「漏除 wt/scale」两类错的用例 ——
     ; 主屏 wt=0 对这两类错完全免疫，而这次修的正是异缩放/偏移显示器场景。
     test_落位与可用高度() {
         ; ① 主屏 1366×728、125%：x = Round(683/1.25 - 380) = 166
-        ;                    y = Round(728*0.18/1.25) = 105
-        ;                    maxH = Floor(728/1.25) - 105 - 8 = 469
+        ;                    y = Round(728×0.30/1.25) = Round(174.72) = 175
+        ;                    maxH = Floor(728/1.25) - 175 - 8 = 582 - 183 = 399
         p1 := LauncherPlaceFit(0, 0, 1366, 728, 1.25)
         Yunit.Assert(p1["x"] = 166, "主屏 x 应为 166（683/1.25−380），实际 " p1["x"])
-        Yunit.Assert(p1["y"] = 105, "主屏 y 应为 105（728×0.18/1.25），实际 " p1["y"])
-        Yunit.Assert(p1["maxH"] = 469, "主屏 maxH 应为 469（Floor(728/1.25)−105−8），实际 " p1["maxH"])
-        ; ② 偏移副屏（工作区在 y=1080、高仍 728）：y = Round(1080/1.25 + 104.832) = 969
-        ;                            maxH = Floor(1808/1.25) - 969 - 8 = 469（与主屏相同）
+        Yunit.Assert(p1["y"] = 175, "主屏 y 应为 175（728×0.30/1.25），实际 " p1["y"])
+        Yunit.Assert(p1["maxH"] = 399, "主屏 maxH 应为 399（582−175−8），实际 " p1["maxH"])
+        ; ② 偏移副屏（工作区在 y=1080、高仍 728）：y = Round(1080/1.25 + 174.72) = 1039
+        ;                            maxH = Floor(1808/1.25) - 1039 - 8 = 1446 - 1047 = 399
         p2 := LauncherPlaceFit(0, 1080, 1366, 1808, 1.25)
-        Yunit.Assert(p2["y"] = 969, "偏移屏 y 应为 969（1080/1.25+104.832），实际 " p2["y"])
-        Yunit.Assert(p2["maxH"] = 469, "偏移屏 maxH 应仍为 469（1446−969−8），实际 " p2["maxH"])
+        Yunit.Assert(p2["y"] = 1039, "偏移屏 y 应为 1039（864+174.72），实际 " p2["y"])
+        Yunit.Assert(p2["maxH"] = 399, "偏移屏 maxH 应仍为 399（1446−1039−8），实际 " p2["maxH"])
         ; ③ 100% 缩放：同样的工作区，落位与上限翻倍（缩放真的参与了换算）
+        ;    x = 683−380 = 303；y = Round(728×0.30) = Round(218.4) = 218；maxH = 728−218−8 = 502
         p3 := LauncherPlaceFit(0, 0, 1366, 728, 1.0)
         Yunit.Assert(p3["x"] = 303, "100% 下 x 应为 303（683−380），实际 " p3["x"])
-        Yunit.Assert(p3["y"] = 131, "100% 下 y 应为 131（728×0.18），实际 " p3["y"])
-        Yunit.Assert(p3["maxH"] = 589, "100% 下 maxH 应为 589（728−131−8），实际 " p3["maxH"])
+        Yunit.Assert(p3["y"] = 218, "100% 下 y 应为 218（728×0.30），实际 " p3["y"])
+        Yunit.Assert(p3["maxH"] = 502, "100% 下 maxH 应为 502（728−218−8），实际 " p3["maxH"])
+    }
+
+    ; ---- 落位锚点（纯函数）：前台窗口可用就用它的中心，否则退回光标 ----
+    ; 多屏下「光标在 B 屏、正在看 A 屏」是常态，锚点取错就会把窗口开在另一块屏上，
+    ; 而这条逻辑在真机上没法稳定复现（要两块屏 + 不同的缩放），只能靠纯函数钉住。
+    test_落位锚点() {
+        fg := LauncherAnchorPointPure(true, 2400, 700, 100, 200)
+        Yunit.Assert(fg["x"] = 2400 && fg["y"] = 700
+            , "前台窗口可用时应取窗口中心，实际 " fg["x"] "," fg["y"])
+        cur := LauncherAnchorPointPure(false, 2400, 700, 100, 200)
+        Yunit.Assert(cur["x"] = 100 && cur["y"] = 200
+            , "前台窗口不可用时应退回光标，实际 " cur["x"] "," cur["y"])
+        ; 前台坐标即使是负值（左侧副屏）也照用，不做额外夹取
+        left := LauncherAnchorPointPure(true, -1200, 540, 0, 0)
+        Yunit.Assert(left["x"] = -1200 && left["y"] = 540
+            , "左侧副屏（负坐标）应原样使用，实际 " left["x"] "," left["y"])
     }
 
     ; ---- 流速布局：行过滤（主机制）+ 上界夹取（保险丝）----
+    ; 夹具用两段**通用**网格（与首页无关，首页现在是单段「常用」）：
+    ; 段标题只影响「有没有 26px 段头」，用假名即可，别借产品文案当夹具
     test_高度上限行过滤() {
         layout := LauncherLayout()
-        ; 首页两段各 1 行 = 66 + (26+104) + 6 + (26+104) + 10 + 34 = 376
+        ; 两段各 1 行 = 66 + (26+104) + 6 + (26+104) + 10 + 34 = 376
         ; ⚠️ Flow 的段是 Map（不是对象字面量）：用 {..} 会让 sec["title"] 抛 "no property named __Item"
-        secs := [Map("type", "grid", "count", 6, "kind", "app", "title", "常驻", "empty", 0)
-            , Map("type", "grid", "count", 6, "kind", "app", "title", "最近使用", "empty", 0)]
+        secs := [Map("type", "grid", "count", 6, "kind", "app", "title", "段一", "empty", 0)
+            , Map("type", "grid", "count", 6, "kind", "app", "title", "段二", "empty", 0)]
         Yunit.Assert(LauncherFlow(layout, secs)["h"] = 376
             , "两段各 1 行应算出 376，实际 " LauncherFlow(layout, secs)["h"])
         Yunit.Assert(LauncherFlow(layout, secs, 0)["h"] = 376, "maxH=0 表示不限制，不应过滤")
@@ -265,7 +354,22 @@ class LauncherUnitTest {
         Yunit.Assert(tight["secs"].Length = 1
             , "放不下的段应整段丢弃，实际剩 " tight["secs"].Length " 段")
         Yunit.Assert(tight["h"] = layout["minH"]
-            , "丢弃后内容只有 240，应被最小高度夹到 " layout["minH"] "，实际 " tight["h"])
+            , "丢弃后内容只有 246（196 + 段间 6 + 留白 10 + 状态栏 34，被丢弃的段仍先加了 secGap），"
+                . "应被最小高度夹到 " layout["minH"] "，实际 " tight["h"])
+
+        ; bodyLimit 必须含 bottomPad（这道钉子已无法由首页几何咬住：首页现在是单段，
+        ; 「两行 = 344」与「第二行底 300 ≤ bodyLimit」在 maxH ≥ 344 时等价）。
+        ; 370：正确实现 bodyLimit = 370−34−10 = 326 < 332（第二段那行底）→ 整段丢弃 → h = 246 → minH；
+        ;      漏掉 10px 留白的实现得 336 ≥ 332 → 保留 → h = 376 被夹到 370。终值差 120px。
+        ; ⚠️ 246 而不是 240：被丢弃的段**先**执行了 y += secGap 才被 break，那 6px 留在 total 里
+        ;    （见 Layout.ahk 的 LauncherFlow 注释）。这是既有行为，靠 minH 兜住，无可视影响。
+        padCase := LauncherFlow(layout, secs, 370)
+        Yunit.Assert(padCase["secs"].Length = 1
+            , "maxH=370 时第二段应整段丢弃（bodyLimit 必须含 bottomPad），实际剩 "
+                . padCase["secs"].Length " 段")
+        Yunit.Assert(padCase["h"] = layout["minH"]
+            , "丢弃第二段后高 246 < minH，应夹到 " layout["minH"]
+                . "（若为 370，说明 bodyLimit 漏了 bottomPad），实际 " padCase["h"])
 
         ; B 分支（引擎 + 文件）：225 + 39n。上限 320 时 n=2 得 303 ≤ 320、n=3 得 342 > 320
         bSecs := [Map("type", "row", "title", "网页搜索", "kind", "web", "count", 1, "empty", 0)
@@ -286,6 +390,111 @@ class LauncherUnitTest {
         shortSecs := [Map("type", "list", "count", 1, "kind", "file", "title", "", "empty", 0)]
         Yunit.Assert(LauncherFlow(layout, shortSecs)["h"] = layout["minH"]
             , "内容极短时应夹到最小高度 " layout["minH"] "，实际 " LauncherFlow(layout, shortSecs)["h"])
+    }
+
+    ; ---- 首页只有一段「常用」：任务栏固定项不再单独成段（用户口径：常驻去掉，只要常用）----
+    ; 夹具直接把「次数|时刻」写进用量文件、再让会话快照重读一次：
+    ; 走 LauncherUsageRecord 累加的话，次数只能靠循环堆、且同次数项只能靠 A_Now（秒级）定序，
+    ; 跨秒就翻转 —— 断言会偶发红。这里次数互不相同，顺序与时间无关。
+    test_首页只有常用一段() {
+        global LauncherItems, LauncherUsage, LAUNCHER_USAGE_FILE, LAUNCHER_USAGE_SECTION
+        global LAUNCHER_GRID_MAX, LAUNCHER_IDLE_TEXT
+        savedItems := LauncherItems
+        savedUsage := LauncherUsage
+        try {
+            if FileExist(LAUNCHER_USAGE_FILE)
+                FileDelete LAUNCHER_USAGE_FILE
+            IniWrite LauncherUsageFormatValue(3, "20260101110000"), LAUNCHER_USAGE_FILE, LAUNCHER_USAGE_SECTION, LauncherUsageKey("常用样例")
+            IniWrite LauncherUsageFormatValue(2, "20260101120000"), LAUNCHER_USAGE_FILE, LAUNCHER_USAGE_SECTION, LauncherUsageKey("任务栏样例")
+            IniWrite LauncherUsageFormatValue(1, "20260101130000"), LAUNCHER_USAGE_FILE, LAUNCHER_USAGE_SECTION, LauncherUsageKey("一次样例")
+            LauncherUsage := LauncherUsageLoad()
+            LauncherItems := [MakeFakeItem("任务栏样例", "taskbar")
+                , MakeFakeItem("常用样例")
+                , MakeFakeItem("一次样例")]
+
+            blank := LauncherBlankBuild(LAUNCHER_GRID_MAX)
+            Yunit.Assert(blank["secs"].Length = 1
+                , "首页只应有 1 段（常驻段已去掉），实际 " blank["secs"].Length " 段")
+            Yunit.Assert(blank["secs"][1]["title"] = "常用"
+                , "首页唯一的一段应是「常用」，实际 [" blank["secs"][1]["title"] "]")
+            Yunit.Assert(blank["secs"][1]["type"] = "grid" && blank["secs"][1]["kind"] = "app"
+                , "常用段应是应用网格，实际 [" blank["secs"][1]["type"] "/" blank["secs"][1]["kind"] "]")
+            Yunit.Assert(blank["items"].Length = blank["secs"].Length
+                , "items 应与 secs 一一对应，实际 " blank["items"].Length " vs " blank["secs"].Length)
+            ; 门槛：只开过 1 次的不进（常驻段没了，也不许因此放宽门槛）
+            Yunit.Assert(blank["secs"][1]["count"] = 2
+                , "常用只应收用过 ≥2 次的 2 项（一次样例只有 1 次），实际 " blank["secs"][1]["count"])
+            Yunit.Assert(blank["items"][1].Length = 2, "常用段应带 2 项，实际 " blank["items"][1].Length)
+            Yunit.Assert(blank["items"][1][1]["name"] = "常用样例"
+                , "次数多（3 次）的应排第 1，实际 [" blank["items"][1][1]["name"] "]")
+            ; 任务栏固定项靠「次数」进常用，不再靠 kind 直接占一段（Index.ahk 的 kind 口径没改）
+            Yunit.Assert(blank["items"][1][2]["name"] = "任务栏样例"
+                , "taskbar 种类应照旧计入次数并进常用（排第 2），实际 [" blank["items"][1][2]["name"] "]")
+            Yunit.Assert(blank["items"][1][2]["kind"] = "taskbar"
+                , "taskbar 项的 kind 不应被改写，实际 [" blank["items"][1][2]["kind"] "]")
+            Yunit.Assert(!IsObject(blank["secs"][1]["empty"]), "有结果时不应带空态文案")
+            ; 满额取 gridMax 条（不再「多取若干条用于去重」）
+            capped := LauncherBlankBuild(1)
+            Yunit.Assert(capped["secs"][1]["count"] = 1 && capped["items"][1].Length = 1
+                , "gridMax=1 时应只取 1 项，实际 " capped["secs"][1]["count"])
+            Yunit.Assert(capped["items"][1][1]["name"] = "常用样例"
+                , "gridMax=1 时应取次数最多的那项，实际 [" capped["items"][1][1]["name"] "]")
+            ; 空态：一点记录都没有时只有一段空「常用」
+            LauncherUsage := Map()
+            none := LauncherBlankBuild(LAUNCHER_GRID_MAX)
+            Yunit.Assert(none["secs"].Length = 1 && none["secs"][1]["count"] = 0
+                , "无记录时应仍是 1 段空「常用」，实际 " none["secs"].Length " 段、" none["secs"][1]["count"] " 项")
+            Yunit.Assert(IsObject(none["secs"][1]["empty"])
+                && none["secs"][1]["empty"]["t1"] = "还没有常用应用"
+                && none["secs"][1]["empty"]["t2"] = LAUNCHER_IDLE_TEXT
+                , "空态应给出「还没有常用应用」+ 门槛引导文案")
+        } finally {
+            LauncherItems := savedItems
+            LauncherUsage := savedUsage
+            if FileExist(LAUNCHER_USAGE_FILE)
+                try FileDelete LAUNCHER_USAGE_FILE
+        }
+    }
+
+    ; ---- 下限不许反压上限：minH 也不能把窗口顶出工作区 ----
+    ; 回归背景（本次 0.30 锚点改动把它从不可达变成可达）：800×480 的工作区在 125% 下
+    ; 逻辑高只有 352，落位 y=106 → maxH=238 < minH=250。旧实现「total := minH」会把窗口
+    ; 抬到 250，底边 106+250=356 > 352 —— 整条状态栏（「空格 搜文件」这个唯一入口）被压住。
+    ; 0.30 锚点的危险区间是 L < 357（0.18 时代是 L < 305），800×480@125%/150%、
+    ; 1024×600@175%、1280×720@200% 全在区间内，不是长尾。
+    test_下限不越过上限() {
+        layout := LauncherLayout()
+        fit := LauncherPlaceFit(0, 0, 800, 440, 1.25)
+        Yunit.Assert(fit["y"] = 106, "800×480@125% 的 y 应为 106（440×0.30/1.25），实际 " fit["y"])
+        Yunit.Assert(fit["maxH"] = 238, "800×480@125% 的 maxH 应为 238（352−106−8），实际 " fit["maxH"])
+        secs := [Map("type", "grid", "count", 6, "kind", "app", "title", "段一", "empty", 0)
+            , Map("type", "grid", "count", 6, "kind", "app", "title", "段二", "empty", 0)]
+        tight := LauncherFlow(layout, secs, 238)
+        Yunit.Assert(tight["h"] = 238
+            , "maxH=238 时窗口高应夹到 238（minH=250 不许反压），实际 " tight["h"])
+        ; 不变式：留下的每一行都必须落在上限内（一行都放不下时整段丢弃，此式仍然成立）
+        lastBottom := 0
+        for sec in tight["secs"] {
+            row := sec["rows"][sec["rows"].Length]
+            lastBottom := Max(lastBottom, row["y"] + row["h"])
+        }
+        Yunit.Assert(lastBottom + layout["bottomPad"] + layout["statusH"] <= 238
+            , "最后一行底 + 留白 + 状态栏应落在 238 内，实际 "
+                . (lastBottom + layout["bottomPad"] + layout["statusH"]))
+        ; 端到端：落位 y + 窗口高 不得越过工作区逻辑底（440/1.25 = 352）
+        Yunit.Assert(fit["y"] + tight["h"] <= 352
+            , "窗口底边不得越过工作区底 352，实际 " (fit["y"] + tight["h"]))
+        ; 上限充裕时下限照旧生效（别把 minH 一起废掉）
+        Yunit.Assert(LauncherFlow(layout, secs, 400)["h"] = 376
+            , "上限充裕时不应夹取，实际 " LauncherFlow(layout, secs, 400)["h"])
+        Yunit.Assert(LauncherFlow(layout, secs, 0)["h"] = 376
+            , "maxH=0（不限）时也不应夹取，实际 " LauncherFlow(layout, secs, 0)["h"])
+        shortSecs := [Map("type", "list", "count", 1, "kind", "file", "title", "", "empty", 0)]
+        Yunit.Assert(LauncherFlow(layout, shortSecs)["h"] = layout["minH"]
+            , "maxH=0 时内容极短仍应夹到 minH " layout["minH"] "，实际 "
+                . LauncherFlow(layout, shortSecs)["h"])
+        Yunit.Assert(LauncherFlow(layout, shortSecs, 600)["h"] = layout["minH"]
+            , "maxH 宽裕时内容极短也应夹到 minH，实际 " LauncherFlow(layout, shortSecs, 600)["h"])
     }
 
     ; ---- 文件结果转换：应用项（没有 isDir）混进来时不许抛 ----
@@ -329,7 +538,7 @@ class LauncherUnitTest {
         Yunit.Assert(roots[4].kind = "quicklaunch", "第四应是快速启动，实际 " roots[4].kind)
         Yunit.Assert(roots[5].kind = "app" && roots[6].kind = "app", "开始菜单应排最后两位")
         Yunit.Assert(!roots[4].recurse, "Quick Launch 根目录不该递归（它下面还有 User Pinned，扫了是重复）")
-        ; 四类快捷方式来源都算「应用」：图标解析、ShellExecute 运行、计入最近使用都走同一分支
+        ; 四类快捷方式来源都算「应用」：图标解析、ShellExecute 运行、计入使用次数（「常用」）都走同一分支
         for kind in ["app", "taskbar", "desktop", "quicklaunch"]
             Yunit.Assert(LauncherKindIsApp(kind), "应算作应用来源: " kind)
         for kind in ["manual", "uwp", "file", "url"]

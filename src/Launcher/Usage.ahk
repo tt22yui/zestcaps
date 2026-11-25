@@ -1,28 +1,26 @@
 ; ==================================================================
-; 启动器 —— 最近使用（frecency）存储
+; 启动器 —— 「常用」使用记录存储（纯次数口径，不做时间衰减）
 ; 落盘：Data\launcher_usage.ini，段 [Usage]，每项「名称=次数|最后使用时刻」
 ;   - 名称做小写 + 去 ini 危险字符后作为键（与索引的去重口径一致）；
-;   - 时刻用 A_Now 的 14 位写法（如 20261120213000），便于 DateDiff 直接算天数；
+;   - 时刻用 A_Now 的 14 位写法（如 20261120213000）。**它只用于同次数时的排序**，
+;     不参与打分 —— 用户口径是「常用 = 用得多的」，不是「用得近的」。
 ;   - 写盘只写「刚用过的那一项」，不做整段重写，避免并发/半截写坏其它记录。
-; 打分（LauncherUsageBoostFor，纯函数）：
-;   近 3 天 +20 / 近 14 天 +10；次数加分 Min(次数, 10) × 2；合计上限 +30。
-;   为什么这么分：新鲜度决定「刚才用过的排最前」，次数决定「长期高频不被偶发使用顶掉」，
-;   上限 30 保证 boost 永远不会压过匹配分（最近档 30 < 包含档 60 与顺序字母档 30 之上的量级），
-;   即「匹配质量优先、使用习惯只做同档位内的加权」。
+; 常用度（LauncherUsageBoostFor，纯函数）：次数封顶 10 × 权重 3，合计上限 30。
+;   为什么还留着 boost 而不让「常用」直接决定顺序：boost 是**同档位内的加权**，
+;   最终分 = 匹配分 + boost。档位间距是 5~30，上限 30 只够把同一档里的常用项顶到前面，
+;   不足以翻过更高的匹配档（例：包含档 60 + 30 = 90，仍压不过完全相同档 100）。
+;   即「匹配质量优先、使用习惯只做同档位加权」。
+;   空查询（首页「常用」段）另有一套纯次数排序，见 Match.ahk 的 LauncherRankFrequent。
 ; 依赖：Config.ahk（IsIntText / IniReadText）、DebugLog.ahk（函数，加载顺序见 Main.ahk）
 ; ==================================================================
 
 ; ----- 存储位置与打分参数（硬编码；路径基于 A_ScriptDir，不依赖工作目录）-----
 LAUNCHER_USAGE_FILE          := A_ScriptDir "\Data\launcher_usage.ini"
 LAUNCHER_USAGE_SECTION       := "Usage"
-LAUNCHER_USAGE_RECENT_DAYS   := 3      ; 「最近」窗口（天）
-LAUNCHER_USAGE_MID_DAYS      := 14     ; 「较近」窗口（天）
-LAUNCHER_USAGE_BOOST_RECENT  := 20     ; 最近窗口内的新鲜度加分
-LAUNCHER_USAGE_BOOST_MID     := 10     ; 较近窗口内的新鲜度加分
-LAUNCHER_USAGE_COUNT_CAP     := 10     ; 次数加分的封顶次数
-LAUNCHER_USAGE_COUNT_WEIGHT  := 2      ; 每次使用的加分
-LAUNCHER_USAGE_BOOST_CAP     := 30     ; boost 总分上限
-LAUNCHER_USAGE_DAYS_UNKNOWN  := 9999   ; 时刻缺失/非法时按「很久以前」处理
+LAUNCHER_USAGE_MIN_COUNT     := 2      ; 进「常用」的次数门槛（只过 1 次不算常用）
+LAUNCHER_USAGE_COUNT_CAP     := 10     ; 次数封顶（再多也不给更多 boost，避免一次爆发刷满）
+LAUNCHER_USAGE_COUNT_WEIGHT  := 3      ; 每次使用的加分
+LAUNCHER_USAGE_BOOST_CAP     := 30     ; boost 上限（必须 ≤ 匹配档位的最小间距，见文件头）
 
 ; 当前会话的内存快照（LauncherOpen 时读一次，避免每次按键都读盘）。
 ; 初始化必须早于任何顶层调用（见 lessons-learned「全局状态的初始化顺序」）。
@@ -79,28 +77,11 @@ LauncherUsageParseSection(text) {
     return out
 }
 
-; 距今天数：时刻非法或算不出来时返回 LAUNCHER_USAGE_DAYS_UNKNOWN；
-; 记录时刻晚于现在（改过系统时间）按 0 天处理，即「刚用过」
-LauncherUsageDaysSince(last, nowStamp) {
-    if (last = "" || !RegExMatch(last, "^\d{14}$"))
-        return LAUNCHER_USAGE_DAYS_UNKNOWN
-    try {
-        days := DateDiff(nowStamp, last, "Days")
-    } catch {
-        return LAUNCHER_USAGE_DAYS_UNKNOWN
-    }
-    return (days < 0) ? 0 : days
-}
-
-; 单项 boost 分数（纯函数，便于单测钉住档位与上限）
-LauncherUsageBoostFor(count, last, nowStamp) {
-    total := Min(Max(count, 0), LAUNCHER_USAGE_COUNT_CAP) * LAUNCHER_USAGE_COUNT_WEIGHT
-    days := LauncherUsageDaysSince(last, nowStamp)
-    if (days <= LAUNCHER_USAGE_RECENT_DAYS)
-        total += LAUNCHER_USAGE_BOOST_RECENT
-    else if (days <= LAUNCHER_USAGE_MID_DAYS)
-        total += LAUNCHER_USAGE_BOOST_MID
-    return Min(total, LAUNCHER_USAGE_BOOST_CAP)
+; 单项 boost 分数（纯函数，便于单测钉住权重与上限）。
+; 只按次数算：时间不参与打分，只在「常用」排序里做同次数的次序键（见 LauncherRankFrequent）。
+LauncherUsageBoostFor(count) {
+    return Min(Min(Max(count, 0), LAUNCHER_USAGE_COUNT_CAP) * LAUNCHER_USAGE_COUNT_WEIGHT
+        , LAUNCHER_USAGE_BOOST_CAP)
 }
 
 ; ------------------------------------------------------------------
@@ -151,5 +132,17 @@ LauncherUsageBoost(name) {
     entry := LauncherUsage.Get(key, 0)
     if !IsObject(entry)
         return 0
-    return LauncherUsageBoostFor(entry.count, entry.last, A_Now)
+    return LauncherUsageBoostFor(entry.count)
+}
+
+; 某个名称的用量统计 {n: 次数, last: 时刻}（无记录返回 {n:0, last:""}）。
+; 供 Match.ahk 的 LauncherRankFrequent 排序用：过滤 n >= LAUNCHER_USAGE_MIN_COUNT，
+; 同次数按 last 降序。这里只读本会话快照，不碰磁盘。
+LauncherUsageStat(name) {
+    global LauncherUsage
+    key := LauncherUsageKey(name)
+    entry := (key = "") ? 0 : LauncherUsage.Get(key, 0)
+    if !IsObject(entry)
+        return {n: 0, last: ""}
+    return {n: entry.count, last: entry.last}
 }

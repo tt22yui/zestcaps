@@ -7,12 +7,15 @@
 ;   4) 第 2 步分流：C（应用网格 + 引擎）、B（引擎 + 文件列表）、A（网址直达 + 引擎）
 ;   5) 第 3 步导航：←→↑↓ 二维移动，跨段时列号夹取
 ;   6) 命中测试：LauncherFlowHit 把点映射到 (行, 列)
-;   7) 最近使用只收应用（文件/命令/网页不进网格）
+;   7) 首页只有一段「常用」：只收应用（文件/命令/网页不进网格），且只收用过 ≥2 次的
 ;   8) 窗口高度随内容变化，且不超出工作区（窗口太高会被任务栏压住状态栏）
 ;   9) Esc 关窗（走 WM_KEYDOWN → OnMessage，必须是排队消息）
 ;  10) 文件模式：空输入仍在文件模式、退出模式只退模式不关窗、应用项混入文件结果不崩
 ;  11) 画布位图与落位共用同一个 DPI 缩放比（断言紧跟开窗、任何输入之前）
-;  12) 可用高度上限：真实工作区下窗口不出界 + 注入 320 时行过滤到 2 条 + 键盘选不到被丢掉的行
+;  12) 可用高度上限：真实工作区下窗口不出界 + 注入上限后行过滤（首页单段多行只剩前 6 项、
+;      文件段只剩 2 条）+ 键盘选不到被丢掉的行
+;  13) 窗口是物理像素：会话内线程 DPI 上下文为「每显示器感知」、窗口矩形 = 逻辑尺寸 × scale，
+;      关窗后上下文回到进入前的值（需求「启动器按目标屏原生渲染」的两条钉子）
 ; 带看门狗（15 秒强制关窗退出），结果写入 %TEMP%\_tmp_launcher_gui.txt
 ; ⚠️ 本用例会创建可见窗口，只能在 Windows 沙箱里跑（test\sandbox\run_tests_in_sandbox.ps1）
 ; 命名约定：本文件顶层的变量都是脚本级全局（与 src 下所有模块同处一个作用域），
@@ -57,6 +60,11 @@ GuiTestFail(Thrown, Mode) {
     ExitApp 1
 }
 OnError(GuiTestFail)
+
+; 进入启动器会话之前的线程 DPI 感知级别（0 未感知 / 1 系统感知 / 2 每显示器感知）。
+; 启动器开窗期间会临时切到 PMv2（2），关窗必须回到这个值 —— 否则别的模块会继承切换结果。
+lgBaseAwareness := DllCall("GetAwarenessFromDpiAwarenessContext"
+    , "ptr", DllCall("GetThreadDpiAwarenessContext", "ptr"), "int")
 
 lgStep := "start"
 Step(name) {
@@ -148,16 +156,32 @@ AddFakeItem(name, target, kind) {
     LauncherItems.Push(fake)
 }
 
+; 写入一条用量记录（次数 + 时刻）并让**会话快照**重读一次。
+; 生产里快照只在 LauncherOpen 时读一次盘，所以开窗之后改夹具必须显式重读。
+; 时刻给固定字面量：同次数项的次序因此不随真实时钟漂移（详见下面的夹具注释）。
+PutUsage(name, count, last := "20260101120000") {
+    global LAUNCHER_USAGE_FILE, LAUNCHER_USAGE_SECTION, LauncherUsage
+    value := LauncherUsageFormatValue(count, last)
+    IniWrite value, LAUNCHER_USAGE_FILE, LAUNCHER_USAGE_SECTION, LauncherUsageKey(name)
+    LauncherUsage := LauncherUsageLoad()
+}
+
 AddFakeItem("记事本 Test", A_WinDir "\System32\notepad.exe", "app")
 AddFakeItem("手写样例", "https://example.com", "manual")
 AddFakeItem("UWP 样例", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", "uwp")
 AddFakeItem("微信 测试", A_WinDir "\System32\notepad.exe", "app")
-; 任务栏固定项：首页「常驻」段只认它
-AddFakeItem("常驻应用", A_WinDir "\System32\notepad.exe", "taskbar")
+; 任务栏固定项：首页**不再**为它单独成段，但 Index.ahk 的 kind 口径没变（照样能搜到、能启动、
+; 启动照样计入次数），所以它靠「次数」进「常用」—— 下面把它的用量写到刚好达到门槛 2 次
+AddFakeItem("任务栏应用", A_WinDir "\System32\notepad.exe", "taskbar")
 
-LauncherUsageRecord("记事本 Test")
-LauncherUsageRecord("记事本 Test")
-LauncherUsageRecord("手写样例")
+; 用量夹具：直接按「次数|时刻」写盘（LauncherOpen 时会话快照会重读一次）。
+; 不用 LauncherUsageRecord 累加的原因：它每记一次只 +1，而同次数项之间的先后只能靠 A_Now
+; 的**秒级**时刻决定，跨秒就翻转 —— 断言会偶发红。这里次数互不相同，顺序与时间无关。
+;   记事本 Test 3 次 → 排第 1；任务栏应用 2 次 → 刚好达到门槛（≥2 才进）；
+;   手写样例 1 次 → 不进（门槛钉子）
+PutUsage("记事本 Test", 3)
+PutUsage("任务栏应用", 2)
+PutUsage("手写样例", 1)
 
 ; 文件索引：10 个含「报告」的假路径 + notepad.exe（不扫真盘）
 lgFiles := []
@@ -187,6 +211,24 @@ Check(lgBmpW = Round(LAUNCHER_W * LauncherScale)
 Check(lgBmpH = Round(LauncherWinH * LauncherScale)
     , "画布位图高应为窗口高 × scale = " Round(LauncherWinH * LauncherScale) "，实际 " lgBmpH)
 
+; 窗口本身也必须是物理像素（Gui 带 -DPIScale）：125% 屏上 w760 应是 950，不是 760。
+; 这条同时守住「忘了给 Gui 加 -DPIScale」与「LauncherPx 漏乘」两种写法 ——
+; 两者都会让窗口按逻辑像素出现，于是画布（物理像素）与窗口尺寸对不上、右下留白。
+lgWinRect := Buffer(16, 0)
+DllCall("GetWindowRect", "ptr", LauncherGui.Hwnd, "ptr", lgWinRect)
+lgWinPhysW := NumGet(lgWinRect, 8, "int") - NumGet(lgWinRect, 0, "int")
+lgWinPhysH := NumGet(lgWinRect, 12, "int") - NumGet(lgWinRect, 4, "int")
+Check(lgWinPhysW = Round(LAUNCHER_W * LauncherScale)
+    , "窗口物理宽应为 LAUNCHER_W × scale = " Round(LAUNCHER_W * LauncherScale) "，实际 " lgWinPhysW)
+Check(lgWinPhysH = Round(LauncherWinH * LauncherScale)
+    , "窗口物理高应为窗口高 × scale = " Round(LauncherWinH * LauncherScale) "，实际 " lgWinPhysH)
+; 会话内线程 DPI 感知必须是「每显示器感知」（DPI_AWARENESS_PER_MONITOR_AWARE = 2）：
+; 仍是系统感知时窗口会被 Windows 位图拉伸，字符发虚、坐标还要再乘一次 A_ScreenDPI/96
+lgCtxAwareness := DllCall("GetAwarenessFromDpiAwarenessContext"
+    , "ptr", DllCall("GetThreadDpiAwarenessContext", "ptr"), "int")
+Check(lgCtxAwareness = 2
+    , "启动器会话内线程应为每显示器感知（2），实际 " lgCtxAwareness "（进入前 " lgBaseAwareness "）")
+
 Step("主题与图标断言")
 lgPal := ThemeClipPal()
 Check(LauncherPal["surface"] = lgPal["surface"], "调色板应为当前主题")
@@ -215,15 +257,29 @@ else
     Check(lgRgnType = 0 || lgRgnType = 3, "Win11 下圆角由 DWM 接管，区域类型 " lgRgnType)
 
 ; ------------------------------------------------------------------
-; 空查询 → 最近使用网格（只收应用）
+; 空查询 → 只有一段「常用」网格（只收应用；门槛 = 用过 2 次）
 ; ------------------------------------------------------------------
-Step("首页两段断言")
+Step("首页单段断言")
 Sleep 100
-Check(LauncherSections.Length = 2, "空查询应有「常驻 + 最近使用」两段，实际 " LauncherSections.Length)
-Check(SecType(1) = "grid" && SecTitle(1) = "常驻", "第一段应为「常驻」网格，实际 [" SecTitle(1) "]")
-Check(SecItemCount(1) = 1, "常驻应只有任务栏那 1 项，实际 " SecItemCount(1))
-Check(SecType(2) = "grid" && SecTitle(2) = "最近使用", "第二段应为「最近使用」，实际 [" SecTitle(2) "]")
-Check(SecItemCount(2) = 2, "有使用记录的应只有 2 项（常驻项不重复占位），实际 " SecItemCount(2))
+Check(LauncherSections.Length = 1, "空查询应只有 1 段（常驻段已去掉），实际 " LauncherSections.Length)
+Check(SecType(1) = "grid" && SecTitle(1) = "常用", "唯一的一段应是「常用」网格，实际 [" SecTitle(1) "]")
+; 用量夹具：记事本 Test 3 次、任务栏应用 2 次（刚好达到门槛）、手写样例 1 次（应被排除）。
+; 任务栏固定项不再单独成段，但 kind 照旧参与索引 —— 它靠次数进「常用」，因此这里是 2 项。
+Check(SecItemCount(1) = 2
+    , "常用段只收用过 ≥2 次的项（手写样例只有 1 次）应得 2 项，实际 " SecItemCount(1))
+Check(LauncherSections[1]["rows"].Length = 1
+    , "2 项应排成 1 行（每行 6 列），实际 " LauncherSections[1]["rows"].Length " 行")
+Check(LauncherSections[1]["rows"][1]["items"][1]["name"] = "记事本 Test"
+    , "常用段第 1 项应是次数最多（3 次）的「记事本 Test」，实际 ["
+    . LauncherSections[1]["rows"][1]["items"][1]["name"] "]")
+Check(LauncherSections[1]["rows"][1]["items"][2]["name"] = "任务栏应用"
+    , "第 2 项应是刚好达到门槛 2 次的「任务栏应用」（taskbar 种类照旧计入次数），实际 ["
+    . LauncherSections[1]["rows"][1]["items"][2]["name"] "]")
+lgHomeNames := ""
+for lgHomeIt in LauncherResults
+    lgHomeNames .= "[" lgHomeIt["name"] "]"
+Check(InStr(lgHomeNames, "手写样例") = 0
+    , "只用过 1 次的项不该进首页（门槛 ≥2 次），实际 " lgHomeNames)
 lgAllApp := true
 for lgIt in LauncherResults {
     if (lgIt["kind"] != "app" && lgIt["kind"] != "uwp" && lgIt["kind"] != "manual" && lgIt["kind"] != "taskbar")
@@ -373,8 +429,11 @@ Check(lgPlaceY = lgPlan["y"], "落位 y 应与纯几何口径一致，实际 " l
 lgBottomPhys := Round((lgPlaceY + LauncherWinH) * LauncherScale)
 Check(lgBottomPhys <= lgWaB
     , "窗口底边（物理 " lgBottomPhys "）不应超过工作区底边 " lgWaB "，实际窗口高 " LauncherWinH)
-Check(LauncherWinH >= LAUNCHER_MIN_H
-    , "窗口高度不应低于最小高度 " LAUNCHER_MIN_H "，实际 " LauncherWinH)
+; 极端矮屏（工作区逻辑高 < 357，如 800×480@125%）上「比最小高度还矮」才是**修好之后**的正确
+; 行为：Layout.ahk 的 minH 现在让位于 maxH，宁可窗口矮也不把状态栏顶进任务栏。故这里放过
+; 「已经被上限夹住」的那一档 —— 原意「窗口别塌成一条」在正常屏幕上仍由前一个分支钉住。
+Check(LauncherWinH >= LAUNCHER_MIN_H || (LauncherMaxH > 0 && LauncherWinH >= LauncherMaxH)
+    , "窗口高度不应低于最小高度 " LAUNCHER_MIN_H "（除非已被上限 " LauncherMaxH " 夹住），实际 " LauncherWinH)
 PinMaxH()                                    ; 恢复固定上限，后面的断言继续不依赖屏幕
 
 ; 注入小上限：必须按可用高度截断（确定性回归钉子，任何分辨率都能红/绿）
@@ -400,20 +459,36 @@ LauncherMaxHOverride := 0
 PinMaxH()                                    ; 复原：固定上限 + 重刷回 10 条
 
 ; 行过滤：放不下的行必须「根本不生成」（不是画在状态栏底下、更不许键盘选中）
-;   首页两段各 1 行 = 376。注入值取 370 而不是「≈800×480 的 353」是有讲究的：
-;   最近使用那一行的底边是 332，而 370−34−10 = 326 < 332 ≤ 370−34 = 336 ——
-;   正确实现（bodyLimit 含 bottomPad）会丢掉它 → h=240 被 minH 夹成 250；
-;   漏掉 bottomPad 的实现会保留它 → h=376 被夹到 370。两者差 120px，
-;   所以下面「WinH = LAUNCHER_MIN_H」那句能咬住「bodyLimit 漏 bottomPad」这个变异
-;   （353 下抓不到：332 同时大于 309 与 319，两种实现都会丢行 → 恒绿）。
+;   首页现在是**单段多行**（只有「常用」）：注入 12 条各用过 ≥2 次的假应用 → 满额时正好排满 2 行
+;   （6 列 × 2）。几何：contentTop 66 + 段头 26 = bodyY 92 → 第 1 行底 196、第 2 行底 300，
+;   两行内容的窗口高 = 300 + bottomPad 10 + 状态栏 34 = 344。
+;   注入上限 340（< 344）→ 首页必须收起第 2 行（LauncherBlankBuild 的「两行放不下就重建一行」
+;   与 LauncherFlow 的行过滤任一条生效都得到同一结果），窗口高落到 240 再被 minH 夹成 250。
+;   ⚠️ 「bodyLimit 漏 bottomPad」这个变异**已无法由首页的几何咬住**（单段两行时 344 ≤ maxH
+;   等价于第二行必然装得下，见 Layout.ahk 的 LauncherFlow 注释），那条钉子放在
+;   test_unit_launcher.ahk 的 test_高度上限行过滤（maxH=370 + 两段夹具）里，别在此处假装有。
 Step("行过滤断言")
 LauncherEdit.Value := ""
+lgSavedItemCount := LauncherItems.Length
+Loop 12
+    AddFakeItem(Format("过滤应用{:02d}", A_Index), A_WinDir "\System32\notepad.exe", "app")
+; 用量夹具整体重写：12 条次数互不相同（13 → 2，全部 ≥ 门槛 2），排序因此与时刻无关；
+; 前面那两条记录（3 次 / 2 次）次数更低，进不了前 12 名，不会掺进来
+if FileExist(LAUNCHER_USAGE_FILE)
+    try FileDelete(LAUNCHER_USAGE_FILE)
+Loop 12
+    PutUsage(Format("过滤应用{:02d}", A_Index), 14 - A_Index)
 LauncherMaxHOverride := 0
-PinMaxH(370)
-Check(LauncherWinH <= 370, "注入 370 后窗口高不应超过上限，实际 " LauncherWinH)
+PinMaxH()                                    ; 先钉住「满额 = 两行」这个前提（上限不参与）
+Check(LauncherSections.Length = 1, "首页仍应是单段，实际 " LauncherSections.Length)
+Check(SecItemCount(1) = 12, "上限宽裕时 12 条都应在「常用」段里，实际 " SecItemCount(1))
+Check(LauncherSections[1]["rows"].Length = 2
+    , "12 条应排满 2 行（每行 6 项），实际 " LauncherSections[1]["rows"].Length " 行")
+PinMaxH(340)                                 ; 收缩到装不下两行
+Check(LauncherWinH <= 340, "注入 340 后窗口高不应超过上限，实际 " LauncherWinH)
 Check(LauncherWinH = LAUNCHER_MIN_H
-    , "丢段后内容高 240 < minH，窗口应停在最小高 " LAUNCHER_MIN_H "（实际 " LauncherWinH
-    . "；若为 370，说明 bodyLimit 漏了 bottomPad）")
+    , "收起第 2 行后内容高 240 < minH，窗口应停在最小高 " LAUNCHER_MIN_H "（实际 " LauncherWinH
+    . "；若为 340，说明第 2 行仍被排出来、只靠上界夹取兜住了）")
 ; ① 不许留下「只有标题、没有行」的空段（整段放不下时应整段丢弃）
 lgEmptySec := 0
 for lgSec in LauncherSections
@@ -428,18 +503,46 @@ for lgSec in LauncherSections
             lgVisRows += 1
 Check(LauncherRows.Length = lgVisRows
     , "LauncherRows 应只含完整可见行（实际 " LauncherRows.Length "，可见 " lgVisRows "）")
-; ④ 保留的必须是「常驻」那一行（内容硬编码）：② 只比「行数」，对「丢中间行 + 保留越界行」是盲的
-;    —— 那种实现下 LauncherRows.Length 与 lgVisRows 恰好相等，只有逐行比内容才抓得到。
-;    期望值 "常驻应用" 是字面量、完全不引用实现，所以实现怎么改都不影响它。
-;    修复前应为红（依据）：行过滤没做时 LauncherRows 有 2 行（常驻 + 最近使用）。
-Check(LauncherRows.Length >= 1 && LauncherRows[1]["items"][1]["name"] = "常驻应用"
-    , "保留下来的必须是「常驻」段那一行（实际 [" (LauncherRows.Length >= 1 ? LauncherRows[1]["items"][1]["name"] : "<无行>") "]）")
-; ③ 键盘选不到看不见的行：一路 ↓ 到底也不许越界（把过滤删掉这条会红）
+; ④ 保留的必须是最上面那一行、且是最常用的前 6 项（内容硬编码）：② 只比「行数」，
+;    对「丢中间行 + 保留越界行」是盲的 —— 那种实现下 LauncherRows.Length 与 lgVisRows
+;    恰好相等，只有逐项比名字才抓得到。期望值写字面量、完全不引用实现。
+;    修复前应为红（依据）：不收起第 2 行时 LauncherRows 有 2 行、12 项全在。
+Check(LauncherRows.Length = 1, "收缩后首页只应剩 1 行，实际 " LauncherRows.Length " 行")
+Check(LauncherRows[1]["items"][1]["name"] = "过滤应用01"
+    , "第 1 行第 1 项应是最常用的「过滤应用01」（实际 ["
+    . (LauncherRows.Length ? LauncherRows[1]["items"][1]["name"] : "<无行>") "]）")
+Check(LauncherRows[1]["items"].Length = 6 && LauncherRows[1]["items"][6]["name"] = "过滤应用06"
+    , "第 1 行应排满 6 项、末项是「过滤应用06」（实际 "
+    . LauncherRows[1]["items"].Length " 项、末项 ["
+    . LauncherRows[1]["items"][LauncherRows[1]["items"].Length]["name"] "]）")
+; 被第 2 行丢掉的 07~12 不许以任何形式留在视图里
+lgDropped := ""
+for lgRow in LauncherRows
+    for lgRowIt in lgRow["items"]
+        if (lgRowIt["name"] = "过滤应用07" || lgRowIt["name"] = "过滤应用12")
+            lgDropped .= "[" lgRowIt["name"] "]"
+Check(lgDropped = "", "被高度丢掉的项不应留在 LauncherRows 里，实际 " lgDropped)
+Check(LauncherResults.Length = 6, "扁平项应只剩可见的 6 项，实际 " LauncherResults.Length)
+; ③ 键盘选不到看不见的行：一路 ↓ 到底也不许越界、更不许落到被丢掉的项上（把过滤删掉这条会红）
 Loop 12
     LauncherSelectMove(0, 1)
 Check(LauncherSelRow <= lgVisRows - 1
     , "连续 ↓ 后选中行应留在可见行内（实际选到行 " LauncherSelRow "，可见行数 " lgVisRows "）")
+lgCurName := IsObject(LauncherCurItem()) ? LauncherCurItem()["name"] : ""
+Check(lgCurName != "过滤应用07" && lgCurName != "过滤应用12"
+    , "键盘不许选到被丢掉的项，实际选中 [" lgCurName "]")
 PinMaxH()                                    ; 复原固定上限
+; 复原注入的假应用与用量夹具（后面的小节仍按原夹具断言）
+lgDropCount := LauncherItems.Length - lgSavedItemCount
+Loop lgDropCount
+    LauncherItems.Pop()
+if FileExist(LAUNCHER_USAGE_FILE)
+    try FileDelete(LAUNCHER_USAGE_FILE)
+PutUsage("记事本 Test", 3)
+PutUsage("任务栏应用", 2)
+PutUsage("手写样例", 1)
+LauncherRefresh()
+Sleep 100
 
 ; ------------------------------------------------------------------
 ; A 分支：网址直达
@@ -574,17 +677,19 @@ if FileExist(LAUNCHER_PREFS_FILE)
 LauncherOpen()
 Sleep 250
 PinMaxH()
-Check(SecTitle(1) = "常驻" && SecItemCount(1) = 1, "常驻段应仍在（任务栏固定项不依赖使用记录）")
-Check(SecItemCount(2) = 0, "无使用记录时最近使用应为空")
-Check(LauncherSections[2]["rows"].Length >= 1, "空段应有一行占位")
-lgEmptyRow := LauncherSections[2]["rows"][1]
+Check(LauncherSections.Length = 1, "首页仍应是单段，实际 " LauncherSections.Length)
+Check(SecTitle(1) = "常用" && SecItemCount(1) = 0
+    , "无使用记录时唯一的一段「常用」应为空（任务栏固定项不再单独成段），实际 "
+    . SecItemCount(1) " 项")
+Check(LauncherSections[1]["rows"].Length >= 1, "空段应有一行占位")
+lgEmptyRow := LauncherSections[1]["rows"][1]
 Check(IsObject(lgEmptyRow["empty"]), "空段的那一行应带 empty 文案")
 Check(InStr(lgEmptyRow["empty"]["t2"], "输入应用名") = 1, "空状态应给出引导文案")
 lgGuideW := TextWidthPx(lgEmptyRow["empty"]["t2"], "empty2")
 Check(lgGuideW > 0 && lgGuideW <= Round((LAUNCHER_W - 40) * LauncherScale)
     , "引导文案应能完整显示（" lgGuideW "px）")
 
-; 一条结果都没有时（新装机器、任务栏也没钉东西）：空格入口同样要露出来
+; 一条结果都没有时（新装机器、一次都没用过）：空格入口同样要露出来
 lgSavedItems := LauncherItems
 LauncherItems := []
 LauncherRefresh()
@@ -672,6 +777,57 @@ Sleep 300
 Check(!IsObject(LauncherGui) || !LauncherGui, "Esc 后浮窗应已关闭")
 Check(!WinExist("ahk_id " lgEditHwnd), "Esc 后输入框窗口应已销毁")
 Check(LauncherCanvasBitmap = 0, "关窗后画布位图应已释放")
+; 线程 DPI 上下文必须成对恢复：留在 PMv2 会让本线程后续创建的窗口（剪贴板浮窗 / 截图 /
+; 设置窗）按物理像素解释「逻辑坐标 × A_ScreenDPI/96」，在异缩放屏上整体偏移。
+Check(DllCall("GetAwarenessFromDpiAwarenessContext"
+    , "ptr", DllCall("GetThreadDpiAwarenessContext", "ptr"), "int") = lgBaseAwareness
+    , "关窗后线程 DPI 感知应恢复为进入前的 " lgBaseAwareness)
+; 恢复必须「既还原上下文、又把标记清零」：只还原不清零会让下一次 Open 把旧句柄再还一遍，
+; 而清得过早（还没还原就清零）则等于永久留在 PMv2 —— 两条都只能靠这个标记看出来
+Check(LauncherDpiCtx = 0, "关窗后 LauncherDpiCtx 应已清零，实际 " LauncherDpiCtx)
+
+; ------------------------------------------------------------------
+; 落位锚点（非纯函数那一半）：前台窗口是普通窗口时必须用它的中心，不能被误判成「没有前台窗口」
+;   为什么单独测：LauncherAnchorPointPure 只钉住「用哪一组坐标」，真正决定成败的是它前面那段
+;   「排除 0 / 最小化 / 桌面 / 任务栏 / -32000」的判据 —— 多排一类（比如把普通窗口也排掉）或
+;   少排一类，单测全绿而真机上窗口直接开到错误的屏幕/屏幕上。
+;   夹具：临时建一个普通 Gui 摆到已知矩形并激活，锚点应等于该窗口的中心。
+;   线程口径与生产一致（先切 PMv2 再取锚点）：生产里 LauncherOpen 正是这个顺序。
+; ⚠️ 沙箱里抢前台可能失败（焦点受限）：拿不到前台就跳过本小节，绝不把夹具问题记成回归。
+; ------------------------------------------------------------------
+Step("落位锚点断言")
+lgAnchorGui := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale")
+lgAnchorGui.Show("x220 y180 w400 h300")
+lgAnchorHwnd := lgAnchorGui.Hwnd
+Loop 3 {
+    WinActivate("ahk_id " lgAnchorHwnd)
+    Sleep 120
+    if (DllCall("GetForegroundWindow", "ptr") = lgAnchorHwnd)
+        break
+}
+if (DllCall("GetForegroundWindow", "ptr") != lgAnchorHwnd) {
+    Check(true, "跳过：无法把临时窗口抢到前台（夹具未就绪，锚点小节不计入判定）")
+} else {
+    lgPrevCtx := DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
+    lgAnX := 0, lgAnY := 0
+    LauncherAnchorPoint(&lgAnX, &lgAnY)
+    DllCall("SetThreadDpiAwarenessContext", "ptr", lgPrevCtx, "ptr")
+    ; 期望值取「该窗口自己的矩形中心」而不是 Show 时给的 x/y：
+    ;   本用例可能跑在非 PMv2 线程口径下（窗口被系统按系统 DPI 虚拟化），
+    ;   拿 Show 的入参当期望值会变成在断言里重算一遍同一个公式。
+    lgAnRect := Buffer(16, 0)
+    DllCall("GetWindowRect", "ptr", lgAnchorHwnd, "ptr", lgAnRect)
+    lgExpX := (NumGet(lgAnRect, 0, "int") + NumGet(lgAnRect, 8, "int")) // 2
+    lgExpY := (NumGet(lgAnRect, 4, "int") + NumGet(lgAnRect, 12, "int")) // 2
+    Check(lgAnX = lgExpX && lgAnY = lgExpY
+        , "前台是普通窗口时锚点应为窗口中心 (" lgExpX "," lgExpY ")，实际 (" lgAnX "," lgAnY ")")
+    ; 锚点必须落在某块显示器的工作区内：中心算错（比如漏除 2 或用了 (r-l)）会跳出去
+    WorkAreaAt(lgAnX, lgAnY, &lgWA_L, &lgWA_T, &lgWA_R, &lgWA_B)
+    Check(lgAnX >= lgWA_L && lgAnX < lgWA_R && lgAnY >= lgWA_T && lgAnY < lgWA_B
+        , "锚点 (" lgAnX "," lgAnY ") 应落在其显示器工作区 ("
+        . lgWA_L "," lgWA_T " - " lgWA_R "," lgWA_B ") 内")
+}
+lgAnchorGui.Destroy()
 
 if FileExist(lgResultFile)
     try FileAppend FileRead(lgResultFile), "*"

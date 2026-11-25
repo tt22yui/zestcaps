@@ -409,7 +409,7 @@ LauncherAppSourceRoots() {
     ]
 }
 
-; 这些 kind 都是「指向某个 .lnk 的应用」：图标要解析目标、运行走 ShellExecute、计入最近使用
+; 这些 kind 都是「指向某个 .lnk 的应用」：图标要解析目标、运行走 ShellExecute、计入「常用」
 LauncherKindIsApp(kind) {
     return (kind = "app" || kind = "taskbar" || kind = "desktop" || kind = "quicklaunch")
 }
