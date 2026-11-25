@@ -24,6 +24,7 @@ class SettingsPage {
         this.Gui := gui
         this.DX := dx
         this.Controls := []
+        this.Hidden := []      ; 页内「按状态显隐」的控件：切页时一律保持隐藏（见 _SettingsShowPage）
     }
 
     Add(type, options, text := "") {
@@ -55,6 +56,8 @@ _SettingsShowPage(c, index) {
         show := (i = index)
         for ctrl in page.Controls
             ctrl.Visible := show
+        for ctrl in page.Hidden
+            ctrl.Visible := false      ; 页内「按状态显隐」的控件：切页时一律保持隐藏
     }
     c.nav.Value := index
 }
@@ -321,6 +324,9 @@ _SettingsBuildAbout(gui, c) {
     gui.Add("Text", "x202 y182 w150 h18", "自动从 GitHub 更新")
     c.updProg := gui.Add("Progress", "x44 y208 w300 h8", 0)
     c.updProg.Visible := false                       ; 默认隐藏，点击后才显示脉冲
+    ; 登记为「按状态显隐」：_SettingsShowPage 切页时会把页内控件全部置可见，
+    ; 不登记的话每次进关于页都会多出一条空的 300×8 进度条
+    gui.Hidden.Push(c.updProg)
     c.updStatus := gui.Add("Text", "x44 y222 w300 h20", (A_IsCompiled ? "点击「检查更新」查看 GitHub 是否发布新版本" : "自动更新仅编译版可用（源码运行不检查网络）"))
     c.btnUpdate.OnEvent("Click", (*) => HandleUpdateClick(c.btnUpdate, c.updProg, c.updStatus))
     ; 已有待下载更新时（例如启动检查刚发现新版本）直接显示下载入口，不用再点一次检查

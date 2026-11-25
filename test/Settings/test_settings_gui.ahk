@@ -99,6 +99,25 @@ Check(IsObject(navCtrl), "存在左侧导航列表（ListBox）")
 if IsObject(navCtrl)
     Check(navCtrl.Value = 1, "默认停在「通用」页（实际 " navCtrl.Value "）")
 
+; ---- 切页显隐：页内「按状态显隐」的控件（更新进度条）不能被切页重新点亮 ----
+; 历史坑：_SettingsShowPage 无条件把页内控件 Visible := show，覆盖了关于页
+; 「进度条默认隐藏」的意图，每次进关于页都多出一条 300×8 的空进度条
+if IsObject(SETTINGS_CTRLS) {
+    setCtrls := SETTINGS_CTRLS
+    _SettingsShowPage(setCtrls, 7)                        ; 关于页
+    Sleep 60
+    Check(!setCtrls.updProg.Visible, "切到「关于」页后更新进度条应仍隐藏")
+    Check(!setCtrls.hkPaste.Visible, "停在「关于」页时剪贴板页的键位框应隐藏")
+    _SettingsShowPage(setCtrls, 3)                        ; 剪贴板页
+    Sleep 60
+    Check(setCtrls.hkPaste.Visible, "切到「剪贴板」页后键位框应可见")
+    Check(!setCtrls.updProg.Visible, "离开「关于」页后进度条仍应隐藏")
+    _SettingsShowPage(setCtrls, 1)                        ; 复原到「通用」页
+    Sleep 60
+    Check(!setCtrls.hkPaste.Visible, "停在「通用」页时剪贴板页键位框应隐藏")
+    Check(navCtrl.Value = 1, "切页后导航选中项应同步（实际 " navCtrl.Value "）")
+}
+
 ; ---- 各页关键控件仍在（改布局没有把内容弄丢）----
 expectKeep := CLIP_KEEP_DAYS_LABELS[ClipKeepDaysIndex(ClipKeepDays)]
 Check(IsObject(FindCtrlByText(winHwnd, expectKeep)), "剪贴板页存在「保留时间」下拉且回显 [" expectKeep "]")
