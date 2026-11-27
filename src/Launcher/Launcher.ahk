@@ -132,6 +132,7 @@ LauncherFileActive   := false  ; 本次刷新是否处于文件模式
 LauncherFileQuery    := ""     ; 本次文件查询文本
 LauncherActiveEngineId := ""   ; 当前搜索引擎 id（"" = 还没读过偏好；见 LauncherEngineActive）
 LauncherFadeTw   := 0     ; 开窗淡入的补间对象（0 = 没有进行中的淡入；关窗时停表，见 LauncherClose）
+LauncherAnchorSource := "" ; 本次落位用的锚点来源（诊断日志用，见 LauncherAnchorPoint）
 
 ; UWP 清单刷新完成后的回调：常驻挂上（不随开关窗增删）。
 ; 关键点：刷新是异步的，可能在窗口已关闭后才完成；那时也必须重建索引，
@@ -265,8 +266,11 @@ LauncherOpen() {
 
     LauncherPlace(&x, &y)
     ; 落位函数返回**逻辑**坐标（纯函数、可单测），窗口是物理像素：乘 scale 再交给 -DPIScale 的窗口。
-    ; 先 Move 再 Show（尺寸不交给 Show）：下面的首帧绘制与圆角要用「真实窗口尺寸」，
-    ; 隐藏窗口的 GetWindowRect 此时已经是最终值。
+    ; ⚠️ 这里必须先 Move 一次（下面的首帧绘制与圆角要用「真实窗口尺寸」，隐藏窗口的
+    ;    GetWindowRect 此时才是最终值）；但位置仍然要在 Show 里显式给 —— AHK v2 的 Gui.Show
+    ;    在**首次显示**且选项里没有 x/y 时会自己把窗口居中，把 Move 的位置覆盖掉。
+    ;    症状就是「不管焦点在哪块屏，启动器永远出现在主屏正中」（实测 1920 主屏 →
+    ;    x = (1920-950)/2 = 485，与锚点算出的 2405 无关）。
     g.Move(LauncherPx(x), LauncherPx(y), LauncherPx(LAUNCHER_W), LauncherPx(LAUNCHER_MIN_H))
 
     ; ---- 首帧前置：Show 之前把窗口做成「成品」，用户看到的第一帧就是最终画面 ----
@@ -295,10 +299,27 @@ LauncherOpen() {
     ; 淡入起点：Show 之前先上分层把 alpha 置 0，第一帧用户看不到，随后 LauncherFadeInStart 推到 255。
     ; 若这句失败（极少数系统/策略限制）就退化成「无淡入直接显示」——首帧已经是成品，观感仍可接受。
     try WinSetTransparent(0, LauncherGui)
-    ; 尺寸与首帧绘制用的是同一个 LauncherWinH（不写死 MIN_H：首页两行网格时会更高）
-    g.Show("w" LauncherPx(LAUNCHER_W) " h" LauncherPx(LauncherWinH))
+    ; 位置 + 尺寸都显式给：位置不能省（见上面 Move 处的注释），尺寸用首帧算出的 LauncherWinH
+    g.Show("x" LauncherPx(x) " y" LauncherPx(y)
+        . " w" LauncherPx(LAUNCHER_W) " h" LauncherPx(LauncherWinH))
     LauncherFadeInStart()
     LauncherEdit.Focus()
+    ; 实际窗口矩形（与上面「逻辑落点」对比）：算对了却没落在那块屏时，问题就在 Show/Move 这一层
+    try {
+        wr := Buffer(16, 0)
+        DllCall("GetWindowRect", "ptr", LauncherGui.Hwnd, "ptr", wr)
+        actualX := NumGet(wr, 0, "int")
+        actualY := NumGet(wr, 4, "int")
+        actualIdx := MonitorIndexAt(actualX + 8, actualY + 8)
+        expectIdx := MonitorIndexAt(LauncherPx(x) + 8, LauncherPx(y) + 8)
+        DebugLog("启动器: 实际窗口=" actualX "," actualY
+            "," NumGet(wr, 8, "int") "," NumGet(wr, 12, "int") " 所在屏=" actualIdx)
+        ; 只在实际落错屏时才打各屏明细（正常一次开窗只写两行日志）
+        if (actualIdx != expectIdx) {
+            DebugLog("启动器: 落错屏！应在 " expectIdx "，实际在 " actualIdx)
+            LauncherLogMonitors()
+        }
+    }
 
     LauncherSel := 0
     LauncherIdleTouch()
@@ -478,18 +499,28 @@ LauncherAnchorPointPure(fgUsable, fgX, fgY, cursorX, cursorY) {
 ;   · 宽高 ≤ 0 或坐标 ≤ -30000：最小化窗口 / 隐藏窗口的经典标记值（-32000）。
 ; 全程 try：任何一步失败都退回光标，绝不让取锚点把开窗流程打断。
 LauncherAnchorPoint(&x, &y) {
+    global LauncherAnchorSource
     cx := 0, cy := 0
     CursorPos(&cx, &cy)                 ; 物理像素；取不到就保持 (0,0)（与旧行为一致）
     fgUsable := false
     fgX := 0, fgY := 0
+    LauncherAnchorSource := "cursor"
     try {
         hwnd := DllCall("GetForegroundWindow", "ptr")
-        if hwnd && !DllCall("IsIconic", "ptr", hwnd, "int") {
+        if !hwnd
+            LauncherAnchorSource := "cursor(无前台窗口)"
+        else if DllCall("IsIconic", "ptr", hwnd, "int")
+            LauncherAnchorSource := "cursor(前台最小化)"
+        else {
             cls := WinGetClass("ahk_id " hwnd)
-            if (cls != "Progman" && cls != "WorkerW"
-                && cls != "Shell_TrayWnd" && cls != "Shell_SecondaryTrayWnd") {
+            if (cls = "Progman" || cls = "WorkerW"
+                || cls = "Shell_TrayWnd" || cls = "Shell_SecondaryTrayWnd") {
+                LauncherAnchorSource := "cursor(前台=" cls ")"
+            } else {
                 rect := Buffer(16, 0)
-                if DllCall("GetWindowRect", "ptr", hwnd, "ptr", rect) {
+                if !DllCall("GetWindowRect", "ptr", hwnd, "ptr", rect) {
+                    LauncherAnchorSource := "cursor(GetWindowRect 失败)"
+                } else {
                     l := NumGet(rect, 0, "int")
                     t := NumGet(rect, 4, "int")
                     r := NumGet(rect, 8, "int")
@@ -498,12 +529,16 @@ LauncherAnchorPoint(&x, &y) {
                         fgX := (l + r) // 2
                         fgY := (t + b) // 2
                         fgUsable := true
+                        LauncherAnchorSource := "fg(" cls ")"
+                    } else {
+                        LauncherAnchorSource := "cursor(前台矩形无效)"
                     }
                 }
             }
         }
-    } catch {
+    } catch as err {
         fgUsable := false
+        LauncherAnchorSource := "cursor(异常:" err.Message ")"
     }
     anchor := LauncherAnchorPointPure(fgUsable, fgX, fgY, cx, cy)
     x := anchor["x"]
@@ -528,6 +563,30 @@ LauncherPlace(&x, &y) {
     x := plan["x"]
     y := plan["y"]
     LauncherMaxH := (LauncherMaxHOverride > 0) ? LauncherMaxHOverride : plan["maxH"]
+    LauncherLogPlacement(ax, ay, LauncherScale, wl, wt, wr, wb, x, y)
+}
+
+; 落位诊断日志（多屏落错时才看得出「锚点是谁、命中哪块屏、DPI 口径是否同源」）。
+; 只在 DEBUG_LOG_ENABLED 打开时落盘（DebugLog 内部判断），正式使用零额外文件写入。
+; 只写一行：每块屏的矩形明细见 LauncherLogMonitors（仅在实际落错屏时才打，否则日志涨得太快）。
+LauncherLogPlacement(ax, ay, scale, wl, wt, wr, wb, lx, ly) {
+    global LauncherAnchorSource, LauncherDpiCtx
+    DebugLog("启动器: 落位 锚点=" LauncherAnchorSource "(" ax "," ay ")"
+        " 命中屏=" MonitorIndexAt(ax, ay) "/" MonitorGetCount()
+        " PMv2=" (LauncherDpiCtx ? 1 : 0)
+        " scale=" Format("{:.3f}", scale)
+        " 工作区=" wl "," wt "," wr "," wb
+        " 逻辑落点=" lx "," ly)
+}
+
+; 各显示器全屏/工作区矩形（落错屏时才调用）
+LauncherLogMonitors() {
+    Loop MonitorGetCount() {
+        MonitorGet(A_Index, &ml, &mt, &mr, &mb)
+        MonitorGetWorkArea(A_Index, &al, &at, &ar, &ab)
+        DebugLog("启动器: 显示器 " A_Index " 全屏=" ml "," mt "," mr "," mb
+            " 工作区=" al "," at "," ar "," ab)
+    }
 }
 
 ; ------------------------------------------------------------------

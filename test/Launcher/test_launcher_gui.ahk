@@ -229,6 +229,17 @@ Check(lgWinPhysW = Round(LAUNCHER_W * LauncherScale)
     , "窗口物理宽应为 LAUNCHER_W × scale = " Round(LAUNCHER_W * LauncherScale) "，实际 " lgWinPhysW)
 Check(lgWinPhysH = Round(LauncherWinH * LauncherScale)
     , "窗口物理高应为窗口高 × scale = " Round(LauncherWinH * LauncherScale) "，实际 " lgWinPhysH)
+; 落位纵向必须是工作区的 30% 锚点，不能是「垂直居中」。
+; 钉住一个真实故障：Gui.Show 首次显示时若选项里没有 x/y，AHK 会自己把窗口居中，
+; 覆盖掉之前 Gui.Move 的位置 —— 多屏下的症状就是「不管焦点在哪块屏，启动器永远开在主屏正中」。
+lgWaL := 0, lgWaT := 0, lgWaR := 0, lgWaB := 0
+WorkAreaAt((NumGet(lgWinRect, 0, "int") + NumGet(lgWinRect, 8, "int")) // 2
+    , (NumGet(lgWinRect, 4, "int") + NumGet(lgWinRect, 12, "int")) // 2
+    , &lgWaL, &lgWaT, &lgWaR, &lgWaB)
+lgExpectTop := Round(lgWaT / LauncherScale + (lgWaB - lgWaT) * LAUNCHER_ANCHOR_Y_PCT / LauncherScale)
+Check(Abs(NumGet(lgWinRect, 4, "int") - LauncherPx(lgExpectTop)) <= 1
+    , "窗口顶边应落在工作区 " Round(LAUNCHER_ANCHOR_Y_PCT * 100) "% 处（"
+    . LauncherPx(lgExpectTop) "），实际 " NumGet(lgWinRect, 4, "int"))
 ; 会话内线程 DPI 感知必须是「每显示器感知」（DPI_AWARENESS_PER_MONITOR_AWARE = 2）：
 ; 仍是系统感知时窗口会被 Windows 位图拉伸，字符发虚、坐标还要再乘一次 A_ScreenDPI/96
 lgCtxAwareness := DllCall("GetAwarenessFromDpiAwarenessContext"
