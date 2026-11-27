@@ -2,7 +2,7 @@
 
 > **简体中文 | [English](README.en.md)**
 
-> v0.5.4 — [AGPL-3.0](LICENSE)
+> v0.5.5 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -190,7 +190,7 @@ config.ini            功能开关与可配置快捷键（首次运行自动生�
 src\
 ├── App\
 │   ├── Entry.ahk       后台 worker 分流（--recycle-clean，最先执行，命中即跑完退出）
-│   └── Boot.ahk        固定热键定义 + 启动编排（AppStart：注册热键 / 剪贴板 / 启动器 / 更新检查）
+│   └── Boot.ahk        固定热键定义 + 启动编排（AppStart：快捷方式补齐 / 注册热键 / 剪贴板 / 启动器 / 更新检查）
 ├── Config\
 │   └── Config.ahk      配置（参数与功能开关，从 config.ini 读取）
 ├── DebugLog\
