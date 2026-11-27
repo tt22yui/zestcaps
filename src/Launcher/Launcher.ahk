@@ -264,7 +264,7 @@ LauncherOpen() {
     ; 输入变化即重排（程序设值不触发 Change，见 lessons-learned）
     LauncherEdit.OnEvent("Change", (*) => LauncherRefresh())
 
-    LauncherPlace(&x, &y)
+    LauncherPlace(&x, &y, ax, ay)
     ; 落位函数返回**逻辑**坐标（纯函数、可单测），窗口是物理像素：乘 scale 再交给 -DPIScale 的窗口。
     ; ⚠️ 这里必须先 Move 一次（下面的首帧绘制与圆角要用「真实窗口尺寸」，隐藏窗口的
     ;    GetWindowRect 此时才是最终值）；但位置仍然要在 Show 里显式给 —— AHK v2 的 Gui.Show
@@ -548,16 +548,20 @@ LauncherAnchorPoint(&x, &y) {
 ; 落位：焦点屏幕工作区的水平居中、纵向约 30% 处（LAUNCHER_ANCHOR_Y_PCT）。
 ; ⚠️ 工作区来自 MonitorGetWorkArea，是**物理像素**；LauncherPlaceFit 返回的是**逻辑**坐标
 ;    （便于单测），落位 / 画布尺寸 / 鼠标命中换算统一用全局 LauncherScale —— 它由 LauncherOpen
-;    按**同一个** LauncherAnchorPoint 先算好（见 DpiScaleAt），这里不再自己算一份，
-;    否则「按光标屏取 scale、按焦点屏取工作区」又是双源。
+;    按**同一个** LauncherAnchorPoint 先算好（见 DpiScaleAt）。
+; ⚠️ 因此锚点必须由调用方传进来复用（ax/ay）：LauncherOpen 先用它算 LauncherScale，若这里再取一次，
+;    两次之间前台窗口一切换就会「scale 取自 A 屏、工作区取自 B 屏」—— 又变成双源，
+;    与上面那条「按同一锚点取工作区」的约束正好相反。省略（测试等场景）时才自己取一次。
 ; 几何本身在 Layout.ahk 的 LauncherPlaceFit（纯函数，可单测）；
 ; 这里只负责「取锚点 → 取工作区 → 落位」这三步，并写本次会话的可用高度上限 LauncherMaxH
 ; （窗口高度随内容无限增长时，1366×768 这类屏幕上底边会被任务栏压住，连「空格 搜文件」
 ; 这条唯一入口都看不见）。
-LauncherPlace(&x, &y) {
+LauncherPlace(&x, &y, ax := "", ay := "") {
     global LAUNCHER_W, LauncherScale, LauncherMaxH, LauncherMaxHOverride
-    ax := 0, ay := 0
-    LauncherAnchorPoint(&ax, &ay)
+    if (ax = "" || ay = "") {
+        ax := 0, ay := 0
+        LauncherAnchorPoint(&ax, &ay)
+    }
     WorkAreaAt(ax, ay, &wl, &wt, &wr, &wb)
     plan := LauncherPlaceFit(wl, wt, wr, wb, LauncherScale)
     x := plan["x"]
@@ -1959,15 +1963,15 @@ LauncherMouseHit(lParam, &hit) {
 }
 
 ; 让系统在鼠标离开窗口时补一条 WM_MOUSELEAVE（TME_LEAVE 是一次性的，每次移动都要重挂）
+; ⚠️ 统一走 Common\UiKit.ahk 的 TrackMouseLeave，不要在这里自建结构体：
+;    TRACKMOUSEEVENT 在 x64 是 **24 字节**（DWORD 之后有 4 字节对齐填充），x86 才是 16。
+;    本文件曾自建 Buffer(16) + cbSize=16，结构大小给错会被系统直接拒绝（TrackMouseEvent 返回 0），
+;    症状是「预约了却永远收不到 WM_MOUSELEAVE」—— 鼠标移出启动器后最后划过的那一行高亮残留。
 LauncherTrackLeave() {
     global LauncherGui
     if !LauncherGui
         return
-    tme := Buffer(16, 0)
-    NumPut("uint", 16, tme, 0)
-    NumPut("uint", 0x2, tme, 4)                 ; TME_LEAVE
-    NumPut("ptr", LauncherGui.Hwnd, tme, 8)
-    try DllCall("TrackMouseEvent", "ptr", tme)
+    TrackMouseLeave(LauncherGui.Hwnd)
 }
 
 ; ------------------------------------------------------------------

@@ -132,7 +132,8 @@ ClipEditLeave() {
     ClipPaintTips()
     ClipEditHide()
     ; 文本与库里一致就不写库：免得每次进出编辑都触发一次改写 + 去重 + 落盘调度
-    if it && text != it.text {
+    ; ⚠️ 用 !== 而不是 !=：AHK v2 的 != 不区分大小写，只改了大小写会被判成「没改动」而不落库
+    if it && text !== it.text {
         ; 写库被拒（条目已被别的路径删掉 / 被上限裁掉）也要把浮窗画回列表，不能停在编辑界面
         if !ClipSetTextByItem(it, text)
             ClipListRender()

@@ -97,7 +97,9 @@ ClipAdd(text, pinned) {
         return
     dupIdx := 0            ; 0 = 未找到（ClipItems 为 1 起始下标，0 可当哨兵）
     for i, it in ClipItems {
-        if it.text = text {
+        ; ⚠️ 必须用 ==（区分大小写）：`=` / `!=` 在 AHK v2 里是**不区分大小写**的比较，
+        ;    用它做去重会把 "Hello" 与 "hello" 判成同一条（复制后者就把前者删掉）。
+        if it.text == text {
             dupIdx := i
             break
         }
@@ -185,7 +187,8 @@ ClipSetTextAt(k, newText) {
         ; 倒序遍历删除：正序边遍历边删会让下标错位（AHK 的 for-in 也扛不住中途删除）
         i := ClipItems.Length
         while i >= 1 {
-            if i != k && ClipItems[i].text = it.text {
+            ; 同上去重口径：区分大小写（"Hello" 与 "hello" 是两条不同内容）
+            if (i != k && ClipItems[i].text == it.text) {
                 ClipItems.RemoveAt(i)
                 if i < k
                     k -= 1

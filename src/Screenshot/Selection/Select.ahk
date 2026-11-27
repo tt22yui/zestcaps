@@ -272,11 +272,18 @@ _SelectionAdjustLoop(state, region, ovl, deadline, toolbar) {
         ScreenshotEscCancel := 0
         EscUnregister()
         ; 先定格当前选区画面、隐藏覆盖层（不销毁）弹系统保存框；取消保存恢复覆盖层返回 ""
-        ScreenshotSaveFilename := ConfirmSelectionSave(region, ovl.mask, ovl.borders, ovl.selGui, toolbar)
-        ; 恢复选区取消热键（成功/取消统一恢复，外层确认路径再统一注销）
-        Hotkey "*RButton", (*) => (state.canceled := true), "On"
-        ScreenshotEscCancel := () => (state.canceled := true)
-        EscRegister()
+        ; ⚠️ 恢复必须放 finally：ConfirmSelectionSave 内部会走到 SaveFilename 的 FormatTime
+        ;    （格式串来自 config.ini，可被改坏）等可能抛错的调用；一旦抛错就跳过恢复，
+        ;    *RButton 会永久停在 Off、ScreenshotEscCancel 也停在 0 —— 外层 _DestroyOverlays
+        ;    见它为 0 就不再注销 Esc，本会话之后的右键/Esc 取消全部失灵。
+        try {
+            ScreenshotSaveFilename := ConfirmSelectionSave(region, ovl.mask, ovl.borders, ovl.selGui, toolbar)
+        } finally {
+            ; 恢复选区取消热键（成功/取消/异常统一恢复，外层确认路径再统一注销）
+            Hotkey "*RButton", (*) => (state.canceled := true), "On"
+            ScreenshotEscCancel := () => (state.canceled := true)
+            EscRegister()
+        }
         if ScreenshotSaveFilename != ""
             return "save"  ; 保存成功，由外层落盘
         ; 取消保存：重置动作与取消标志并顺延超时截止点，继续选区微调（可再调整/换动作/再保存）

@@ -37,10 +37,15 @@ SetStartup(Enabled) {
 }
 
 ; 启动时自动补齐：配置要求开机启动但快捷方式被删（如用户手删）时补建，保证状态一致
-; 加载期调用整体兜底：失败只记日志，不中断整个脚本启动（与 DesktopShortcut.ahk 一致）
-try {
-    if StartupEnabled && !IsStartupEnabled()
-        CreateStartupShortcut()
-} catch as startupErr {
-    DebugLog("开机启动: 启动补齐失败 - " startupErr.Message)
+; 由 Boot.ahk 的 AppStart() 调用（启动动作只有一个入口，见 Boot.ahk 文件头）。
+; ⚠️ 刻意不写在文件顶层：顶层执行意味着「单测 / 加载检查 include 本文件」也会去动真实的
+;    启动文件夹（config.ini 一旦开着开机启动，测试机上就会凭空多出一个快捷方式）。
+InitStartupShortcut() {
+    global StartupEnabled
+    try {
+        if StartupEnabled && !IsStartupEnabled()
+            CreateStartupShortcut()
+    } catch as startupErr {
+        DebugLog("开机启动: 启动补齐失败 - " startupErr.Message)
+    }
 }

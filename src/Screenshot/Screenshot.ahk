@@ -313,10 +313,17 @@ SelectRegionToCapture() {
         ; 按工具栏动作分发：标注 → 编辑窗；复制/保存/钉屏 → 直接输出后关闭截图
         switch action {
             case "copy":
-                Gdip_SetBitmapToClipboard(pBitmap)
+                ; 复制失败（剪贴板被占用 / GDI+ 异常）也要销毁覆盖层并释放位图：
+                ; 这条分支是「没有后续流程接管覆盖层」的终点，漏掉就是全屏蒙版留在屏幕上
+                try {
+                    Gdip_SetBitmapToClipboard(pBitmap)
+                    DebugLog("Screenshot: 已复制到剪贴板")
+                } catch as err {
+                    DebugLog("Screenshot: 复制到剪贴板失败 - " err.Message)
+                    TrayTip "复制失败", err.Message, "IconX"
+                }
                 Gdip_DisposeImage(pBitmap)
                 FinishSelectionOverlays()
-                DebugLog("Screenshot: 已复制到剪贴板")
             case "save":
                 ; 位图与路径已在选区微调阶段确认（SelectRegion 内先定格画面再弹框，
                 ; 取消则恢复覆盖层回到选区微调，不会走到这里），此处仅销毁覆盖层恢复屏幕并落盘
@@ -341,7 +348,19 @@ SelectRegionToCapture() {
                 ; 缩图时从选区左上角向右下展开，视觉连续；
                 ; 选区边框交接给钉屏会话（拖动跟随、关闭释放），蒙版/拦截层/工具栏销毁
                 region.GetRegionRect(&px, &py, &pw, &ph)
-                PinCreateAsync(pBitmap, px, py, "topleft", ScreenshotSelOverlays ? ScreenshotSelOverlays.borders : 0)
+                ; ⚠️ PinCreateAsync 内部是裸调用（Gdip 建位图 / Gui.Show）：它一旦抛错，
+                ;    既没有会话接管位图，也没有人拆覆盖层 —— 全屏蒙版会把桌面挡住并拦掉所有点击，
+                ;    用户只能重启程序。这里兜住：位图/覆盖层都归本函数释放。
+                try {
+                    PinCreateAsync(pBitmap, px, py, "topleft", ScreenshotSelOverlays ? ScreenshotSelOverlays.borders : 0)
+                } catch as err {
+                    DebugLog("Screenshot: 钉屏失败 - " err.Message)
+                    FinishSelectionOverlays()
+                    if pBitmap
+                        Gdip_DisposeImage(pBitmap)
+                    TrayTip "钉屏失败", err.Message, "IconX"
+                    return
+                }
                 FinishSelectionOverlays(false, true)
                 DebugLog("Screenshot: 已钉屏")
             case "scroll":
