@@ -2,7 +2,7 @@
 
 > **简体中文 | [English](README.en.md)**
 
-> v0.5.3 — [AGPL-3.0](LICENSE)
+> v0.5.4 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -263,11 +263,19 @@ src\
 │   │   └── WindowFind.ahk  鼠标下真实窗口查找（跳过覆盖层）
 │   ├── Pin.ahk         截图钉屏（置顶/拖动/右键关闭）
 │   ├── Scroll\
-│   │   └── ScrollCapture.ahk  滚动截图（自动滚轮 + 自动抓帧重叠拼接成长图）
+│   │   ├── ScrollCapture.ahk  滚动截图主流程（用户手动滚动 + 定时抓帧，画面静止自动收尾）
+│   │   ├── ScrollCanvas.ahk   拼接引擎（只追加画布 + 逐行哈希投票定位，抗固定头尾与动画）
+│   │   └── ScrollUI.ahk       滚动界面（下方提示条 + 选区右侧缩略进度条）
 │   └── Common\
 │       ├── Overlay.ahk     覆盖层共享组件（蒙版挖洞 + 4 条边框）
 │       ├── FreezeFrame.ahk 冻结帧（按下热键抓整屏快照，选区期间画面定格）
 │       └── ToolbarUI.ahk   工具栏通用组件（色块/扁平按钮/悬停）
+├── Ocr\
+│   ├── Ocr.ahk         文字识别门面（结果窗 / 提示窗 / 文本清理，截图工具栏只认 OcrRun）
+│   ├── OcrEngine.ahk   双引擎调度（统一结果结构 + 引擎选择 + 失败自动降级）
+│   ├── EngineSystem.ahk 系统 Windows.Media.Ocr 引擎（零体积、离线）
+│   ├── EngineExternal.ahk 外部 RapidOCR-json 引擎（可选组件，放 Runtime\Ocr\）
+│   └── OcrModule.ahk   外部模块就绪判定
 ├── Lib\
 │   └── Gdip_All_v2.ahk 第三方 GDI+ 库（截图/闪屏；第三方库统一放这里，不与自研工具混放）
 ├── Common\

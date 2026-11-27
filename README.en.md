@@ -2,7 +2,7 @@
 
 > **[简体中文](README.md) | English**
 
-> v0.5.3 — [AGPL-3.0](LICENSE)
+> v0.5.4 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -227,11 +227,19 @@ src\
 │   │   └── WindowFind.ahk  Real window under the cursor (skips the overlay)
 │   ├── Pin.ahk         Screenshot pinning (always-on-top / drag / right-click close)
 │   ├── Scroll\
-│   │   └── ScrollCapture.ahk  Scrolling screenshot (auto wheel scroll + frame capture & overlap stitch)
+│   │   ├── ScrollCapture.ahk  Scrolling screenshot main flow (manual scroll + timed frame capture, auto-finish on idle)
+│   │   ├── ScrollCanvas.ahk   Stitch engine (append-only canvas + per-row hash voting; robust to sticky headers/animations)
+│   │   └── ScrollUI.ahk       Scroll UI (bottom status strip + thumbnail progress bar beside the selection)
 │   └── Common\
 │       ├── Overlay.ahk     Shared overlay component (mask cut-out + 4 borders)
 │       ├── FreezeFrame.ahk Freeze frame (full-desktop snapshot on hotkey, static selection canvas)
 │       └── ToolbarUI.ahk   Shared toolbar component (color swatches / flat buttons / hover)
+├── Ocr\
+│   ├── Ocr.ahk         OCR facade (result window / tip window / text cleanup; toolbar only calls OcrRun)
+│   ├── OcrEngine.ahk   Dual-engine dispatch (unified result shape + engine pick + fallback)
+│   ├── EngineSystem.ahk Built-in Windows.Media.Ocr engine (zero footprint, offline)
+│   ├── EngineExternal.ahk External RapidOCR-json engine (optional component, Runtime\Ocr\)
+│   └── OcrModule.ahk   External module readiness check
 ├── Lib\
 │   └── Gdip_All_v2.ahk Third-party GDI+ library (screenshot/splash; all third-party code lives here)
 ├── Common\
