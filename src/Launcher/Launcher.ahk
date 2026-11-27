@@ -30,6 +30,7 @@
 #Include "..\Common\Theme.ahk"
 #Include "..\Common\Monitor.ahk"
 #Include "..\Common\UiKit.ahk"
+#Include "..\Common\Anim.ahk"   ; 补间/缓动：开窗淡入（与剪贴板浮窗、截图工具栏同一来源）
 #Include "Layout.ahk"      ; 几何纯函数（绘制与命中测试共用）
 #Include "Paint.ahk"       ; Gdip 绘制层（可在离屏位图上跑）
 #Include "WebSearch.ahk"   ; 网址判定 / 归一化 / UTF-8 编码 / 引擎表（纯函数）
@@ -61,6 +62,11 @@ LAUNCHER_IDLE_TEXT  := "输入应用名开始搜索，用过 2 次以上的应�
 LAUNCHER_FILE_HINT_TEXT     := "↑↓ 选择 · ↵ 打开 · esc 文件模式"
 LAUNCHER_FILE_GUIDE_TEXT    := "文件搜索：有 Everything 搜全盘，否则桌面与下载"
 LAUNCHER_FILE_SCANNING_TEXT := "正在建立文件索引…"
+
+; ----- 开窗淡入（见 LauncherFadeInStart）-----
+; 8 帧 × 15ms ≈ 125ms：SetTimer 的真实节拍就是 ≈15.6ms，写 15 才不会被凑成 23ms（见 Common\Anim.ahk）。
+LAUNCHER_FADE_FRAMES := 8
+LAUNCHER_FADE_STEP   := 15
 
 ; 消息常量（避免正文里出现魔数）
 WM_CTLCOLOREDIT    := 0x0133
@@ -125,6 +131,7 @@ LauncherFileModeFlag := false  ; 空输入按空格进入文件模式（唯一�
 LauncherFileActive   := false  ; 本次刷新是否处于文件模式
 LauncherFileQuery    := ""     ; 本次文件查询文本
 LauncherActiveEngineId := ""   ; 当前搜索引擎 id（"" = 还没读过偏好；见 LauncherEngineActive）
+LauncherFadeTw   := 0     ; 开窗淡入的补间对象（0 = 没有进行中的淡入；关窗时停表，见 LauncherClose）
 
 ; UWP 清单刷新完成后的回调：常驻挂上（不随开关窗增删）。
 ; 关键点：刷新是异步的，可能在窗口已关闭后才完成；那时也必须重建索引，
@@ -257,17 +264,23 @@ LauncherOpen() {
     LauncherEdit.OnEvent("Change", (*) => LauncherRefresh())
 
     LauncherPlace(&x, &y)
-    ; 落位函数返回**逻辑**坐标（纯函数、可单测），窗口是物理像素：乘 scale 再交给 -DPIScale 的窗口
-    g.Show("x" LauncherPx(x) " y" LauncherPx(y)
-        . " w" LauncherPx(LAUNCHER_W) " h" LauncherPx(LAUNCHER_MIN_H))
+    ; 落位函数返回**逻辑**坐标（纯函数、可单测），窗口是物理像素：乘 scale 再交给 -DPIScale 的窗口。
+    ; 先 Move 再 Show（尺寸不交给 Show）：下面的首帧绘制与圆角要用「真实窗口尺寸」，
+    ; 隐藏窗口的 GetWindowRect 此时已经是最终值。
+    g.Move(LauncherPx(x), LauncherPx(y), LauncherPx(LAUNCHER_W), LauncherPx(LAUNCHER_MIN_H))
+
+    ; ---- 首帧前置：Show 之前把窗口做成「成品」，用户看到的第一帧就是最终画面 ----
+    ; 之前「打开时一条白色横框闪一下」有三个来源，都是「Show 之后才做」造成的：
+    ;   ① 输入框是原生 Edit，默认白底。WM_CTLCOLOREDIT 原先在 Show 之后注册、画刷也在 Show 之后
+    ;      才建，于是 Show 触发的第一次绘制只能用系统白底 —— 深色主题下就是一条白色横条；
+    ;   ② 画布若在 Show 之后才画，窗口会先以 BackColor 露一帧（浅色主题 = 纯白）再被位图盖住；
+    ;   ③ 内容高度与圆角也在 Show 之后才应用，观感是「先出直角小框，再长高、变圆」。
+    ; 隐藏窗口同样能 GDI+ 绘制、Gui.Move、SetWindowRgn、DwmSetWindowAttribute，所以全部前置。
     LauncherBuilt := true
     ; 首帧之前先把中日韩回退字体加载出来（否则开机后第一次绘制中文会卡几百毫秒、结果行空白）
     LauncherPaintWarmUp()
-    LauncherApplyChrome()
-    LauncherApplyTheme()
-    LauncherEdit.Focus()
-
-    ; 消息钩子在 Show 之后注册，并成对注销（见 LauncherClose）
+    LauncherApplyEditColors()     ; Edit 底色画刷必须先于第一次绘制
+    ; 消息钩子同样提到 Show 之前注册：WM_CTLCOLOREDIT 要靠它把 Edit 涂成主题色（成对注销见 LauncherClose）
     OnMessage(WM_KEYDOWN, LauncherOnKey)          ; ←→↑↓ / Enter / Esc / Backspace
     OnMessage(WM_SYSKEYDOWN, LauncherOnSysKey)    ; Alt+1 / Alt+2 直接换引擎
     OnMessage(WM_CHAR, LauncherOnChar)            ; 空输入时按空格进入文件模式（吞掉这次空格）
@@ -277,13 +290,53 @@ LauncherOpen() {
     OnMessage(WM_LBUTTONDOWN, LauncherOnMouseDown) ; 点项即执行
     OnMessage(WM_MOUSELEAVE, LauncherOnMouseLeave) ; 移出窗口清除悬停
     OnMessage(WM_ERASEBKGND, LauncherOnEraseBkgnd) ; 不再擦背景（自绘整窗，擦了会闪）
+    LauncherRefresh()             ; 算内容高度 + 画首帧（窗口此时还没显示）
+    LauncherApplyChrome()         ; 高度恰好等于 MIN_H 时 LauncherApplySize 会早退，这里补一次圆角/区域
+    ; 淡入起点：Show 之前先上分层把 alpha 置 0，第一帧用户看不到，随后 LauncherFadeInStart 推到 255。
+    ; 若这句失败（极少数系统/策略限制）就退化成「无淡入直接显示」——首帧已经是成品，观感仍可接受。
+    try WinSetTransparent(0, LauncherGui)
+    ; 尺寸与首帧绘制用的是同一个 LauncherWinH（不写死 MIN_H：首页两行网格时会更高）
+    g.Show("w" LauncherPx(LAUNCHER_W) " h" LauncherPx(LauncherWinH))
+    LauncherFadeInStart()
+    LauncherEdit.Focus()
+
     LauncherSel := 0
     LauncherIdleTouch()
     SetTimer(LauncherIdleCheck, 1000)
-    LauncherRefresh()
     ; 索引可能是上次打开时建的，而刚装的软件会在开始菜单新增 .lnk：
     ; 开窗后立刻检查一次，过期就重建并刷新列表（不阻塞首屏，重建约 60ms）
     SetTimer(LauncherIndexDeferredRefresh, -1)
+}
+
+; ------------------------------------------------------------------
+; 开窗淡入
+;   alpha 0 由 LauncherOpen 在 Show 之前设好，这里只推帧（Show 那一帧本身就不可见）。
+;   outQuad：起步快、收尾软，观感是「浮上来」而不是「弹出来」。
+;   ⚠️ 淡入结束必须 WinSetTransparent("Off") 还原普通窗口：分层窗口里的文本不走 ClearType，
+;      输入框的字会发虚（与 Indicator.ahk 同一手法、同一理由）。
+; ------------------------------------------------------------------
+LauncherFadeInStart() {
+    global LauncherGui, LauncherFadeTw, LAUNCHER_FADE_FRAMES, LAUNCHER_FADE_STEP
+    if !LauncherGui
+        return
+    LauncherFadeTw := AnimTweenNew({total: LAUNCHER_FADE_FRAMES, step: LAUNCHER_FADE_STEP
+        , ease: "outQuad", tick: LauncherFadeTick, done: LauncherFadeDone})
+    AnimTweenRun(LauncherFadeTw)
+}
+
+LauncherFadeTick(tw, t, e) {
+    global LauncherGui
+    if !LauncherGui
+        return
+    try WinSetTransparent(Round(255 * e), LauncherGui)
+}
+
+LauncherFadeDone() {
+    global LauncherGui, LauncherFadeTw
+    LauncherFadeTw := 0
+    if !LauncherGui
+        return
+    try WinSetTransparent("Off", LauncherGui)
 }
 
 ; 开窗后的后台索引刷新（仅当开始菜单变过、或距上次构建超过 TTL）
@@ -302,6 +355,7 @@ LauncherClose() {
     global LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC, LauncherWinH
     global LauncherStatusLeftText, LauncherStatusRightText, LauncherLastQuery, LauncherMaxH
     global LauncherFileModeFlag, LauncherFileActive, LauncherFileQuery, LauncherDpiCtx
+    global LauncherFadeTw
     global WM_KEYDOWN, WM_CHAR, WM_SYSKEYDOWN, WM_ACTIVATE, WM_CTLCOLOREDIT
     global WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE, WM_ERASEBKGND
     if !LauncherGui
@@ -325,6 +379,12 @@ LauncherClose() {
     }
     LauncherEditBk := 0
     LauncherEditFg := 0
+    ; 淡入可能还在跑：先停表。否则定时器会在窗口销毁后继续 WinSetTransparent，
+    ; 万一 HWND 被系统复用，就会把不透明度打到别的窗口上。
+    if IsObject(LauncherFadeTw) {
+        AnimTweenStop(LauncherFadeTw)
+        LauncherFadeTw := 0
+    }
     try LauncherGui.Destroy()
     LauncherGui := 0
     LauncherEdit := 0
@@ -490,12 +550,20 @@ LauncherColorRef(hex) {
 ;   - 输入框是原生 Edit：底色靠父窗口的 WM_CTLCOLOREDIT 交给主题色（见 LauncherOnCtlColor），
 ;     画刷每次换主题重建、关窗释放 —— 否则「深色窗口配白输入框」。
 LauncherApplyTheme() {
-    global LauncherGui, LauncherPal, LauncherEditBrush, LauncherEditBk, LauncherEditFg
+    global LauncherGui, LauncherPal
     if !LauncherGui
         return
-    pal := LauncherPal
-    LauncherGui.BackColor := pal["surface"]
+    LauncherGui.BackColor := LauncherPal["surface"]
+    LauncherApplyEditColors()
+    ; 立刻重画整窗，否则要先输入一个字才看到新配色
+    LauncherPaintFrame()
+}
 
+; 输入框配色（底色画刷 + 文字色）。单独成函数是因为它必须能早于 Show 调用：
+; Edit 是原生控件、默认白底，画刷不先备好，窗口第一次绘制就会看到一条白色横条。
+LauncherApplyEditColors() {
+    global LauncherPal, LauncherEditBrush, LauncherEditBk, LauncherEditFg
+    pal := LauncherPal
     ; 输入框文字 = 主文字、底色 = 卡片表面（与绘制层窗口底同色，看不出接缝）
     LauncherEditBk := LauncherColorRef(pal["surface"])
     LauncherEditFg := LauncherColorRef(pal["text"])
@@ -504,8 +572,6 @@ LauncherApplyTheme() {
         LauncherEditBrush := 0
     }
     try LauncherEditBrush := DllCall("gdi32\CreateSolidBrush", "uint", LauncherEditBk, "ptr")
-    ; 立刻重画整窗，否则要先输入一个字才看到新配色
-    LauncherPaintFrame()
 }
 
 ; 圆角窗口：两条路，按系统能不能用决定走哪条。

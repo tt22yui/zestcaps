@@ -191,10 +191,17 @@ lgFiles.Push(A_WinDir "\System32\notepad.exe")
 
 Step("打开窗口")
 LauncherOpen()
+; 开窗即进入淡入：alpha 0 在 Show 之前设好，首帧用户看不到（这是「白色横框闪一下」的根治手段），
+; 随后按帧推到 255。这里只钉「淡入确实开始了」，不钉当前 alpha（调度抖动会让帧序与墙钟不同步）。
+Check(IsObject(LauncherFadeTw), "开窗后应立刻开始淡入（首帧 alpha=0）")
 Sleep 300
 PinMaxH()          ; 与高度有关的断言不依赖沙箱分辨率（Open 会走 Place 写回真实上限）
 
 Check(IsObject(LauncherGui) && WinExist("ahk_id " LauncherGui.Hwnd), "启动器窗口已打开")
+; 淡入结束后必须摘掉 WS_EX_LAYERED：分层窗口的文本不走 ClearType，输入框里的字会一直发虚
+; （Off 由 LauncherFadeDone 完成，见 Launcher.ahk）
+lgFadeEx := DllCall("GetWindowLongPtr", "ptr", LauncherGui.Hwnd, "int", -20, "ptr")
+Check(!(lgFadeEx & 0x80000), "淡入结束后应移除 WS_EX_LAYERED，实际样式 0x" Format("{:X}", lgFadeEx))
 Check(IsObject(LauncherEdit) && IsObject(LauncherCanvas), "输入框与画布控件已创建")
 Check(LauncherCanvasBitmap != 0, "画布位图已创建")
 Check(LauncherCanvasHbm != 0, "画布已输出过一帧")
