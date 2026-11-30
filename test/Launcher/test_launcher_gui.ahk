@@ -44,7 +44,6 @@ LauncherUwpAutoRefresh := false
 LAUNCHER_FILE_CACHE := A_Temp "\_tmp_launcher_files_gui.txt"
 LauncherFileAutoStart := false
 LauncherIndexAutoRefresh := false
-LauncherEverythingEnabled := false
 ; 引擎图标：目录指到临时目录 + 关掉自动下载 —— 测试既不许联网，也不许碰用户真实 Data\launcher_icons
 LAUNCHER_WEBICON_DIR := A_Temp "\_tmp_launcher_icons_gui"
 LauncherWebIconAutoRefresh := false

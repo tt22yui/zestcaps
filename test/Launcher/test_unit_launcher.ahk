@@ -38,7 +38,6 @@ DEBUG_LOG_ENABLED := false                 ; 屏蔽日志写入，避免污染�
 LauncherFileAutoStart := false
 LauncherUwpAutoRefresh := false
 LauncherIndexAutoRefresh := false
-LauncherEverythingEnabled := false
 LauncherWebIconAutoRefresh := false          ; 引擎图标：单测绝不联网、绝不拉 PowerShell
 LAUNCHER_FILE_CACHE := A_Temp "\_tmp_launcher_files_unit.txt"
 LAUNCHER_WEBICON_DIR := A_Temp "\_tmp_launcher_icons_unit"   ; 也不许碰用户真实的 Data\launcher_icons

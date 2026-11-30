@@ -39,7 +39,6 @@ LauncherUwpAutoRefresh := false
 LAUNCHER_FILE_CACHE := A_Temp "\_tmp_launcher_files_tile.txt"
 LauncherFileAutoStart := false
 LauncherIndexAutoRefresh := false
-LauncherEverythingEnabled := false
 LAUNCHER_WEBICON_DIR := A_Temp "\_tmp_launcher_icons_tile"   ; 引擎图标的隔离缓存目录
 LauncherWebIconAutoRefresh := false                         ; 绝不联网、绝不拉 PowerShell
 FileSearchEnabled := true                                   ; B 分支要不要出文件段由它决定

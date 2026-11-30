@@ -26,14 +26,13 @@ DEBUG_LOG_ENABLED := false                 ; 不污染正式日志
 #Include "..\..\src\Updater\Updater.ahk"   ; InitTrayMenu 读待下载状态 + 注册红点回调
 #Include "..\..\src\TrayMenu\TrayMenu.ahk"
 
-; ---- 隔离：不碰真实数据、不扫盘、不探测 Everything ----
+; ---- 隔离：不碰真实数据、不扫盘 ----
 LAUNCHER_USAGE_FILE := A_Temp "\_tmp_tray_usage.ini"
 LAUNCHER_UWP_CACHE := A_Temp "\_tmp_tray_uwp.txt"
 LauncherUwpAutoRefresh := false
 LAUNCHER_FILE_CACHE := A_Temp "\_tmp_tray_files.txt"
 LauncherFileAutoStart := false
 LauncherIndexAutoRefresh := false   ; 不自动重建索引（否则会覆盖用例注入的假条目）
-LauncherEverythingEnabled := false
 if FileExist(LAUNCHER_USAGE_FILE)
     try FileDelete(LAUNCHER_USAGE_FILE)
 

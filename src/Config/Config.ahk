@@ -126,14 +126,12 @@ LauncherEnabled         := IniReadText(CONFIG_FILE, "Features", "LauncherEnabled
 FileSearchEnabled       := IniReadText(CONFIG_FILE, "Features", "FileSearchEnabled", 1) = "1"              ; 启动器内的文件搜索（空输入按空格进入）：1=开 0=关（默认开；关闭后不影响启动器本身）
 ; ==================================================================
 ; 文件搜索参数（启动器内文件模式；内置常量，不再开放成 ini 配置项）
-; 引擎二选一：
-;   - Everything 正在运行 → 文件模式只查 Everything（全盘，内置索引不扫、不使用）；
-;   - 没有 Everything → 只用内置索引，范围 = 桌面 + 开始菜单应用（复用应用索引）。
-; 为什么不再让用户配：这几个值没有「用户能比默认更好的判断」——范围只差几万条噪音，
+; 范围 = 内置索引（桌面 + 下载，层数受限）+ 开始菜单应用（复用应用索引）。
+; 为什么不再让用户配：这几个值没有「用户能比默认更好的判断」——范围放大只多几万条噪音，
 ;   深度和上限是防扫爆的保护值，刷新间隔是缓存新鲜度。放出去只会变成「改坏了不知道找谁」的旋钮。
 ; 设计取舍：
-;   - 内置扫桌面 + 下载：这两处放「刚拿到、还没归类」的东西，正是要搜的场景；
-;     更深的资料库交给 Everything（装了就是全盘），内置索引不承担全盘扫描；
+;   - 扫桌面 + 下载：这两处放「刚拿到、还没归类」的东西，正是要搜的场景；
+;     内置索引不承担全盘扫描（要全盘就直接用 Everything / 资源管理器）；
 ;   - Depth 0 = 不限层数（受 MaxEntries 约束，防止整盘扫成几十万条拖慢启动）；
 ;   - MaxResults 是结果条数上限（ListView 可视 8 行，其余靠滚动，别取太大）。
 ; ==================================================================
@@ -146,7 +144,6 @@ FileSearchFolders       := FILE_SEARCH_FOLDERS_DEFAULT      ; 索引范围（; �
 FileSearchDepth         := FILE_SEARCH_DEPTH_DEFAULT        ; 目录层数（0=不限）
 FileSearchMaxEntries    := FILE_SEARCH_MAX_ENTRIES_DEFAULT  ; 条目上限
 FileSearchRefreshMinutes := FILE_SEARCH_REFRESH_MINUTES_DEFAULT  ; 缓存有效期（分钟）
-FileSearchUseEverything := true                             ; 优先用 Everything（不可用时自动降级）
 FileSearchMaxResults    := FILE_SEARCH_MAX_RESULTS_DEFAULT  ; 结果条数上限
 ; ==================================================================
 ; 剪贴板列表参数（条数上限在设置页可调；其余硬编码）

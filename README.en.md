@@ -115,11 +115,8 @@ The CapsLock-based input method switching on macOS has always been a great exper
   `Enter` opens (folders open directly), `Ctrl+Enter` reveals the file in File Explorer, `Esc` leaves file mode
   (without closing the launcher; press it again to close), and `Backspace` on an empty input leaves file mode too.
   Rows show "file name + parent folder" and the status line shows "文件 · full path"
-- File search has **two engines, picked one at a time**: when Everything is running its results are used (whole disk,
-  and the built-in index is not even scanned); without Everything only the built-in index is used, covering
-  **Desktop and Downloads (3 levels) + Start Menu apps**. The one exception is Everything being present but its IPC query failing — the
-  launcher then falls back to the built-in index and does not retry for 60 seconds (one "Everything 查询失败…"
-  line is written to the log)
+- File search uses **the built-in index only**, covering **Desktop and Downloads (3 levels) + Start Menu apps**.
+  Everything is no longer used: its IPC queries failed on this machine all along, so the whole integration was removed
 - The built-in index scans in the background (time-sliced, paused while the launcher window is open) and caches
   results in `Data\launcher_files.txt`; the cache is rebuilt in the background once an hour
 - The file-search switch is "启用文件搜索" on the "Launcher" page of the settings window; range and depth are built-in
@@ -197,7 +194,7 @@ src\
 │   ├── Match.ahk       Name scoring and top-N selection (pure functions; text tiers + pinyin tiers + frequently-used weighting / ordering)
 │   ├── Index.ahk       Index: taskbar / Desktop / Quick Launch / Start Menu .lnk + [LauncherApps] + UWP cache
 │   ├── FileIndex.ahk   File index: time-sliced stack scan + cache (Data\launcher_files.txt) + file-name scoring
-│   ├── FileSearch.ahk  File search: Everything IPC (official protocol) / fallback / hit narrowing
+│   ├── FileSearch.ahk  File search: result merge / ordering (score → folder → path) + hit narrowing
 │   └── Usage.ahk       Frequently-used (use count) storage and bonus scoring (pure functions, unit-tested)
 ├── RecycleBin\
 │   └── RecycleBin.ahk  Scheduled recycle bin cleanup (keep N days, daily fixed time)

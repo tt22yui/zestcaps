@@ -1,13 +1,12 @@
 ; ==================================================================
 ; 单元测试：启动器文件搜索 —— 文件名打分 / 目录扫描（深度·上限·排除自身）/
-;           缓存写读往返 / Everything LIST2 解析（构造 Buffer 模拟回复）/
-;           两路结果合并去重（含应用项混入的 isDir 兜底）/ 命中缩小
+;           缓存写读往返 / 结果合并去重（含应用项混入的 isDir 兜底）/ 命中缩小
 ; 覆盖纯函数：
 ;   FileIndex.ahk —— LauncherFileExpandEnv / ResolveFolders / TrimDir / IsDriveRoot /
 ;                    IsUnder / CacheFresh / MakeItem / ScoreName / EntryBetter /
 ;                    CacheText / ParseCache / ScanSync / IndexReset / IndexSearch
 ;   FileSearch.ahk —— LauncherFilePathKey / LauncherFileMerge（含「同分混入应用项」「同分时
-;                     文件夹优先」两条回归）/ LauncherEverythingParseList2 /
+;                     文件夹优先」两条回归）/
 ;                     LauncherFileSearch（命中缩小 + 显示条数不许污染缩小集）
 ; 说明：LauncherFileParseQuery 已随「判定只留一处」删除，文件模式解析的断言见
 ;       test_unit_launcher.ahk 的 test_Parse关键字解析
@@ -32,9 +31,8 @@ DEBUG_LOG_ENABLED := false                 ; 屏蔽日志写入，避免污染�
 #Include "..\..\src\Launcher\FileIndex.ahk"
 #Include "..\..\src\Launcher\FileSearch.ahk"
 
-; ---- 测试隔离：不扫真实目录、不碰真实缓存、不探测本机 Everything ----
+; ---- 测试隔离：不扫真实目录、不碰真实缓存 ----
 LauncherFileAutoStart := false
-LauncherEverythingEnabled := false
 LAUNCHER_FILE_CACHE := A_Temp "\_tmp_launcher_files_unit.txt"
 
 ; 造一个假目录树（真实落盘，扫描逻辑走真实文件 API）
@@ -51,37 +49,6 @@ MakeFakeTree(root) {
     FileAppend "b", root "\l1\l2\b.txt"
     FileAppend "c", root "\l1\l2\l3\c.txt"
     FileAppend "x", root "\skipme\x.txt"
-}
-
-; 构造一条 Everything LIST2 回复（LIST2 头 + ITEM2 数组 + 数据区），供解析函数单测
-BuildList2(entries, totitemsOverride := -1, numitemsOverride := -1, badOffsetFor := 0) {
-    count := entries.Length
-    headerSize := 20
-    dataStart := headerSize + count * 8
-    ; 先算数据区总长
-    total := dataStart
-    for entry in entries
-        total += 4 + (StrLen(entry.path) + 1) * 2
-    buf := Buffer(total, 0)
-    NumPut("uint", (totitemsOverride >= 0) ? totitemsOverride : count, buf, 0)
-    NumPut("uint", (numitemsOverride >= 0) ? numitemsOverride : count, buf, 4)
-    NumPut("uint", 0, buf, 8)      ; offset
-    NumPut("uint", 0x4, buf, 12)   ; request_flags（FULL_PATH_AND_NAME）
-    NumPut("uint", 1, buf, 16)     ; sort_type
-    offset := dataStart
-    for i, entry in entries {
-        base := headerSize + (i - 1) * 8
-        flags := entry.isDir ? 1 : 0
-        NumPut("uint", flags, buf, base)
-        if (badOffsetFor = i)
-            NumPut("uint", total + 64, buf, base + 4)    ; 越界 data_offset（应当被跳过而不是崩）
-        else
-            NumPut("uint", offset, buf, base + 4)
-        NumPut("uint", StrLen(entry.path), buf, offset)
-        StrPut(entry.path, buf.Ptr + offset + 4, "UTF-16")   ; 连同结尾 null 一起写
-        offset += 4 + (StrLen(entry.path) + 1) * 2
-    }
-    return {buf: buf, size: total}
 }
 
 class FileSearchUnitTest {
@@ -128,7 +95,7 @@ class FileSearchUnitTest {
         Yunit.Assert(list[1] = tempDir "\a", "第一项应展开为 " tempDir "\a，实际 [" list[1] "]")
         Yunit.Assert(list[2] = "c:\b", "第二项应为 c:\b，实际 [" list[2] "]")
         ; 内置索引默认覆盖「桌面 + 下载」：这两处是「刚拿到、还没归类」的东西，
-        ; 更深的资料库交给 Everything；开始菜单由应用索引负责
+        ; 开始菜单由应用索引负责
         Yunit.Assert(LauncherFileResolveFolders("").Length = 2
             , "空文本应回退到两个默认目录（" FILE_SEARCH_FOLDERS_DEFAULT "），实际 "
                 LauncherFileResolveFolders("").Length)
@@ -221,7 +188,7 @@ class FileSearchUnitTest {
         merged := []
         caught := ""
         try
-            merged := LauncherFileMerge("git", [appItem, fileItem], [], 10)
+            merged := LauncherFileMerge("git", [appItem, fileItem], 10)
         catch as err
             caught := err.Message
         Yunit.Assert(caught = "", "同分混入应用项不应抛异常，实际：" caught)
@@ -241,7 +208,7 @@ class FileSearchUnitTest {
     test_同分时文件夹优先() {
         fileA := LauncherFileMakeItem("C:\fake\report-a.txt", false)
         dirA := LauncherFileMakeItem("C:\fake\report-b", true)      ; 同为前缀档 90
-        merged := LauncherFileMerge("report", [fileA, dirA], [], 10)
+        merged := LauncherFileMerge("report", [fileA, dirA], 10)
         Yunit.Assert(merged.Length = 2, "两条都应保留，实际 " merged.Length)
         Yunit.Assert(merged[1].isDir
             , "同分时文件夹应排前，实际第一项 isDir=" (merged[1].HasProp("isDir") ? merged[1].isDir : "缺字段"))
@@ -262,64 +229,21 @@ class FileSearchUnitTest {
         LauncherFileIndexReset([])
     }
 
-    ; ---- Everything LIST2 解析：正常 / 空列表 / 越界 data_offset / 畸形缓冲 ----
-    test_Everything列表解析() {
-        ; 正常：一条文件 + 一条文件夹
-        built := BuildList2([{path: "C:\Users\me\报告.docx", isDir: false}
-            , {path: "C:\Users\me\Documents", isDir: true}])
-        parsed := LauncherEverythingParseList2(built.buf.Ptr, built.size)
-        Yunit.Assert(parsed.ok, "正常回复应解析成功")
-        Yunit.Assert(parsed.items.Length = 2, "应解析出 2 条，实际 " parsed.items.Length)
-        Yunit.Assert(parsed.totitems = 2, "totitems 应为 2，实际 " parsed.totitems)
-        Yunit.Assert(parsed.items[1].path = "C:\Users\me\报告.docx", "路径解析不符：" parsed.items[1].path)
-        Yunit.Assert(parsed.items[1].name = "报告.docx", "文件名解析不符：" parsed.items[1].name)
-        Yunit.Assert(!parsed.items[1].isDir, "第一条应是文件")
-        Yunit.Assert(parsed.items[2].isDir, "第二条应是文件夹（flags & FOLDER）")
-        Yunit.Assert(parsed.items[2].name = "Documents", "文件夹名解析不符：" parsed.items[2].name)
-
-        ; 空列表：header 里 numitems = 0
-        emptyBuilt := BuildList2([])
-        emptyParsed := LauncherEverythingParseList2(emptyBuilt.buf.Ptr, emptyBuilt.size)
-        Yunit.Assert(emptyParsed.items.Length = 0, "空列表应得空数组")
-        Yunit.Assert(emptyParsed.ok, "空列表本身是合法回复")
-
-        ; 越界 data_offset：只跳过该条，绝不许崩
-        badBuilt := BuildList2([{path: "C:\ok.txt", isDir: false}, {path: "C:\bad.txt", isDir: false}], -1, -1, 2)
-        badParsed := LauncherEverythingParseList2(badBuilt.buf.Ptr, badBuilt.size)
-        Yunit.Assert(badParsed.items.Length = 1, "越界条目应被跳过（应剩 1 条，实际 " badParsed.items.Length "）")
-        Yunit.Assert(badParsed.items[1].path = "C:\ok.txt", "剩下的应是正常条目")
-        Yunit.Assert(!badParsed.ok, "出现越界条目应标记 ok=false")
-
-        ; 畸形缓冲：空指针 / 比 header 还短 / numitems 超过缓冲区容量
-        Yunit.Assert(LauncherEverythingParseList2(0, 0).items.Length = 0, "空指针应得空数组")
-        Yunit.Assert(LauncherEverythingParseList2(Buffer(10, 0).Ptr, 10).items.Length = 0, "过短缓冲应得空数组")
-        headerOnly := Buffer(20, 0)
-        NumPut("uint", 5, headerOnly, 0)
-        NumPut("uint", 5, headerOnly, 4)
-        overrun := LauncherEverythingParseList2(headerOnly.Ptr, 20)
-        Yunit.Assert(overrun.items.Length = 0, "numitems 超出缓冲容量时不应越界读取")
-    }
-
-    ; ---- 两路合并：按小写路径去重 + Everything 命中 +5 + 排序稳定 ----
-    test_合并去重与加分() {
-        internal := []
-        internal.Push(LauncherFileMakeItem("C:\a\报告.txt", false))
-        internal.Push(LauncherFileMakeItem("C:\a\报告2.txt", false))
-        everything := []
-        everything.Push(LauncherFileMakeItem("C:\a\报告.txt", false))      ; 与内置重复
-        everything.Push(LauncherFileMakeItem("C:\b\报告3.txt", false))      ; 只有 Everything 有
-        merged := LauncherFileMerge("报告", internal, everything, 10)
-        Yunit.Assert(merged.Length = 3, "去重后应是 3 条，实际 " merged.Length)
-        Yunit.Assert(merged[1].path = "C:\a\报告.txt"
-            , "两路都命中的那条应带 +5 排第一，实际 [" merged[1].path "]")
+    ; ---- 合并去重：按小写路径去重 + limit 生效 ----
+    test_合并去重() {
+        items := []
+        items.Push(LauncherFileMakeItem("C:\a\报告.txt", false))
+        items.Push(LauncherFileMakeItem("C:\a\报告2.txt", false))
+        items.Push(LauncherFileMakeItem("C:\b\报告3.txt", false))
+        merged := LauncherFileMerge("报告", items, 10)
+        Yunit.Assert(merged.Length = 3, "应得 3 条，实际 " merged.Length)
         ; 去重键大小写无关：同一条路径换个大小写不应算两条
-        dupInternal := [LauncherFileMakeItem("C:\A\X.TXT", false)]
-        dupEverything := [LauncherFileMakeItem("c:\a\x.txt", false)]
-        deduped := LauncherFileMerge("x", dupInternal, dupEverything, 10)
+        dupItems := [LauncherFileMakeItem("C:\A\X.TXT", false), LauncherFileMakeItem("c:\a\x.txt", false)]
+        deduped := LauncherFileMerge("x", dupItems, 10)
         Yunit.Assert(deduped.Length = 1, "大小写不同的同一路径应去重为 1 条，实际 " deduped.Length)
         ; limit 生效
-        Yunit.Assert(LauncherFileMerge("报告", internal, everything, 2).Length = 2, "limit=2 应只返回 2 条")
-        Yunit.Assert(LauncherFileMerge("", internal, everything, 10).Length = 0, "空查询应返回空数组")
+        Yunit.Assert(LauncherFileMerge("报告", items, 2).Length = 2, "limit=2 应只返回 2 条")
+        Yunit.Assert(LauncherFileMerge("", items, 10).Length = 0, "空查询应返回空数组")
     }
 
     ; ---- 内置索引检索 + 命中缩小（上次 ≥3 字符且是新查询前缀）----
@@ -353,41 +277,17 @@ class FileSearchUnitTest {
         LauncherFileItems := []      ; 收尾：别把假索引留给后续用例
     }
 
-    ; ---- 引擎二选一：没有 Everything 时，内置范围必须包括「开始菜单应用」 ----
-    test_内置模式包含开始菜单应用() {
-        global LauncherItems, FileSearchUseEverything, LauncherEverythingEnabled
-        global LauncherEverythingCooldownUntil
+    ; ---- 文件搜索的范围必须包括「开始菜单应用」（应用项没有 isDir，Enter 走应用启动）----
+    test_包含开始菜单应用() {
+        global LauncherItems
         savedItems := IsSet(LauncherItems) ? LauncherItems : 0
-        savedUse := FileSearchUseEverything
-        savedEnabled := LauncherEverythingEnabled
-        savedCooldown := LauncherEverythingCooldownUntil
         LauncherItems := [{name: "记事本", key: "记事本", initials: "jsb", path: "notepad.exe", kind: "app"}]
-        FileSearchUseEverything := false
-        LauncherEverythingEnabled := false
         LauncherFileIndexReset([])                 ; 内置文件索引清空，只剩开始菜单应用可命中
         results := LauncherFileSearch("记事", 5)
-        Yunit.Assert(results.Length = 1, "内置模式应能搜到开始菜单应用，实际 " results.Length)
+        Yunit.Assert(results.Length = 1, "应能搜到开始菜单应用，实际 " results.Length)
         Yunit.Assert(results.Length && results[1].kind = "app", "命中项应保持 kind=app（Enter 走应用启动）")
         LauncherFileSearchReset()
         LauncherItems := savedItems
-        FileSearchUseEverything := savedUse
-        LauncherEverythingEnabled := savedEnabled
-        LauncherEverythingCooldownUntil := savedCooldown
-    }
-
-    ; ---- 引擎二选一：Everything 失败冷却期内必须直接走内置，不再尝试 IPC ----
-    test_冷却期内不走Everything() {
-        global LauncherEverythingEnabled, LauncherEverythingCooldownUntil
-        savedEnabled := LauncherEverythingEnabled
-        savedCooldown := LauncherEverythingCooldownUntil
-        LauncherEverythingEnabled := true
-        LauncherEverythingCooldownUntil := A_TickCount + 60000
-        Yunit.Assert(!LauncherEverythingUsable(), "失败冷却期内应直接走内置索引")
-        LauncherEverythingCooldownUntil := 0
-        LauncherEverythingEnabled := false
-        Yunit.Assert(!LauncherEverythingUsable(), "开关关闭时不应使用 Everything")
-        LauncherEverythingEnabled := savedEnabled
-        LauncherEverythingCooldownUntil := savedCooldown
     }
 }
 

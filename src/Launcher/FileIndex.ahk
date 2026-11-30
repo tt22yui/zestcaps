@@ -1,7 +1,7 @@
 ; ==================================================================
-; 启动器 —— 内置文件索引（文件搜索的主引擎 / 兜底引擎）
-; 为什么要有它：Everything 不是人人装、装了也可能 IPC 不可用（本机实测 1.4.1.1032 的
-;   WM_COPYDATA QUERY2W 返回 FALSE），文件搜索必须有「不依赖第三方」的可靠实现。
+; 启动器 —— 内置文件索引（文件搜索的唯一引擎）
+; 为什么要有它：文件搜索不能依赖第三方 —— Everything 的 IPC 在本机长期不可用，整条对接
+;   已于 2026-11-30 移除（原因见 FileSearch.ahk 头部），索引/扫描/缓存全部自持。
 ; 范围：Config.ahk 的 FileSearchFolders（内置常量，; 分隔，支持 %USERPROFILE% 这类环境变量）
 ; 扫描：
 ;   - 栈式迭代，**不用递归**（递归深度不可控、且无法在中途让出线程）；
@@ -491,13 +491,9 @@ LauncherFileScanSync(foldersText, depth, maxEntries, excludeRoot := "") {
 ; ------------------------------------------------------------------
 
 ; 启动入口（延迟 5s 后由定时器调用）：先用旧缓存，缺失/过期再后台重建。
-; ⚠️ Everything 在跑时整段跳过：文件模式只用 Everything 的结果，扫桌面纯属白耗 IO。
-; 等 Everything 被关掉/查询失败降级时，LauncherEverythingCancel 会再把它拉起来。
-LauncherFileIndexStart(force := false) {
+LauncherFileIndexStart() {
     global LauncherFileAutoStart, FileSearchEnabled
     if !LauncherFileAutoStart || !FileSearchEnabled
-        return false
-    if !force && LauncherEverythingRunning()
         return false
     LauncherFileIndexEnsureLoaded()
     if !LauncherFileCacheStale()

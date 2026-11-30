@@ -167,8 +167,8 @@ _SettingsBuildLauncher(gui, c) {
     c.cbFileSearch := gui.Add("CheckBox", "x44 y162 w306", "启用文件搜索")
     c.cbFileSearch.Value := FileSearchEnabled
     ; 小字说明：不再把「去 config.ini 改哪个段」写进界面 —— 参数已内置，
-    ; 这里只说用户需要知道的那点行为（两种进入方式 + 有 Everything 就是全盘）
-    gui.Add("Text", "x44 y186 w306 h34", "空输入时按空格搜文件；装了 Everything 就查全盘")
+    ; 这里只说用户需要知道的那点行为（两种进入方式 + 搜索范围）
+    gui.Add("Text", "x44 y186 w306 h34", "空输入时按空格搜文件；范围是桌面与下载目录")
 }
 
 ; ---- 指示器页 ----

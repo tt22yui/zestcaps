@@ -22,7 +22,7 @@
 ;   - 中文名支持拼音：全拼（weixin → 微信）与首字母（wx → 微信）
 ;   - 空查询首页：单段「常用」网格（只收应用；按使用次数降序，门槛 = 用过 ≥2 次）
 ;   - 文件搜索：空输入按空格进入文件模式（唯一入口）；普通搜索在应用无结果时自动带出文件结果
-;     （Everything 可用时优先，否则用内置索引，见 FileIndex.ahk / FileSearch.ahk）
+;     （范围 = 桌面 + 下载，见 FileIndex.ahk 的扫描与 FileSearch.ahk 的合并打分）
 ;   - 窗口内容全部 Gdip 自绘（Layout.ahk 几何 + Paint.ahk 绘制）；输入框是原生 Edit（IME 必需）
 ;   - 窗口宽固定、高度随内容（少结果就矮），但不超过**焦点屏幕**的工作区（见 LauncherMaxH）；
 ;     圆角 Win11 走 DWM、Win10 走区域裁剪
@@ -47,7 +47,7 @@
 #Include "Index.ahk"
 #Include "Usage.ahk"
 #Include "FileIndex.ahk"   ; 内置文件索引（依赖 Match.ahk 的 LauncherInitials）
-#Include "FileSearch.ahk"  ; Everything 探测/查询 + 两路结果合并（依赖 FileIndex.ahk 的打分）
+#Include "FileSearch.ahk"  ; 文件结果合并/排序/命中缩小（依赖 FileIndex.ahk 的扫描与打分）
 
 ; ----- 输入框与文案（几何常量在 Layout.ahk）-----
 LAUNCHER_IDLE_MS   := 15000   ; 无任何交互多久自动关闭（防「浮窗没拿到键、Esc 也进不来」）
@@ -67,7 +67,7 @@ LAUNCHER_EMPTY_TEXT := "没有匹配项"
 LAUNCHER_IDLE_TEXT  := "输入应用名开始搜索，用过 2 次以上的应用会出现在这里"
 ; 文件模式文案
 LAUNCHER_FILE_HINT_TEXT     := "↑↓ 选择 · ↵ 打开 · esc 文件模式"
-LAUNCHER_FILE_GUIDE_TEXT    := "文件搜索：有 Everything 搜全盘，否则桌面与下载"
+LAUNCHER_FILE_GUIDE_TEXT    := "文件搜索：桌面与下载目录"
 LAUNCHER_FILE_SCANNING_TEXT := "正在建立文件索引…"
 
 ; ----- 开窗淡入（见 LauncherFadeInStart）-----
@@ -149,8 +149,6 @@ LauncherAnchorSource := "" ; 本次落位用的锚点来源（诊断日志用，
 ; 关键点：刷新是异步的，可能在窗口已关闭后才完成；那时也必须重建索引，
 ; 否则新缓存要等到下次重启才生效。
 LauncherUwpDoneCallback := LauncherOnUwpRefreshed
-; Everything 异步查询完成后的回调：结果到了就重刷列表（文件列表会多出 +5 的加速命中）
-LauncherEverythingDoneCallback := LauncherOnEverythingDone
 
 ; 热键回调（注册在 src\Hotkeys\Hotkeys.ahk）：已开则关，未开则开
 LauncherToggle() {
@@ -1100,13 +1098,6 @@ LauncherBlankBuild(gridMax) {
     return Map("secs", secs, "items", secItems)
 }
 
-; Everything 异步结果到了：窗口还在就重刷（当前不是该分支时刷新也无副作用）
-LauncherOnEverythingDone() {
-    global LauncherGui
-    if LauncherGui
-        LauncherRefresh()
-}
-
 ; 使用习惯加权：把 boost 计算包成具名函数再交给 Match.ahk
 ; （boost 只做同档位加权；「常用」段的排序另有 LauncherItemUsageStat，见 LauncherBlankBuild）
 LauncherItemBoost(item) {
@@ -1333,7 +1324,7 @@ LauncherBuildView(text) {
     global LAUNCHER_FILE_GUIDE_TEXT, LAUNCHER_FILE_SCANNING_TEXT
 
     layout := LauncherLayout()
-    ; 查询文本变了就把选中重置到第一项；异步刷新（Everything / 索引重建）不重置，
+    ; 查询文本变了就把选中重置到第一项；异步刷新（索引重建）不重置，
     ; 否则用户正在用方向键挑文件时会被后台刷新打断
     if (text != LauncherLastQuery) {
         LauncherLastQuery := text
@@ -1366,7 +1357,6 @@ LauncherBuildView(text) {
             ;    （FileSearch.ahk 的 restrictMap）。在这里按屏幕高度缩小 limit，会让「多打一个字
             ;    结果反而变少」。显示条数由下面统一的高度预算截断。
             files := LauncherFileSearch(p["q"], LAUNCHER_FILE_LIST_MAX)
-            try LauncherEverythingQuery(p["q"], LAUNCHER_FILE_LIST_MAX)
             items := LauncherItemsFromFiles(files)
             if items.Length
                 empty := 0
@@ -1463,11 +1453,10 @@ LauncherBuildView(text) {
             secs.Push(Map("type", "grid", "title", "网页搜索", "kind", "web", "count", engines.Length, "empty", 0))
             secItems.Push(engines)
             ; 文件段只在「启用文件搜索」时出现：设置页承诺「关闭只影响文件模式」，
-            ; 这里若照样渲染文件段（还照发 Everything 查询）就与承诺不符
+            ; 这里若照样渲染文件段就与承诺不符
             if FileSearchEnabled {
                 ; 查询范围取满（理由同文件模式分支：limit 会进「命中缩小」的 restrictMap）
                 files := LauncherFileSearch(q, LAUNCHER_FILE_LIST_MAX)
-                try LauncherEverythingQuery(q, LAUNCHER_FILE_LIST_MAX)
                 fileItems := LauncherItemsFromFiles(files)
                 empty := fileItems.Length ? 0
                     : Map("t1", "没有匹配的文件", "t2", "按 ↵ 直接搜索「" q "」，或换个关键词")
@@ -1809,7 +1798,7 @@ LauncherRun(item := 0, asAdmin := false) {
 }
 
 ; 打开文件 / 文件夹：文件夹直接 Run(path)，文件用引号包住交给 ShellExecute
-; ⚠️ isDir 只有内置文件索引 / Everything 给的条目才有（开始菜单应用项没有这个字段），
+; ⚠️ isDir 只有内置文件索引的条目才有（开始菜单应用项没有这个字段），
 ;    直接读会抛「no property named isDir」，故先判 HasProp
 LauncherRunFile(item, verb := "") {
     if (item.HasProp("isDir") && item.isDir)
