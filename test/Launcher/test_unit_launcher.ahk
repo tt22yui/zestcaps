@@ -960,6 +960,25 @@ class LauncherUnitTest {
         Yunit.Assert(LauncherIconBitmaps.Count = 0
             , "关窗（LauncherPaintRelease）后图标缓存应清空，实际 " LauncherIconBitmaps.Count)
     }
+
+    ; ---- 右键菜单：哪些项支持「用管理员打开」----
+    ;   文件夹提权无意义（会另起一个 explorer 进程）、网址由浏览器承接、UWP 走 AppsFolder 激活，
+    ;   这三类在菜单里置灰；.lnk / exe / 手写命令 / 普通文件走 ShellExecute runas。
+    test_右键菜单_管理员启动可用性() {
+        Yunit.Assert(LauncherCanRunAsAdmin(Map("kind", "app", "src", Map("path", "C:\\a.lnk"))), "应用（.lnk）应支持提权")
+        Yunit.Assert(LauncherCanRunAsAdmin(Map("kind", "manual", "src", Map("path", "notepad.exe"))), "手写项应支持提权")
+        Yunit.Assert(LauncherCanRunAsAdmin(Map("kind", "cmd", "src", Map("path", "ipconfig"))), "命令应支持提权")
+        Yunit.Assert(LauncherCanRunAsAdmin(Map("kind", "file", "src", Map("path", "C:\\a.txt"))), "普通文件应支持提权")
+
+        ; 文件夹：isDir 只存在于文件项上（src 是 FileIndex 造的对象字面量）
+        Yunit.Assert(!LauncherCanRunAsAdmin(Map("kind", "file", "src", {path: "C:\\dir", isDir: true}))
+            , "文件夹不应支持提权")
+        Yunit.Assert(!LauncherCanRunAsAdmin(Map("kind", "url", "src", 0)), "网址不应支持提权")
+        Yunit.Assert(!LauncherCanRunAsAdmin(Map("kind", "web", "src", "")), "网页搜索不应支持提权")
+        Yunit.Assert(!LauncherCanRunAsAdmin(Map("kind", "uwp", "src", Map("path", "AUMID"))), "UWP 不应支持提权")
+        ; 空值不能抛异常（右键落在空白处时菜单不该炸）
+        Yunit.Assert(!LauncherCanRunAsAdmin(0), "空项应返回 false")
+    }
 }
 
 ; ---- 运行入口（单跑或由 run_all_tests.ahk 调用）----

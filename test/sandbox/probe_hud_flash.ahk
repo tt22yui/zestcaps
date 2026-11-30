@@ -314,7 +314,7 @@ if !FileExist(repo "\Main.ahk") {
 cfg := repo "\config.ini"
 for item in [["Features", "ScreenshotEnabled", "1"], ["Hotkeys", "Screenshot", "F1"]
     , ["Screenshot", "HintShown", "0"], ["Features", "SplashEnabled", "0"]
-    , ["Features", "AutoUpdateEnabled", "0"], ["Features", "StartupEnabled", "0"]
+    , ["Features", "StartupEnabled", "0"]
     , ["Features", "DesktopShortcutEnabled", "0"], ["Features", "RecycleBinEnabled", "0"]
     , ["Features", "AutoResetEnglishEnabled", "0"], ["Features", "ClipboardListEnabled", "0"]
     , ["Indicator", "IndicatorEnabled", "0"]]

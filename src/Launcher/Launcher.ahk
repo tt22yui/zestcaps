@@ -6,10 +6,11 @@
 ;        A 网址      → 「网页直达」大卡片 + 当前引擎（想搜这个词也随时能搜）
 ;        B 应用无结果 → 当前引擎一行在上、文件结果列表在下（最多 10 条，且受一屏高度约束）
 ;        C 应用有结果 → 应用网格在上、当前引擎一行在下
-;   ③ 执行：↵ 运行/打开/搜索；Ctrl+↵ 文件定位；Alt+1/2 换引擎（并记住上次用的）
+;   ③ 执行：↵ 运行/打开/搜索；Ctrl+↵ 文件定位；Alt+1/2 换引擎（并记住上次用的）；右键 = 项菜单
 ;   引擎只显示当前这一家：另一家收在 Alt+N 键帽里，避免附属功能和应用结果抢同一视觉层
-; 交互：热键开关；输入即过滤；←→↑↓ 二维导航；Esc / 失焦 / 空闲自动关闭
-; 热键由 src\Hotkeys\Hotkeys.ahk 统一注册（默认 Ctrl+Shift+Space，设置窗口可改）
+; 交互：热键开关；输入即过滤；←→↑↓ 二维导航；右键菜单（打开/用管理员打开/打开目录）；
+;       Esc / 失焦 / 空闲自动关闭
+; 热键由 src\Hotkeys\Hotkeys.ahk 统一注册（默认 Alt+空格，设置窗口可改）
 ; 能力：
 ;   - 索引：任务栏固定项 / 桌面 / 快速启动 / 开始菜单的 .lnk（按此优先级去重）
 ;           + config.ini [LauncherApps] 手写项 + AppsFolder 应用（UWP）
@@ -77,6 +78,7 @@ WM_SYSKEYDOWN      := 0x0104
 WM_ACTIVATE        := 0x0006
 WM_MOUSEMOVE       := 0x0200
 WM_LBUTTONDOWN     := 0x0201
+WM_RBUTTONUP       := 0x0205
 WM_MOUSELEAVE      := 0x02A3
 WM_ERASEBKGND      := 0x0014
 VK_BACK            := 0x08
@@ -129,6 +131,9 @@ LauncherEditFg   := 0     ; 输入框文字色（COLORREF）
 LauncherBuilt    := false ; 控件是否已建好（窗口对象存在 ≠ 可以绘制）
 LauncherFileModeFlag := false  ; 空输入按空格进入文件模式（唯一入口，靠它记住状态）
 LauncherFileActive   := false  ; 本次刷新是否处于文件模式
+; 右键菜单打开中：菜单弹出会让窗口失活，若不屏蔽，WM_ACTIVATE 会立刻把启动器关掉
+; （关掉后菜单还停在屏幕上，选完就找不到窗口了）。同时跳过 15s 空闲兜底关闭。
+LauncherMenuOpen     := false
 LauncherFileQuery    := ""     ; 本次文件查询文本
 LauncherActiveEngineId := ""   ; 当前搜索引擎 id（"" = 还没读过偏好；见 LauncherEngineActive）
 LauncherFadeTw   := 0     ; 开窗淡入的补间对象（0 = 没有进行中的淡入；关窗时停表，见 LauncherClose）
@@ -292,6 +297,7 @@ LauncherOpen() {
     OnMessage(WM_CTLCOLOREDIT, LauncherOnCtlColor) ; 输入框底色（父窗口收，按 lParam 过滤）
     OnMessage(WM_MOUSEMOVE, LauncherOnMouseMove)   ; 悬停高亮
     OnMessage(WM_LBUTTONDOWN, LauncherOnMouseDown) ; 点项即执行
+    OnMessage(WM_RBUTTONUP, LauncherOnMouseRightUp) ; 右键项菜单（打开 / 管理员 / 目录）
     OnMessage(WM_MOUSELEAVE, LauncherOnMouseLeave) ; 移出窗口清除悬停
     OnMessage(WM_ERASEBKGND, LauncherOnEraseBkgnd) ; 不再擦背景（自绘整窗，擦了会闪）
     LauncherRefresh()             ; 算内容高度 + 画首帧（窗口此时还没显示）
@@ -376,9 +382,9 @@ LauncherClose() {
     global LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC, LauncherWinH
     global LauncherStatusLeftText, LauncherStatusRightText, LauncherLastQuery, LauncherMaxH
     global LauncherFileModeFlag, LauncherFileActive, LauncherFileQuery, LauncherDpiCtx
-    global LauncherFadeTw
+    global LauncherFadeTw, LauncherMenuOpen
     global WM_KEYDOWN, WM_CHAR, WM_SYSKEYDOWN, WM_ACTIVATE, WM_CTLCOLOREDIT
-    global WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE, WM_ERASEBKGND
+    global WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE, WM_ERASEBKGND, WM_RBUTTONUP
     if !LauncherGui
         return
     SetTimer(LauncherIdleCheck, 0)
@@ -390,6 +396,7 @@ LauncherClose() {
     OnMessage(WM_CTLCOLOREDIT, LauncherOnCtlColor, 0)
     OnMessage(WM_MOUSEMOVE, LauncherOnMouseMove, 0)
     OnMessage(WM_LBUTTONDOWN, LauncherOnMouseDown, 0)
+    OnMessage(WM_RBUTTONUP, LauncherOnMouseRightUp, 0)
     OnMessage(WM_MOUSELEAVE, LauncherOnMouseLeave, 0)
     OnMessage(WM_ERASEBKGND, LauncherOnEraseBkgnd, 0)
     LauncherBuilt := false
@@ -431,6 +438,8 @@ LauncherClose() {
     LauncherFileModeFlag := false
     LauncherFileActive := false
     LauncherFileQuery := ""
+    ; 右键菜单状态一并复位（窗口被强关时菜单已随窗口消失，标记不能留着）
+    LauncherMenuOpen := false
     ; 命中缩小状态一并清掉（FileSearch.ahk 与文件索引总是一起加载，这里仍用 try 兜一层）
     try LauncherFileSearchReset()
     catch as err {
@@ -1657,30 +1666,37 @@ LauncherSourceLabel(kind) {
 ; 注：状态行的像素级截断已交给绘制层（Gdip 的 StringTrimming 省略号，见 Paint.ahk）；
 ; 原来的 LauncherTruncateToPx / LauncherTextWidthPx 依赖「控件字体 + 控件句柄」，自绘后没有控件可量，已删。
 
-LauncherRun() {
-    item := LauncherCurItem()
+; 执行当前/指定项
+; item：要执行的展示项（0 = 取当前选中项）；asAdmin：是否以管理员身份启动（右键菜单第二项）
+LauncherRun(item := 0, asAdmin := false) {
+    if !IsObject(item)
+        item := LauncherCurItem()
     if !IsObject(item)
         return
     kind := item["kind"]
     src := item["src"]
+    ; 提权动词：AHK Run 的 *RunAs 会走 ShellExecute 的 runas，弹 UAC 由系统负责
+    verb := asAdmin ? "*RunAs " : ""
     ; 先关窗再启动：避免新程序被置顶浮窗挡在后面
     LauncherClose()
     succeeded := false
     try {
         if (kind = "url" || kind = "web")
-            Run(item["url"])                                ; 浏览器打开（含引擎搜索）
+            Run(verb item["url"])                           ; 浏览器打开（含引擎搜索）
         else if (kind = "cmd")
-            Run("`"" A_ComSpec "`" /c " item["src"].path)
+            Run(verb "`"" A_ComSpec "`" /c " item["src"].path)
         else if (kind = "file")
-            LauncherRunFile(src)                            ; 文件夹直接打开，文件交给关联程序
+            LauncherRunFile(src, verb)                      ; 文件夹直接打开，文件交给关联程序
         else if (kind = "uwp")
-            LauncherRunUwp(src.path)                        ; shell:AppsFolder\<AppID>
+            LauncherRunUwp(src.path)                        ; shell:AppsFolder\<AppID>（UWP 不支持提权）
         else
-            Run("`"" src.path "`"")                         ; .lnk / 手写命令行 / 网址
+            Run(verb "`"" src.path "`"")                    ; .lnk / 手写命令行 / 网址
         succeeded := true
     } catch as err {
-        DebugLog("启动器: 运行失败 [" item["name"] "] - " err.Message)
-        ToolTip("启动失败：" err.Message)
+        DebugLog("启动器: 运行失败 [" item["name"] "] asAdmin=" (asAdmin ? 1 : 0) " - " err.Message)
+        ; UAC 被取消时系统报的就是这句用户话术，别再叠加一层「启动失败」的惊慌
+        hint := asAdmin ? "未以管理员身份启动：" : "启动失败："
+        ToolTip(hint err.Message)
         SetTimer(() => ToolTip(), -3000)
     }
     ; 使用记录（「常用」）只收「应用」：文件、命令、网页搜索都不算
@@ -1693,31 +1709,47 @@ LauncherRun() {
 ; 打开文件 / 文件夹：文件夹直接 Run(path)，文件用引号包住交给 ShellExecute
 ; ⚠️ isDir 只有内置文件索引 / Everything 给的条目才有（开始菜单应用项没有这个字段），
 ;    直接读会抛「no property named isDir」，故先判 HasProp
-LauncherRunFile(item) {
+LauncherRunFile(item, verb := "") {
     if (item.HasProp("isDir") && item.isDir)
-        Run(item.path)
+        Run(verb item.path)
     else
-        Run("`"" item.path "`"")
+        Run(verb "`"" item.path "`"")
 }
 
-; Ctrl+Enter：文件在资源管理器里定位；应用打开所在位置；网页类退化为普通打开
-LauncherReveal() {
-    item := LauncherCurItem()
+; 项菜单是否支持「用管理员打开」：文件夹 / 网址 / UWP 都不成立
+;   文件夹提权等于再起一个 explorer 进程，语义上不是用户要的「以管理员身份打开这个目录」；
+;   网址由浏览器承接，提权没有意义；UWP 走 AppsFolder 激活，不接受 runas。
+; 其余（.lnk / exe / 手写命令 / 普通文件）走 ShellExecute 的 runas，由系统弹 UAC。
+LauncherCanRunAsAdmin(item) {
+    if !IsObject(item)
+        return false
+    kind := item["kind"]
+    if (kind = "url" || kind = "web" || kind = "uwp")
+        return false
+    ; 文件夹判定看原始条目（src 是 FileIndex 造的对象字面量，isDir 在它身上；
+    ; 展示项是 Map，isDir 只是键，HasProp 读不到，别在展示项上判）
+    src := item["src"]
+    if (kind = "file" && IsObject(src) && src.HasProp("isDir") && src.isDir)
+        return false
+    return true
+}
+
+; Ctrl+Enter / 右键「打开目录」：文件在资源管理器里定位；应用打开所在文件夹
+; 网页类 / UWP 退化为普通打开（没有可定位的路径）
+LauncherReveal(item := 0) {
+    if !IsObject(item)
+        item := LauncherCurItem()
     if !IsObject(item) {
         LauncherRun()
         return
     }
     kind := item["kind"]
-    if (kind = "url" || kind = "web") {
-        LauncherRun()
+    if (kind = "url" || kind = "web" || kind = "uwp") {
+        LauncherRun(item)
         return
     }
     src := item["src"]
     path := src.path
-    if (kind = "uwp") {
-        LauncherRun()
-        return
-    }
     LauncherClose()
     try {
         if IsObject(src) && src.HasProp("isDir") && src.isDir
@@ -1729,6 +1761,59 @@ LauncherReveal() {
         ToolTip("定位失败：" err.Message)
         SetTimer(() => ToolTip(), -3000)
     }
+}
+
+; ------------------------------------------------------------------
+; 右键菜单：打开 / 用管理员打开 / 打开目录
+; 用原生 Menu：键盘可达、跟随系统主题与 DPI，不需要自绘一套菜单控件。
+; ⚠️ 菜单弹出期间窗口会失活，LauncherMenuOpen 用来屏蔽「失焦即关」与空闲关闭；
+;    选择结果先记进 choice，等 Show() 返回、标记复位之后再执行 ——
+;    菜单回调执行时机早于 Show 返回，若在回调里直接关窗，回到这里就摸到已销毁的 Gui。
+; ------------------------------------------------------------------
+LauncherContextMenu(item) {
+    global LauncherMenuOpen, LauncherGui, LauncherEdit
+    if !IsObject(item)
+        return
+    canAdmin := LauncherCanRunAsAdmin(item)
+    ; 网址 / 网页搜索 / UWP 没有可定位的路径：「打开目录」同样置灰（置灰而不是点了没反应）
+    kind := item["kind"]
+    canReveal := !(kind = "url" || kind = "web" || kind = "uwp")
+    choice := ""
+
+    m := Menu()
+    m.Add("打开", (*) => (choice := "open"))
+    m.Add("用管理员打开", (*) => (choice := "admin"))
+    if !canAdmin
+        m.Disable("用管理员打开")
+    m.Add()
+    m.Add("打开目录", (*) => (choice := "reveal"))
+    if !canReveal
+        m.Disable("打开目录")
+    ; 菜单项默认（加粗）落在最常用的「打开」上
+    try m.Default := "打开"
+
+    LauncherMenuOpen := true
+    try m.Show()
+    finally LauncherMenuOpen := false
+
+    ; 窗口可能在菜单打开期间被别的路径关掉（例如热键再按一次），此时什么都不做
+    if !LauncherGui
+        return
+    if (choice = "") {
+        ; 取消：把焦点还给输入框，别让用户以为窗口废了
+        try {
+            WinActivate("ahk_id " LauncherGui.Hwnd)
+            LauncherEdit.Focus()
+        }
+        LauncherIdleTouch()
+        return
+    }
+    if (choice = "open")
+        LauncherRun(item)
+    else if (choice = "admin")
+        LauncherRun(item, true)
+    else if (choice = "reveal")
+        LauncherReveal(item)
 }
 
 ; 启动 UWP / 应用商店应用：先走 shell:AppsFolder（实测可用），失败再让 explorer 转一手。
@@ -1868,10 +1953,11 @@ LauncherExitFileMode() {
 
 ; 失焦即关：用顶层窗口的 WM_ACTIVATE(WA_INACTIVE)，与「焦点落在哪个子控件」无关
 LauncherOnActivate(wParam, lParam, msg, hwnd) {
-    global LauncherGui
+    global LauncherGui, LauncherMenuOpen
     if !LauncherGui || hwnd != LauncherGui.Hwnd
         return ""
-    if wParam = 0
+    ; 右键菜单弹出会让本窗口失活：此时不能关，否则菜单还挂在屏幕上、窗口已经没了
+    if (wParam = 0 && !LauncherMenuOpen)
         LauncherClose()
     return ""
 }
@@ -1919,6 +2005,31 @@ LauncherOnMouseDown(wParam, lParam, msg, hwnd) {
     LauncherView["selR"] := LauncherSelRow
     LauncherView["selC"] := LauncherSelCol
     LauncherRun()                    ; 点哪项就执行哪项
+    return 1
+}
+
+; 右键项：先把命中行选中，再弹「打开 / 用管理员打开 / 打开目录」
+; 只处理落在具体项上的右键；标题与留白区放行默认行为（不弹菜单）
+LauncherOnMouseRightUp(wParam, lParam, msg, hwnd) {
+    global LauncherGui, LauncherView, LauncherSelRow, LauncherSelCol
+    if !LauncherGui || hwnd != LauncherGui.Hwnd
+        return ""
+    LauncherIdleTouch()
+    if !LauncherView.Count
+        return ""
+    LauncherMouseHit(lParam, &hit)
+    if !IsObject(hit)
+        return ""
+    ; 右键也要把选中态落到该项上：菜单里选「打开目录」时用的是当前项
+    LauncherSelRow := hit["gi"]
+    LauncherSelCol := hit["c"]
+    LauncherView["selR"] := LauncherSelRow
+    LauncherView["selC"] := LauncherSelCol
+    LauncherPaintFrame()
+    item := LauncherCurItem()
+    if !IsObject(item)
+        return ""
+    LauncherContextMenu(item)
     return 1
 }
 
@@ -1984,8 +2095,11 @@ LauncherIdleTouch() {
 }
 
 LauncherIdleCheck() {
-    global LauncherGui, LauncherIdle, LAUNCHER_IDLE_MS
+    global LauncherGui, LauncherIdle, LAUNCHER_IDLE_MS, LauncherMenuOpen
     if !LauncherGui
+        return
+    ; 菜单打开期间不按空闲计时关窗（用户正在菜单里挑动作）
+    if LauncherMenuOpen
         return
     if A_TickCount - LauncherIdle >= LAUNCHER_IDLE_MS
         LauncherClose()

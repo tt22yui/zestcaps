@@ -118,10 +118,11 @@ StartupEnabled          := IniReadText(CONFIG_FILE, "Features", "StartupEnabled"
 DesktopShortcutEnabled  := IniReadText(CONFIG_FILE, "Features", "DesktopShortcutEnabled", 0) = "1"          ; 桌面快捷方式：1=创建 0=不创建（默认关）
 SplashEnabled           := IniReadText(CONFIG_FILE, "Features", "SplashEnabled", 0) = "1"                 ; 启动闪屏动画：1=开 0=关（默认关）
 RecycleBinEnabled       := IniReadText(CONFIG_FILE, "Features", "RecycleBinEnabled", 0) = "1"             ; 定时清空回收站：1=开 0=关（默认关）
-AutoUpdateEnabled       := IniReadText(CONFIG_FILE, "Features", "AutoUpdateEnabled", 0) = "1"             ; 自动检查更新：1=开 0=关（默认关，仅编译版生效）
+; 自动检查更新不再是开关：编译版恒定在启动后检查一次，发现新版本只点托盘红点（见 Updater.ahk）。
+; 旧配置里的 [Features] AutoUpdateEnabled 在文件末尾统一清理，不再读取。
 AutoResetEnglishEnabled := IniReadText(CONFIG_FILE, "Features", "AutoResetEnglishEnabled", 0) = "1"          ; 空闲自动复位到英文：1=开 0=关（默认关，依赖输入状态指示器）
 ClipboardListEnabled    := IniReadText(CONFIG_FILE, "Features", "ClipboardListEnabled", 0) = "1"            ; 剪贴板列表（默认 Ctrl+Shift+V，热键可配置）：1=开 0=关（默认关）
-LauncherEnabled         := IniReadText(CONFIG_FILE, "Features", "LauncherEnabled", 1) = "1"                ; 应用启动器（默认 Ctrl+Shift+Space，热键可配置）：1=开 0=关（默认开，保持既有行为）
+LauncherEnabled         := IniReadText(CONFIG_FILE, "Features", "LauncherEnabled", 1) = "1"                ; 应用启动器（默认 Alt+空格，热键可配置）：1=开 0=关（默认开，保持既有行为）
 FileSearchEnabled       := IniReadText(CONFIG_FILE, "Features", "FileSearchEnabled", 1) = "1"              ; 启动器内的文件搜索（空输入按空格进入）：1=开 0=关（默认开；关闭后不影响启动器本身）
 ; ==================================================================
 ; 文件搜索参数（启动器内文件模式；内置常量，不再开放成 ini 配置项）
@@ -526,7 +527,6 @@ if !FileExist(CONFIG_FILE) {
         IniWrite 0, CONFIG_FILE, "Features", "DesktopShortcutEnabled"
         IniWrite 0, CONFIG_FILE, "Features", "SplashEnabled"
         IniWrite 0, CONFIG_FILE, "Features", "RecycleBinEnabled"
-        IniWrite 0, CONFIG_FILE, "Features", "AutoUpdateEnabled"
         IniWrite 0, CONFIG_FILE, "Features", "AutoResetEnglishEnabled"
         IniWrite 0, CONFIG_FILE, "Features", "ClipboardListEnabled"
         ; 启动器是唯一「默认开启」的额外功能（既有行为：装上就能用），故这里写 1
@@ -553,4 +553,7 @@ for legacyFileSearchKey in ["Folders", "Depth", "MaxEntries", "RefreshMinutes", 
     if IniReadText(CONFIG_FILE, "FileSearch", legacyFileSearchKey, "`0") != "`0"
         try IniDelete CONFIG_FILE, "FileSearch", legacyFileSearchKey
 }
+; 自动更新开关已取消（编译版恒定启动检查，只走托盘红点）：旧键留着会让人误以为关了就不检查
+if IniReadText(CONFIG_FILE, "Features", "AutoUpdateEnabled", "`0") != "`0"
+    try IniDelete CONFIG_FILE, "Features", "AutoUpdateEnabled"
 ; ==================================================================

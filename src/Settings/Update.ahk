@@ -51,6 +51,9 @@ HandleUpdateDone(btnUpdate, updProg, updStatus, result, pulse) {
         return
     }
     if !result["needUpdate"] {
+        ; 已是最新：之前登记的待下载更新（可能已被撤销发布）一并清掉，
+        ; 否则按钮会一直停在「下载并更新 vX」，托盘红点也不会灭
+        ClearPendingUpdate()
         btnUpdate.Enabled := true
         RefreshUpdateButton(btnUpdate)
         updStatus.Text := "已是最新版本 v" APP_VERSION

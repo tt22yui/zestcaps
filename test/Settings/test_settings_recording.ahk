@@ -37,6 +37,8 @@ Watchdog() {
             WinClose("设置 - " MENU_TITLE)
         FileAppend "TIMEOUT 看门狗触发`n", resultFile
         try FileAppend "TIMEOUT 看门狗触发`n", "*"
+        ; 沙箱内 A_Temp 带不出来：回传一份到映射目录，超时才能定位
+        try FileCopy resultFile, "C://out//_tmp_settings_recording.txt", 1
     }
     ExitApp 1
 }
@@ -58,6 +60,19 @@ TestHotkeyHandler(*) {
     global hitCount
     hitCount += 1
 }
+
+; 未捕获异常落盘 + 回传 + 退出：避免运行时错误对话框把用例挂成 TIMEOUT
+SettingsRecFail(Thrown, Mode) {
+    global resultFile
+    srMsg := Thrown is Error
+        ? Thrown.Message " | what=" Thrown.What " | file=" Thrown.File " | line=" Thrown.Line
+        : String(Thrown)
+    try FileAppend "RUNTIME_ERROR[" Mode "] " srMsg "`n", resultFile
+    try FileAppend "RUNTIME_ERROR[" Mode "] " srMsg "`n", "*"
+    try FileCopy resultFile, "C://out//_tmp_settings_recording.txt", 1
+    ExitApp 1
+}
+OnError(SettingsRecFail)
 
 Hotkey("^+F12", TestHotkeyHandler, "On")
 

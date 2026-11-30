@@ -1,19 +1,37 @@
 ; ==================================================================
-; 托盘菜单初始化 —— 精简为「设置 / 重启 / 退出」三个入口；
+; 托盘菜单初始化 —— 「设置 / 重启 / 退出」三个常驻入口；
+; 有新版本时在最上面多插一条「有新版本 vX — 点击更新」（见 TrayBadge.ahk）
 ; 托盘图标左键单击打开启动器（与热键同一入口；启动器功能关闭时退回设置窗口），右键仍弹菜单
 ; 各功能开关已统一收进设置界面（Settings.ahk）
 ; ==================================================================
 
+#Include "TrayBadge.ahk"   ; 红点图标合成 + 悬停提示 + 「有新版本」菜单入口
+                         ; 加载前提：Main.ahk 里本文件排在 Config / Settings / Updater 之后
+                         ;（InitTrayMenu 会读待下载状态、并为红点注册 Updater 的回调）
+
 InitTrayMenu() {
     global APP_VERSION, MENU_TITLE, MENU_SETTINGS, MENU_RESTART, MENU_EXIT
     ; 托盘图标悬停提示（多行）：产品简介（一句定位）
-    A_IconTip := "ZestCaps v" APP_VERSION "`n输入法切换 · 截图标注 · 效率工具"
-    ; 删除AHK自带的全部默认菜单项
+    tip := "ZestCaps v" APP_VERSION "`n输入法切换 · 截图标注 · 效率工具"
+    A_IconTip := tip
+    ; 红点模块记下原始提示（关红点时还原），并清掉上次会话的临时图
+    TrayBadgeInit(tip)
+    ; 删除AHK自带的全部默认菜单项（本函数会被 TrayMenuRebuild 重复调用）
     A_TrayMenu.Delete()
     ; 顶部标题（禁用态，不可点击）
     A_TrayMenu.Add(MENU_TITLE, (*) => 0)
     A_TrayMenu.Disable(MENU_TITLE)
     A_TrayMenu.Add()
+    ; 有新版本：一条直达「设置 → 更新」的入口（比让用户自己找更省一步）
+    ; 用 try 兜一层：本文件在 Main.ahk 里排在 Updater 之后，但单测/include 少带 Updater 时
+    ; 裸调未定义函数会抛运行时错误、把调用方（加载测试）挂成超时；这里退化为「无更新」即可
+    hasPending := false
+    try hasPending := HasPendingUpdate()
+    if hasPending {
+        ver := PendingUpdateField("version")
+        A_TrayMenu.Add("有新版本 v" ver " — 点击更新", (*) => OpenSettingsPage("更新"))
+        A_TrayMenu.Add()
+    }
     ; 设置窗口入口（lambda 写法，避免函数体内裸函数名被解析为未赋值局部变量）
     A_TrayMenu.Add(MENU_SETTINGS, (*) => OpenSettings())
     ; 重启（先隐藏托盘图标避免 Reload 后幻影图标残留，见 Settings.ahk RestartScript）
@@ -23,6 +41,14 @@ InitTrayMenu() {
     ; AHK v2 的 Menu 对象没有 OnEvent 方法，托盘点击需用 OnMessage(0x404) 监听内部托盘消息：
     ; 回调 lParam 为鼠标消息，WM_LBUTTONUP(0x202) 时处理并返回非零阻止默认菜单，其余放行
     OnMessage(0x404, TrayIconMsg)
+    ; 挂上「待下载状态变化 → 更新红点」的回调。Updater 不反向依赖托盘模块，
+    ; 由这里单向注册（单跑 TrayMenu 的加载测试没带 Updater 时只跳过，不影响菜单构建）
+    try RegisterUpdaterBadgeHook(TrayBadgeSetAvailable)
+}
+
+; 重建托盘菜单（红点状态变化时调用：菜单里那条「有新版本」入口要跟着出现/消失）
+TrayMenuRebuild() {
+    InitTrayMenu()
 }
 
 ; 托盘图标消息回调（wParam=图标ID，lParam=鼠标消息，msg=0x404，hwnd=脚本主窗口）

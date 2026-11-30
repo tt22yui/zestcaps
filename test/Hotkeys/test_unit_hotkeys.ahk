@@ -30,6 +30,17 @@ class HotkeysUnitTest {
         Yunit.Assert(LauncherKey != ScreenshotKey, "三功能热键不应相同（启动器/截图）")
     }
 
+    test_默认启动器热键为Alt空格() {
+        ; 0.6.0 起启动器默认改为 Alt+空格（AHK 原生串 !Space）
+        Yunit.Assert(LAUNCHER_KEY_DEFAULT = "!Space", "默认值应为 !Space，实际: [" LAUNCHER_KEY_DEFAULT "]")
+        Yunit.Assert(IsValidHotkey(LAUNCHER_KEY_DEFAULT), "新的默认值应通过热键语法校验")
+        ; 旧默认值用于迁移判定，必须与历史值一致，否则老用户的 ^+Space 不会被改写
+        Yunit.Assert(LAUNCHER_KEY_DEFAULT_LEGACY = "^+Space", "旧默认值应为 ^+Space，实际: [" LAUNCHER_KEY_DEFAULT_LEGACY "]")
+        Yunit.Assert(HotkeyLabel("!Space") = "Alt + Space", "Alt+空格的可读写法应为 Alt + Space，实际: [" HotkeyLabel("!Space") "]")
+        ; 录制规则：带 Ctrl/Alt/Win 的组合允许作为全局热键
+        Yunit.Assert(HotkeyCaptureAllowed("!Space"), "Alt+空格应允许被录制为全局热键")
+    }
+
     test_IsValidHotkey合法键() {
         ; ^CapsLock 带修饰键，与裸 CapsLock 固定热键不冲突，属合法；
         ; < > 为左右侧修饰前缀（如 <^v 左Ctrl、>!a 右Alt、<^>! 即 AltGr），亦属合法

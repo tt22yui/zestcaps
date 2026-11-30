@@ -68,6 +68,17 @@ class SettingsUnitTest {
         Yunit.Assert(ValidateRecycleBin("0", "09:00") != "", "保留天数至少为 1")
     }
 
+    test_页名与页码对应() {
+        ; 「更新」页 0.6.0 从「关于」里独立出来，排在启动器之后、关于之前；
+        ; 托盘「有新版本」入口靠页名直达，映射错了会跳到别的页
+        Yunit.Assert(SettingsPageIndexByName("通用") = 1, "通用应为第 1 页")
+        Yunit.Assert(SettingsPageIndexByName("更新") = 7, "更新应为第 7 页，实际: " SettingsPageIndexByName("更新"))
+        Yunit.Assert(SettingsPageIndexByName("关于") = 8, "关于应为第 8 页（更新页插在它前面）")
+        Yunit.Assert(SETTINGS_PAGE_NAMES.Length = 8, "导航应有 8 页，实际: " SETTINGS_PAGE_NAMES.Length)
+        ; 不存在的页名回退第 1 页（不抛错）
+        Yunit.Assert(SettingsPageIndexByName("不存在的页") = 1, "未知页名应回退第 1 页")
+    }
+
     test_整数配置读取() {
         ; 回归：IniReadInt 曾用 IsNumber 判断 ini 中的数字字符串 → 真实环境恒假 → 静默回退默认值
         f := A_Temp "\_tmp_unit_settings_ini.txt"

@@ -94,13 +94,13 @@ macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大�
 
 ### 9. GitHub 自动更新（仅编译版）
 
-- 设置「关于」页提供「检查更新」按钮与「启动时自动检查更新」开关，点击后异步查询 GitHub 最新 Release
+- 设置窗口独立「更新」页提供「检查更新 / 下载并更新」按钮，点击后异步查询 GitHub 最新 Release
 - 语义化版本比对 + SHA256 校验，确认后下载并延迟自动替换、重启
-- 启动时静默检查（开关开启且为编译版）：已最新或检查失败都不打扰，发现新版本才弹窗询问是否立即更新
+- 启动时静默检查（编译版恒定执行、无开关）：失败或已最新都不打扰；发现新版本只给**托盘图标加红点**
+  （悬停提示带版本号、右键菜单顶部多一条「有新版本 vX — 点击更新」），**不弹窗**
 - 下载/校验/替换的失败原因会直接显示在设置窗口（并写调试日志），不会「点完没反应」
 - 基于运行文件的真实路径自我替换，exe 改名也能正常更新
 - 仅编译为 exe 后生效；源码运行会提示不可用
-- 默认关闭
 
 ### 10. 空闲自动复位到英文
 
@@ -108,9 +108,9 @@ macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大�
 - 复位时闪一下输入状态指示器反馈；仅在「键盘」空闲时触发（鼠标移动不算输入），同一段空闲只复位一次
 - 默认关闭
 
-### 11. 应用启动器（Ctrl+Shift+Space，可在设置里关闭）
+### 11. 应用启动器（Alt+空格，可在设置里关闭）
 
-- 按 `Ctrl+Shift+Space` 弹出**横版浮窗**：搜索框 + 分段内容（应用网格 / 文件列表 / 网页搜索卡片）+ 状态栏；
+- 按 `Alt+空格` 弹出**横版浮窗**：搜索框 + 分段内容（应用网格 / 文件列表 / 网页搜索卡片）+ 状态栏；
   窗口宽固定、高度随结果多少变化
 - **三步流程**：① 解析关键字 → ② 分流 → ③ 执行
   - **网址直达**：输入 `github.com`、`https://…`、`localhost:3000` 或本地路径（`D:\xxx`），
@@ -123,6 +123,8 @@ macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大�
 - 选择与执行：`← → ↑ ↓` 二维导航（可跨段）、`Enter` 运行 / 打开 / 搜索、
   `Ctrl+Enter` 在资源管理器里定位文件（应用则打开所在位置）、`Esc` 关闭；
   以 `>` 开头直接执行命令
+- **右键项菜单**：`打开` / `用管理员打开`（.lnk、exe、普通文件可用；文件夹、网址、UWP 置灰）/
+  `打开目录`（文件在资源管理器中定位选中，应用打开所在文件夹）
 - 输入名称即可模糊匹配**四处快捷方式**：任务栏固定项、桌面（用户 + 公共）、快速启动栏、开始菜单，
   外加 `[LauncherApps]` 手写项与应用商店（UWP）应用（「终端」「计算器」「设置」这类也搜得到）；
   词首字母也能命中（如 `vsc`）。同名快捷方式只保留一条，优先级 **任务栏 > 桌面 > 快速启动 > 开始菜单**——
@@ -240,7 +242,7 @@ src\
 │   └── Hotkeys.ahk     可配置快捷键（读取/注册/校验，存 [Hotkeys] 段）
 ├── Settings\
 │   ├── Settings.ahk    设置窗口入口（include 下列子模块；含重启/关闭小工具）
-│   ├── Window.ahk      窗口骨架（左侧导航 + 七个页面）与各页控件构建
+│   ├── Window.ahk      窗口骨架（左侧导航 + 八个页面）与各页控件构建
 │   ├── HotkeyBox.ahk   热键录制框（点击录制 / Esc 取消 / 录制期间挂起自身热键）
 │   ├── Save.ahk        保存配置、参数校验、时刻/秒数解析
 │   └── Update.ahk      「检查更新 / 下载并更新」按钮交互
@@ -304,12 +306,12 @@ test\                    测试：Yunit 单测 / GUI 回归 / 加载冒烟 / 沙
 - `config.ini`：功能开关与可配置快捷键
   - 功能开关初始状态，设置窗口保存时自动写回（注意分段：`IndicatorEnabled` 在 `[Indicator]` 段，其余开关在 `[Features]` 段，回收站与剪贴板参数各有独立段）：
     - `[Indicator]` 段：`IndicatorEnabled`
-    - `[Features]` 段：`ClipboardListEnabled`、`ScreenshotEnabled`、`SplashEnabled`、`StartupEnabled`、`DesktopShortcutEnabled`、`RecycleBinEnabled`、`AutoUpdateEnabled`、`AutoResetEnglishEnabled`、`LauncherEnabled`（应用启动器，**默认 1**，关闭后不注册热键）、`FileSearchEnabled`（启动器内的文件搜索，**默认 1**，只影响 `'` 前缀）
+    - `[Features]` 段：`ClipboardListEnabled`、`ScreenshotEnabled`、`SplashEnabled`、`StartupEnabled`、`DesktopShortcutEnabled`、`RecycleBinEnabled`、`AutoResetEnglishEnabled`、`LauncherEnabled`（应用启动器，**默认 1**，关闭后不注册热键）、`FileSearchEnabled`（启动器内的文件搜索，**默认 1**，只影响 `'` 前缀）
     - `[LauncherApps]` 段：手写启动项，一行一个 `名称=目标`（目标可填程序路径、整条命令行或网址；`;` / `#` 开头的行视为注释）
     - `[Clipboard]` 段：`Limit`（剪贴板历史条数上限，10-500，只限制普通历史）、`KeepDays`（保留时间，`0` = 不限，只清理普通历史）
     - `[RecycleBin]` 段：`KeepDays`（保留天数）、`Time`（每日执行时刻 `HH:mm`）
     - `[AutoReset]` 段：`IdleSeconds`（空闲复位秒数，仅接受 10/30/60 分钟档位即 600/1800/3600，非档位取值归一到最接近的档位）
-  - 可配置快捷键（`[Hotkeys]` 段：`ClipList`、`Screenshot`、`Launcher`，存 AHK 原生格式如 `^v`、`F1`、`^+Space`）：
+  - 可配置快捷键（`[Hotkeys]` 段：`ClipList`、`Screenshot`、`Launcher`，存 AHK 原生格式如 `^v`、`F1`、`!Space`）：
     在对应功能页（剪贴板 / 截图 / 启动器）点击键位后按下组合键即可录制（Esc 取消、退格清除、可恢复默认），保存后重启生效
 - `src\Config\Config.ahk`：其余参数硬编码
   - 菜单文字（`MENU_TITLE`、`MENU_SETTINGS`、`MENU_RESTART`、`MENU_EXIT`）

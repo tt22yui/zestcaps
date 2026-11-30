@@ -3,7 +3,7 @@
 ; 由 Settings.ahk #Include。OpenSettings 负责窗口/左侧导航/底部按钮，
 ; 各页控件由 _SettingsBuild<页> 构建器加入，控件引用收集到 c（供保存按钮回调）。
 ;
-; 为什么从 Tab3 页签改成左侧竖排导航：7 个页签在 390px 宽下已经要压到 8pt 才塞得下，
+; 为什么从 Tab3 页签改成左侧竖排导航：页签在 390px 宽下已经要压到 8pt 才塞得下，
 ; 竖排导航一行一个，页数增长只是往下排，不会挤。
 ; 快捷键**跟着功能走**：每个功能页里「开关 + 快捷键」成对出现，不再单开一页——
 ; 用户改某个功能的键时不用先想「它在哪一页」。跨页冲突由 _HotkeyConflict 统一判定。
@@ -14,7 +14,7 @@
 ; SettingsPage 包装对象在 Add 时统一右移 SETTINGS_PAGE_DX，避免逐行改坐标。
 ; ==================================================================
 
-SETTINGS_PAGE_NAMES := ["通用", "指示器", "剪贴板", "截图", "回收站", "启动器", "关于"]
+SETTINGS_PAGE_NAMES := ["通用", "指示器", "剪贴板", "截图", "回收站", "启动器", "更新", "关于"]
 SETTINGS_PAGE_DX := 118        ; 页内坐标整体右移量（留出左侧 120px 导航栏）
 global SETTINGS_CTRLS := ""    ; 最近一次打开窗口的控件集合（供 GUI 回归测试直接操作，正式流程不读）
 
@@ -62,8 +62,24 @@ _SettingsShowPage(c, index) {
     c.nav.Value := index
 }
 
+; 按页名取页码（找不到回退第 1 页）：供「有新版本」等入口直达指定页
+SettingsPageIndexByName(name) {
+    global SETTINGS_PAGE_NAMES
+    for i, n in SETTINGS_PAGE_NAMES
+        if (n = name)
+            return i
+    return 1
+}
+
+; 按页名打开设置（托盘「有新版本」入口用）
+OpenSettingsPage(name) {
+    OpenSettings(SettingsPageIndexByName(name))
+}
+
 ; 打开设置窗口（托盘菜单调用；窗口已存在时仅前置显示）
-OpenSettings() {
+; page：要直接打开的页码（1 起，对应 SETTINGS_PAGE_NAMES）；0 = 用上次/第一页。
+;   供托盘「有新版本」入口直达「更新」页（OpenSettingsPage），其余调用点不传即可。
+OpenSettings(page := 0) {
     global MENU_TITLE
     global APP_VERSION
     global SETTINGS_PAGE_NAMES, SETTINGS_PAGE_DX
@@ -72,6 +88,9 @@ OpenSettings() {
     ; 窗口已打开时前置显示，避免重复创建
     if WinExist("设置 - " MENU_TITLE) {
         WinActivate("设置 - " MENU_TITLE)
+        ; 已开着时也要能响应「跳到某一页」（例如从托盘红点点进来）
+        if (page >= 1 && IsObject(SETTINGS_CTRLS) && page <= SETTINGS_CTRLS.pages.Length)
+            _SettingsShowPage(SETTINGS_CTRLS, page)
         return
     }
 
@@ -91,10 +110,12 @@ OpenSettings() {
     ctrls.pages := []
     for build in [_SettingsBuildGeneral, _SettingsBuildIndicator, _SettingsBuildClipboard
         , _SettingsBuildScreenshot, _SettingsBuildRecycleBin, _SettingsBuildLauncher
-        , _SettingsBuildAbout] {
-        page := SettingsPage(settingsGui, SETTINGS_PAGE_DX)
-        ctrls.pages.Push(page)
-        build.Call(page, ctrls)
+        , _SettingsBuildUpdate, _SettingsBuildAbout] {
+        ; ⚠️ 循环变量别叫 page：AHK v2 的 for 变量会泄漏到函数作用域，会把上面同名参数 page 覆盖掉
+        ;（症状：打开设置窗口直接抛 "Expected a Number but got a SettingsPage."，窗口根本出不来）
+        pg := SettingsPage(settingsGui, SETTINGS_PAGE_DX)
+        ctrls.pages.Push(pg)
+        build.Call(pg, ctrls)
     }
 
     ; ---- 底部按钮（不属于任何页，始终可见）----
@@ -104,7 +125,7 @@ OpenSettings() {
     btnCancel.OnEvent("Click", (*) => CloseSettings(settingsGui))
 
     settingsGui.Show("w500 h300")
-    _SettingsShowPage(ctrls, 1)
+    _SettingsShowPage(ctrls, (page >= 1 && page <= ctrls.pages.Length) ? page : 1)
     SETTINGS_CTRLS := ctrls
     ; 沉浸式深色标题栏（Win11）：对齐应用暗色品牌，让窗口标题栏与暗色图标/工具栏同源；
     ; DWM 属性(20=DWMWA_USE_IMMERSIVE_DARK_MODE)在 Win10 或显卡不支持时静默失效，try 兜底不弹错
@@ -306,34 +327,52 @@ _SettingsBuildRecycleBin(gui, c) {
     c.editTimeMin.Text  := Format("{:02}", c.uddTimeMin.Value)
 }
 
-; ---- 关于页：版本信息 + 自动更新（精简文字，沿用 x28/x44 对齐网格）----
-_SettingsBuildAbout(gui, c) {
-    global APP_VERSION, AutoUpdateEnabled
-    ; 版本信息分组（一行精简）
-    gui.Add("GroupBox", "x28 y40 w332 h64", "版本信息")
-    gui.Add("Text", "x44 y62 w44 h20", "版本")
-    gui.Add("Text", "x88 y62 w240 h20", "v" APP_VERSION "（AutoHotkey v2 · AGPL-3.0）")
-    ; 自动更新分组：开关 + 下载/检查按钮（点击即反馈：不确定进度条脉冲 + 状态文本，不依赖 TrayTip）
-    gui.Add("GroupBox", "x28 y128 w332 h116", "自动更新")
-    c.cbAutoUpdate := gui.Add("CheckBox", "x44 y146 w220 h22", "启动时自动检查更新")
-    c.cbAutoUpdate.Value := AutoUpdateEnabled
-    if !A_IsCompiled
-        c.cbAutoUpdate.Enabled := false              ; 源码运行不支持自动更新，禁用避免误导
+; ---- 更新页：版本状态 + 下载/检查（0.6.0 起从「关于」独立出来）----
+; 布局：上「版本与状态」（当前版本 / 状态行 / 主按钮 / 进度条），下「自动检查」（不可关，只说明）
+; 为什么把复选框换成一行说明：自动检查已改成恒定执行，红点负责通知；
+;   留一个关不掉的开关只会制造「我关了它为什么还检查」的困惑。
+_SettingsBuildUpdate(gui, c) {
+    global APP_VERSION
+    gui.Add("GroupBox", "x28 y40 w332 h116", "版本与状态")
+    gui.Add("Text", "x44 y58 w64 h18", "当前版本")
+    gui.Add("Text", "x110 y58 w220 h18", "v" APP_VERSION)
+    ; 状态行初始文案：有待下载更新时直接给出结论，否则提示可以手动检查
+    status := A_IsCompiled ? "点击「检查更新」查看 GitHub 是否发布新版本" : "自动更新仅编译版可用（源码运行不检查网络）"
+    if A_IsCompiled && HasPendingUpdate()
+        status := "发现新版本 v" PendingUpdateField("version") "，点按钮即可下载"
+    c.updStatus := gui.Add("Text", "x44 y82 w300 h18", status)
     ; 按钮宽度按最长的「下载并更新 vX.Y.Z」留足，避免中文标签被截断
-    c.btnUpdate := gui.Add("Button", "x44 y176 w150 h26", "检查更新")
-    gui.Add("Text", "x202 y182 w150 h18", "自动从 GitHub 更新")
-    c.updProg := gui.Add("Progress", "x44 y208 w300 h8", 0)
+    c.btnUpdate := gui.Add("Button", "x44 y106 w170 h26", "检查更新")
+    c.updProg := gui.Add("Progress", "x44 y140 w300 h8", 0)
     c.updProg.Visible := false                       ; 默认隐藏，点击后才显示脉冲
     ; 登记为「按状态显隐」：_SettingsShowPage 切页时会把页内控件全部置可见，
-    ; 不登记的话每次进关于页都会多出一条空的 300×8 进度条
+    ; 不登记的话每次进更新页都会多出一条空的 300×8 进度条
     gui.Hidden.Push(c.updProg)
-    c.updStatus := gui.Add("Text", "x44 y222 w300 h20", (A_IsCompiled ? "点击「检查更新」查看 GitHub 是否发布新版本" : "自动更新仅编译版可用（源码运行不检查网络）"))
+
+    gui.Add("GroupBox", "x28 y166 w332 h86", "自动检查")
+    ; 拆成三行短句：原生 Text 不自动换行，长了会被裁掉（不是省略号，是直接看不见后半句）
+    gui.Add("Text", "x44 y182 w300 h18", "启动时自动检查（仅编译版）。")
+    gui.Add("Text", "x44 y202 w300 h18", "发现新版本只给托盘图标加红点，不弹窗。")
+    gui.Add("Text", "x44 y222 w300 h18", "更新完成后自动替换并重启。")
+
     c.btnUpdate.OnEvent("Click", (*) => HandleUpdateClick(c.btnUpdate, c.updProg, c.updStatus))
     ; 已有待下载更新时（例如启动检查刚发现新版本）直接显示下载入口，不用再点一次检查
     RefreshUpdateButton(c.btnUpdate)
-    if A_IsCompiled && HasPendingUpdate()
-        c.updStatus.Text := "发现新版本 v" PendingUpdateField("version") "，点按钮即可下载"
     c.updProg.Visible := false                       ; 建页时的脉冲占位恢复隐藏
+}
+
+; ---- 关于页：只剩版本与许可（自动更新整块已搬到「更新」页）----
+_SettingsBuildAbout(gui, c) {
+    global APP_VERSION
+    gui.Add("GroupBox", "x28 y40 w332 h116", "版本信息")
+    gui.Add("Text", "x44 y62 w56 h20", "版本")
+    gui.Add("Text", "x104 y62 w240 h20", "v" APP_VERSION)
+    gui.Add("Text", "x44 y88 w56 h20", "许可")
+    gui.Add("Text", "x104 y88 w240 h20", "AGPL-3.0 · AutoHotkey v2")
+    gui.Add("Text", "x44 y114 w56 h20", "项目")
+    gui.Add("Text", "x104 y114 w240 h20", "github.com/tt22yui/zestcaps")
+    ; 从老版本过来的用户会习惯性来这一页找更新，指一下路
+    gui.Add("Text", "x44 y176 w300 h18", "自动更新已独立为「更新」页。")
 }
 
 ; 指示器开关联动：关闭指示器时禁用「空闲自动复位到英文」相关控件（中/英状态检测不再运行）

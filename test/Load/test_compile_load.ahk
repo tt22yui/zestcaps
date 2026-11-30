@@ -34,6 +34,7 @@ if FileExist(doneFile)
 #Include "..\..\src\Hotkeys\Hotkeys.ahk"                ; 可配置快捷键（读取/注册/校验）
 #Include "..\..\src\Startup\Startup.ahk"   ; Settings 依赖（SetStartup）
 #Include "..\..\src\Settings\Settings.ahk"   ; 托盘菜单依赖（OpenSettings/RestartScript）
+#Include "..\..\src\Updater\Updater.ahk"     ; 托盘菜单依赖（HasPendingUpdate / 红点回调注册）
 #Include "..\..\src\TrayMenu\TrayMenu.ahk"   ; 托盘菜单（含 OnMessage 0x404 托盘单击处理）
 try FileAppend "LOAD_OK`n", A_Temp "\_tmp_compile_done.txt"
 ExitApp 0

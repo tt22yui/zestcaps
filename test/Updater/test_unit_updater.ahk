@@ -24,7 +24,6 @@
 ; Config 常量占位（仅本测试使用：Config.ahk 不加载，避免其在 test 目录生成 config.ini）
 APP_VERSION := "0.0.0"
 APP_GITHUB_API_URL := ""
-AutoUpdateEnabled := false    ; InitStartupUpdateCheck 会读它（占位避免 UseUnsetGlobal 告警）
 ; Updater 全程写 DebugLog（更新不生效时的排查依据）：不加载 DebugLog.ahk 会被静态分析当成
 ; 「从未赋值的全局变量」而刷告警（跨模块误报）。关日志 + 最小占位，且不产生日志文件
 DEBUG_LOG_ENABLED := false

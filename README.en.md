@@ -86,13 +86,12 @@ The CapsLock-based input method switching on macOS has always been a great exper
 
 ### 9. GitHub Auto-Update (compiled builds only)
 
-- The settings "About" page offers a "Check for Updates" button and an "auto check for updates at startup" toggle; clicking asynchronously queries the latest GitHub release
+- The settings window has a dedicated "Update" page with a "Check for Updates / Download and Update" button; clicking asynchronously queries the latest GitHub release
 - Semantic-version comparison + SHA256 verification, then download with a delayed auto-replace and restart after confirmation
-- Silent check at startup (when the toggle is on and the build is compiled): nothing is shown when already up to date or when the check fails, and a dialog asks before updating when a new version is found
+- Silent check at startup (always on in compiled builds, no toggle): nothing is shown when already up to date or when the check fails; a new version only puts a **red dot on the tray icon** (hover tooltip shows the version, and a "New version vX — click to update" entry appears at the top of the tray menu) — **no dialog**
 - Download/verification/replace failures are shown right in the settings window (and written to the debug log) instead of silently doing nothing
 - Self-replaces via the running executable's real path, so it works even if you rename the exe
 - Takes effect only in compiled builds; source runs show a "not available" notice
-- Disabled by default
 
 ### 10. Idle Auto-Reset to English
 
@@ -100,9 +99,9 @@ The CapsLock-based input method switching on macOS has always been a great exper
 - The indicator flashes once as feedback on reset; only keyboard idle time triggers it (mouse movement does not count), and a single idle period resets only once
 - Disabled by default
 
-### 11. App Launcher (Ctrl+Shift+Space, can be turned off in settings)
+### 11. App Launcher (Alt+Space, can be turned off in settings)
 
-- Press `Ctrl+Shift+Space` to open an input box; typing a name fuzzy-matches shortcuts from **four places** — taskbar pins, Desktop (user + public), Quick Launch and the Start Menu — plus `[LauncherApps]` manual entries and Microsoft Store (UWP) apps (so "Terminal", "Calculator", "Settings" are found too). Word initials work as well, e.g. `vsc`. A shortcut present in several places is listed once, with priority **taskbar > Desktop > Quick Launch > Start Menu**: pinning it or placing it on the Desktop says more about how often you use it than an installer dropping a link into the Start Menu
+- Press `Alt+Space` to open an input box; typing a name fuzzy-matches shortcuts from **four places** — taskbar pins, Desktop (user + public), Quick Launch and the Start Menu — plus `[LauncherApps]` manual entries and Microsoft Store (UWP) apps (so "Terminal", "Calculator", "Settings" are found too). Word initials work as well, e.g. `vsc`. A shortcut present in several places is listed once, with priority **taskbar > Desktop > Quick Launch > Start Menu**: pinning it or placing it on the Desktop says more about how often you use it than an installer dropping a link into the Start Menu
 - **Web search**: Bing by default, and only the current engine is shown (press `Enter` to search); the other one hides behind a keycap — `Alt+2` jumps straight to it for the same query, and whichever you used last is remembered for next time
 - **Pinyin**: Chinese apps can be found without switching to a Chinese IME — either by pinyin initials (`wx` → 微信) or by full pinyin (`weixin`). Mixed names work too (`Axure 原型` → `ayx` / `axureyuanxing`). Purely English apps keep exactly the same results and ordering as before
 - **Empty-query home** has a single row, **常用 (frequently used)**, which ranks apps by use count alone (no recency decay; an app needs **at least 2 launches** to appear, and ties are broken by the most recent launch). Taskbar pins are no longer a separate row — they are still indexed, searchable and launchable, and every launch counts toward the same total, so they show up here once they reach 2 launches. Only apps appear in this row; opened files, commands and web searches never do. Records live in `Data\launcher_usage.ini` and store only names, launch counts and the last launch time — never any typed input. Search results use the same count for weighting (+3 per launch, capped at 30), which only reorders items inside the same match tier. Desktop shortcuts are deliberately not pinned: a Desktop is usually mixed with installers and documents, so those items surface through the frequently-used row instead
@@ -268,7 +267,7 @@ test\                   Tests: Yunit unit tests / GUI regression / load smoke / 
 - `config.ini`: feature toggles and configurable hotkeys
   - Initial feature toggle states, written back automatically when saving in the settings window (note the sections: `IndicatorEnabled` lives in `[Indicator]`, the rest in `[Features]`, while recycle bin and clipboard params have their own sections):
     - `[Indicator]`: `IndicatorEnabled`
-    - `[Features]`: `ClipboardListEnabled`, `ScreenshotEnabled`, `SplashEnabled`, `StartupEnabled`, `DesktopShortcutEnabled`, `RecycleBinEnabled`, `AutoUpdateEnabled`, `AutoResetEnglishEnabled`, `LauncherEnabled` (app launcher, **defaults to 1**; when off the hotkey is not registered), `FileSearchEnabled` (file search inside the launcher, **defaults to 1**; only affects the `'` prefix)
+    - `[Features]`: `ClipboardListEnabled`, `ScreenshotEnabled`, `SplashEnabled`, `StartupEnabled`, `DesktopShortcutEnabled`, `RecycleBinEnabled`, `AutoResetEnglishEnabled`, `LauncherEnabled` (app launcher, **defaults to 1**; when off the hotkey is not registered), `FileSearchEnabled` (file search inside the launcher, **defaults to 1**; only affects the `'` prefix)
     - `[LauncherApps]`: manual launcher entries, one `name=target` per line (target may be a program path, a full command line or a URL; lines starting with `;` / `#` are comments)
     - `[Clipboard]`: `Limit` (clipboard history item limit, 10–500, applies to regular history only), `KeepDays` (retention time, `0` = unlimited, cleans regular history only)
     - `[RecycleBin]`: `KeepDays` (retention days), `Time` (daily execution time `HH:mm`)

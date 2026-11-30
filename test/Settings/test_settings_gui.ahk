@@ -38,9 +38,25 @@ Watchdog() {
             WinClose("设置 - " MENU_TITLE)
         FileAppend "TIMEOUT 看门狗触发`n", resultFile
         try FileAppend "TIMEOUT 看门狗触发`n", "*"   ; 同步回显到 stdout，聚合器/CI 才能看到超时原因
+        ; 沙箱里 A_Temp 在虚拟机内部、带不出来：顺手往映射目录回传一份，超时才能看到卡在哪一行
+        try FileCopy resultFile, "C://out//_tmp_settings_gui.txt", 1
     }
     ExitApp 1   ; 超时按失败计（非零退出，聚合器/CI 可见）
 }
+
+; 未捕获异常：默认会弹运行时错误对话框，看门狗只能看到 TIMEOUT、拿不到行号。
+; GUI 套件里统一改成「落盘 + 回传 + 立即退出」，异常原因才是可读的。
+SettingsGuiFail(Thrown, Mode) {
+    global resultFile
+    sgMsg := Thrown is Error
+        ? Thrown.Message " | what=" Thrown.What " | file=" Thrown.File " | line=" Thrown.Line
+        : String(Thrown)
+    try FileAppend "RUNTIME_ERROR[" Mode "] " sgMsg "`n", resultFile
+    try FileAppend "RUNTIME_ERROR[" Mode "] " sgMsg "`n", "*"
+    try FileCopy resultFile, "C://out//_tmp_settings_gui.txt", 1
+    ExitApp 1
+}
+OnError(SettingsGuiFail)
 
 failCount := 0
 Check(cond, label) {
@@ -104,7 +120,7 @@ if IsObject(navCtrl)
 ; 「进度条默认隐藏」的意图，每次进关于页都多出一条 300×8 的空进度条
 if IsObject(SETTINGS_CTRLS) {
     setCtrls := SETTINGS_CTRLS
-    _SettingsShowPage(setCtrls, 7)                        ; 关于页
+    _SettingsShowPage(setCtrls, 8)                        ; 关于页（更新页插在它前面，挤到第 8）
     Sleep 60
     Check(!setCtrls.updProg.Visible, "切到「关于」页后更新进度条应仍隐藏")
     Check(!setCtrls.hkPaste.Visible, "停在「关于」页时剪贴板页的键位框应隐藏")
@@ -133,7 +149,8 @@ if IsObject(launcherToggleCtrl) {
 }
 
 ; ---- 快捷键：跟着功能页走，录制框显示可读写法，不再是原始 AHK 串 ----
-Check(SETTINGS_PAGE_NAMES.Length = 7, "导航只有 7 项（不再有单独的「快捷键」页），实际 " SETTINGS_PAGE_NAMES.Length)
+Check(SETTINGS_PAGE_NAMES.Length = 8, "导航应有 8 项（新增独立的「更新」页，仍无单独的「快捷键」页），实际 " SETTINGS_PAGE_NAMES.Length)
+Check(SETTINGS_PAGE_NAMES[7] = "更新", "第 7 页应为「更新」（自动更新从关于页独立），实际 [" SETTINGS_PAGE_NAMES[7] "]")
 Check(IsObject(SETTINGS_CTRLS), "OpenSettings 暴露控件集合（供测试直接操作）")
 if IsObject(SETTINGS_CTRLS) {
     c := SETTINGS_CTRLS
@@ -196,7 +213,7 @@ if IsObject(SETTINGS_CTRLS) {
 ; 注意：本文件顶层变量都是脚本级全局（与 src 内所有模块同处一个作用域），
 ; 命名必须避开 src 里的局部变量名（如 btn），否则触发 #Warn 的 LocalSameAsGlobal 告警
 updBtnCtrl := FindCtrlByText(winHwnd, "检查更新")
-Check(IsObject(updBtnCtrl), "「关于」页存在「检查更新」按钮")
+Check(IsObject(updBtnCtrl), "「更新」页存在「检查更新」按钮")
 
 if IsObject(updBtnCtrl) {
     ; ---- 发现新版本 → 按钮就地变下载入口（本次修复的核心行为）----

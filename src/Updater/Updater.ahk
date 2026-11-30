@@ -2,15 +2,18 @@
 ; Updater —— GitHub Releases 自动更新（仅编译 exe 生效）
 ; 原理：异步请求 GitHub Releases API 获取最新版本号与下载地址，
 ;       用 VerCompare 与本地 APP_VERSION 比较；发现新版本后登记为"待下载"，
-;       由设置窗口「下载并更新 vX.Y.Z」按钮或启动弹窗确认后下载新 exe 并校验 SHA256，
+;       由设置窗口「更新」页的「下载并更新 vX.Y.Z」按钮下载新 exe 并校验 SHA256，
 ;       再用 cmd 延迟替换同名 exe 并启动新实例。
-; 入口：设置窗口「关于」页签「检查更新」按钮（见 Settings.ahk）；
-;       启动时自动检查（编译版 + 设置开关开启时生效，见 InitStartupUpdateCheck）
+; 入口：设置窗口「更新」页签（见 Settings\Window.ahk）；
+;       启动时自动检查（编译版恒定执行，见 InitStartupUpdateCheck）——
+;       发现新版本只让托盘图标亮红点 + 托盘悬停提示带版本号，**不弹窗**
 ; 关键点：
 ;   - 仅 A_IsCompiled 时生效；源码运行直接跳过
 ;   - 网络请求用 MSXML2.ServerXMLHTTP 异步发起，定时器轮询 ReadyState
 ;   - 运行中的 exe 无法自我覆盖，必须退出后由 cmd 延时替换并重启
 ;   - 全程写 DebugLog（更新不生效时的排查依据），下载阶段的状态/失败原因经 onStatus 回报界面
+;   - 是否有可用更新由 PendingUpdate 单一表示；状态一变就通知托盘红点（UpdaterBadgeHook，
+;     由 TrayMenu 在初始化时挂入，见下方 UpdaterNotifyBadge）
 ; ==================================================================
 
 ; 检查更新请求状态（全局，供定时器/回调跨调用访问）
@@ -31,8 +34,30 @@ UpdaterDlNewSha   := ""      ; sha256 文件下载目标路径
 UpdaterDlShaUrl   := ""      ; sha256 下载地址（exe 下载完成后接着下）
 ; 已发现、待下载的更新（Map：version / exeUrl / shaUrl）；为空表示当前没有可下载的新版本
 ; 用途：启动检查发现新版本后即写入，设置窗口据此就地提供「下载并更新 vX.Y.Z」按钮，
-;       避免"只能靠一个模态弹窗下载"（弹窗被关掉或显示失败就没有任何下载入口）
+;       托盘红点也只看这一个状态（见 UpdaterNotifyBadge）
 PendingUpdate := ""
+; 待下载状态变化时的回调（Func 或 0）。由 TrayMenu 在初始化时挂上托盘红点实现，
+; Updater 本身不 #Include 托盘模块，避免「更新模块依赖 UI 模块」的反向耦合；
+; 单测只 include Updater.ahk 时它是 0，调用侧自然空转。
+UpdaterBadgeHook := 0
+
+; ------------------------------------------------------------------
+; 挂载待下载状态变化的回调（TrayMenu 初始化时调用一次）
+; ------------------------------------------------------------------
+RegisterUpdaterBadgeHook(fn) {
+    global UpdaterBadgeHook
+    UpdaterBadgeHook := fn
+}
+
+; 通知「有没有可用更新」变了；回调抛错只记日志，绝不影响更新流程本身
+UpdaterNotifyBadge(available) {
+    global UpdaterBadgeHook
+    if !IsObject(UpdaterBadgeHook)
+        return
+    try UpdaterBadgeHook(available)
+    catch as err
+        DebugLog("更新: 托盘红点回调失败 - " err.Message)
+}
 
 ; ------------------------------------------------------------------
 ; 记录待下载的更新信息（version / exeUrl / shaUrl）
@@ -40,12 +65,16 @@ PendingUpdate := ""
 SetPendingUpdate(version, exeUrl, shaUrl) {
     global PendingUpdate
     PendingUpdate := Map("version", version, "exeUrl", exeUrl, "shaUrl", shaUrl)
+    UpdaterNotifyBadge(true)
 }
 
 ; 清除待下载状态（无更新可下载时调用）
 ClearPendingUpdate() {
     global PendingUpdate
+    had := PendingUpdate is Map
     PendingUpdate := ""
+    if had
+        UpdaterNotifyBadge(false)
 }
 
 ; 是否有待下载的更新
@@ -102,22 +131,18 @@ UpdaterCleanStaleTmp() {
 }
 
 ; ------------------------------------------------------------------
-; 启动时自动检查更新（仅编译版 + 「设置 → 关于」开关开启时生效）
+; 启动时自动检查更新（仅编译版；无开关，恒定执行）
 ; 由 Main.ahk 在脚本加载完成后调用 InitStartupUpdateCheck()：
 ;   - 延迟 1.5 秒触发，避开启动流程（检查本身异步，不阻塞、不卡启动）
-;   - 静默检查：失败/已最新都不打扰用户；发现新版本才弹窗询问是否立即更新
-;   - 关闭方式：设置 → 关于 → 取消「启动时自动检查更新」
+;   - 静默检查：失败/已最新都不打扰用户；发现新版本只点亮托盘红点 + 悬停提示，
+;     **不弹窗**（0.6.0 起的产品决定：通知区红点不打断当前工作）
+;   - 下载入口统一在「设置 → 更新」页；红点点开后走托盘菜单顶部那一项
 ; ------------------------------------------------------------------
 InitStartupUpdateCheck() {
-    global AutoUpdateEnabled
     ; 先清残留再判断要不要检查：源码模式下也清（残留来自编译版会话）
     UpdaterCleanStaleTmp()
     if !A_IsCompiled {
         return                                  ; 源码运行不支持自动替换（与手动检查一致）
-    }
-    if !AutoUpdateEnabled {
-        DebugLog("更新: 启动自动检查已关闭（设置 → 关于）")
-        return
     }
     SetTimer(StartupUpdateCheck, -1500)
 }
@@ -128,7 +153,7 @@ StartupUpdateCheck() {
     CheckForUpdateAsync(StartupUpdateCheckDone)
 }
 
-; 启动检查结果：失败静默（不打扰启动），有新版才弹窗询问
+; 启动检查结果：失败静默（不打扰启动），有新版只登记待下载并点亮托盘红点
 StartupUpdateCheckDone(result) {
     global APP_VERSION
     if result["error"] != "" {
@@ -137,6 +162,8 @@ StartupUpdateCheckDone(result) {
     }
     if !result["needUpdate"] {
         DebugLog("更新: 已是最新版本 v" APP_VERSION)
+        ; 已是最新：清掉可能残留的红点（例如同一会话里手动检查又发现没了新版本）
+        ClearPendingUpdate()
         return
     }
     newVer := result["latestVersion"]
@@ -146,24 +173,9 @@ StartupUpdateCheckDone(result) {
         return
     }
     shaUrl := UpdateResultField(result, "shaUrl")
-    ; 先登记待下载状态：即使下面的弹窗被关掉或显示失败，设置窗口里仍有「下载并更新」按钮可用
+    ; 登记待下载：这一步本身就会点亮托盘红点（见 SetPendingUpdate → UpdaterNotifyBadge）
     SetPendingUpdate(newVer, exeUrl, shaUrl)
-    DebugLog("更新: 发现新版本 v" newVer "，弹窗询问是否立即更新")
-    answer := ""
-    ; ⚠️ 选项串必须是 AHK 认得的写法：MsgBox 遇到非法选项会抛 "Invalid option."，而
-    ;    GlobalError.ahk 的 OnError 处理器 return 1 会把异常吞掉（只写日志、不弹错误框），
-    ;    表现为「提示有新版本之后毫无反应」。曾把图标选项误写成 IconQuestion（正确为 Icon?）
-    ;    导致更新弹窗长期静默失效。外面再套一层 try：万一弹窗构造失败也只是少个提示，
-    ;    流程不中断——待下载状态已登记，用户仍可在设置窗口点「下载并更新」。
-    try {
-        answer := MsgBox("发现新版本 v" newVer "（当前 v" APP_VERSION "）`n`n是否立即下载并更新？更新完成后程序会自动重启。`n`n（也可稍后在「设置 → 关于」里手动更新，该页可关闭启动检查）", "ZestCaps 更新", "YesNo Icon?")
-    } catch as err {
-        DebugLog("更新: 启动更新弹窗显示失败（" err.Message "），改由设置窗口提供下载按钮")
-        return
-    }
-    DebugLog("更新: 启动更新弹窗选择=" (answer = "" ? "(空)" : answer))
-    if answer = "Yes"
-        DownloadAndReplace(exeUrl, shaUrl)
+    DebugLog("更新: 发现新版本 v" newVer "，托盘红点已点亮（不弹窗）")
 }
 
 ; 构造统一的结果 Map

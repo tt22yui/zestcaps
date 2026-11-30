@@ -23,6 +23,7 @@ if FileExist(tcResultFile)
 DEBUG_LOG_ENABLED := false                 ; 不污染正式日志
 #Include "..\..\src\DebugLog\DebugLog.ahk"
 #Include "..\..\src\Launcher\Launcher.ahk"
+#Include "..\..\src\Updater\Updater.ahk"   ; InitTrayMenu 读待下载状态 + 注册红点回调
 #Include "..\..\src\TrayMenu\TrayMenu.ahk"
 
 ; ---- 隔离：不碰真实数据、不扫盘、不探测 Everything ----

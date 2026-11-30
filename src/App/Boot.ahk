@@ -32,7 +32,7 @@ DebugLog("=== 脚本启动 v" APP_VERSION "（总加载耗时 " (A_TickCount - S
 ;   RegisterCustomHotkeys —— 剪贴板列表 / 区域截图 / 应用启动器等可配置热键，见 src\Hotkeys\Hotkeys.ahk
 ;   InitClipboardHistory  —— 载入落盘历史并监听；显式调用而非模块顶层自执行，
 ;                            否则单测/include 模块会连带注册 OnClipboardChange
-;   InitStartupUpdateCheck—— 仅编译版 + 开关开启时静默检查更新，不阻塞启动
+;   InitStartupUpdateCheck—— 仅编译版：静默检查更新（无开关），有新版本只点亮托盘红点，不阻塞启动
 ; ⚠️ 这里收的是「启动编排」。少数模块仍有自己的**顶层**初始化（托盘菜单、指示器 GUI、
 ;    空闲复位定时器、文件索引延迟任务）—— 它们属于模块自身的装配，只是恰好也在加载期执行；
 ;    include 这些模块做检查时会带上对应副作用，写测试时请注意。

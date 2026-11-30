@@ -23,6 +23,7 @@ tests := [
     "Launcher\test_unit_websearch.ahk",   ; 启动器网页搜索：网址判定 / 归一化 / UTF-8 百分号编码 / 引擎 URL
     "Clipboard\test_unit_clipboard.ahk",
     "Updater\test_unit_updater.ahk",
+    "TrayMenu\test_unit_traybadge.ahk",   ; 托盘红点：ICO 容器打包（PNG 内嵌图标）
     "RecycleBin\test_unit_recyclebin.ahk",
     "Settings\test_unit_settings.ahk",
     "Screenshot\test_unit_dblclick.ahk",

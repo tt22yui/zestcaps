@@ -37,8 +37,9 @@ ReadRBTime(hourEdit, minEdit) {
 ;   签名、注释与调用点，任一处漏改都会静默错位（比如把「保留天数」写进「执行时刻」）。
 ;   收成对象后，新增开关 = 构建器里加控件 + 这里加一行别名 + 一行 IniWrite。
 ; 别名映射（控件 → 本地值）：
-;   cbIndicator/cbPaste/cbScreenshot/cbStartup/cbSplash/cbDesktopShortcut/cbAutoUpdate/cbAutoReset 开关
+;   cbIndicator/cbPaste/cbScreenshot/cbStartup/cbSplash/cbDesktopShortcut/cbAutoReset 开关
 ;   cbLauncher 启动器开关
+;   （自动更新没有开关：编译版恒定启动检查，红点通知，见 Updater.ahk）
 ;   hkPaste/hkShot/hkLauncher 快捷键录制框（值用 HotkeyBoxValue 取 AHK 原生串，如 ^v / F1 / ^+Space）
 ;   rbCheck 回收站开关；editKeepDays 保留天数；editTimeHour/editTimeMin 每日清空时刻（时/分）
 ;   ddlReset 空闲复位档位；editClipLimit 剪贴板条数；ddlClipKeep 剪贴板保留时间档位
@@ -51,7 +52,6 @@ SaveSettings(GuiObj, c) {
     StartupOn := c.cbStartup.Value
     SplashOn := c.cbSplash.Value
     DesktopShortcutOn := c.cbDesktopShortcut.Value
-    AutoUpdateOn := c.cbAutoUpdate.Value
     LauncherOn := c.cbLauncher.Value
     FileSearchOn := c.cbFileSearch.Value
     pasteKey := HotkeyBoxValue(c.hkPaste)      ; 录制框内部存 AHK 原生串，框内文字只是可读写法
@@ -131,7 +131,6 @@ SaveSettings(GuiObj, c) {
         IniWrite (DesktopShortcutOn ? 1 : 0), CONFIG_FILE, "Features", "DesktopShortcutEnabled"
         IniWrite (SplashOn ? 1 : 0), CONFIG_FILE, "Features", "SplashEnabled"
         IniWrite (rbOn ? 1 : 0), CONFIG_FILE, "Features", "RecycleBinEnabled"
-        IniWrite (AutoUpdateOn ? 1 : 0), CONFIG_FILE, "Features", "AutoUpdateEnabled"
         IniWrite (autoResetOn ? 1 : 0), CONFIG_FILE, "Features", "AutoResetEnglishEnabled"
         ; 启动器开关写回（重启后由 Config.ahk 读取，Hotkeys.ahk 据此决定是否注册热键）
         IniWrite (LauncherOn ? 1 : 0), CONFIG_FILE, "Features", "LauncherEnabled"

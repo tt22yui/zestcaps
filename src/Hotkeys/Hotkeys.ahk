@@ -6,13 +6,16 @@
 ; 当前可配置热键：
 ;   ClipListKey    —— 剪贴板列表（默认 ^+v = Ctrl+Shift+V）
 ;   ScreenshotKey —— 区域截图（默认 F1）
-;   LauncherKey   —— 应用启动器（默认 ^+Space = Ctrl+Shift+Space；由 [Features] LauncherEnabled 控制是否注册）
+;   LauncherKey   —— 应用启动器（默认 !Space = Alt+空格；由 [Features] LauncherEnabled 控制是否注册）
 ; ==================================================================
 
 ; ----- 默认热键（内置兜底：ini 缺失/非法时回退） -----
 CLIP_LIST_KEY_DEFAULT := "^+v"  ; 剪贴板列表默认：Ctrl+Shift+V
 SCREENSHOT_KEY_DEFAULT := "F1"    ; 区域截图默认：F1
-LAUNCHER_KEY_DEFAULT   := "^+Space"  ; 应用启动器默认：Ctrl+Shift+Space
+LAUNCHER_KEY_DEFAULT   := "!Space"  ; 应用启动器默认：Alt+空格
+; 旧版本的启动器默认值：0.6.0 起改为 Alt+空格，老配置里还存着 ^+Space 的要跟着迁移
+; （详见下方 LauncherKey 的迁移逻辑；用户自己改成别的键则不动）
+LAUNCHER_KEY_DEFAULT_LEGACY := "^+Space"
 HOTKEY_RESERVED        := "CapsLock"   ; 固定热键，禁止配置为其他功能（保护 Main.ahk 的 CapsLock::）
 
 ; ----- 从 config.ini 读取当前热键（无配置项时用默认值） -----
@@ -20,6 +23,11 @@ HOTKEY_RESERVED        := "CapsLock"   ; 固定热键，禁止配置为其他功
 ClipListKey    := IniRead(CONFIG_FILE, "Hotkeys", "ClipList", CLIP_LIST_KEY_DEFAULT)
 ScreenshotKey := IniRead(CONFIG_FILE, "Hotkeys", "Screenshot", SCREENSHOT_KEY_DEFAULT)
 LauncherKey   := IniRead(CONFIG_FILE, "Hotkeys", "Launcher", LAUNCHER_KEY_DEFAULT)
+; 老配置里存的是旧默认 ^+Space（用户没自己改过）→ 跟随新默认改成 Alt+空格。
+; 不迁移的话，改默认值对已存在的 config.ini 完全无效（IniRead 取到的永远是旧值）。
+; 只认「值恰好等于旧默认」这一种情况，用户自定义过的键一律保留。
+if (LauncherKey = LAUNCHER_KEY_DEFAULT_LEGACY)
+    LauncherKey := LAUNCHER_KEY_DEFAULT
 ; 启动校验：非法热键回退默认，避免注册时报错
 if !IsValidHotkey(ClipListKey)
     ClipListKey := CLIP_LIST_KEY_DEFAULT
