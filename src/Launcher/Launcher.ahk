@@ -13,7 +13,7 @@
 ;   引擎与 app 用**同一套磁贴**渲染（72 背板 + 40 图标 + 两行名称），区别只在数据的
 ;   type 字段（app | engine | file | url | cmd，见 LauncherItemType）；图标取官网 favicon，
 ;   由 WebIcon.ahk 后台缓存到 Data\launcher_icons\，取不到才退回「品牌色块 + 首字母」
-; 交互：热键开关；输入即过滤；←→↑↓ 二维导航；右键菜单（打开/用管理员打开/打开目录）；
+; 交互：热键开关；输入即过滤；←→↑↓ 二维导航；右键菜单（打开/用管理员打开/打开目录/打开目标）；
 ;       Esc / 失焦 / 空闲自动关闭
 ; 热键由 src\Hotkeys\Hotkeys.ahk 统一注册（默认 Alt+空格，设置窗口可改）
 ; 能力：
@@ -1836,7 +1836,40 @@ LauncherCanRunAsAdmin(item) {
     return true
 }
 
-; Ctrl+Enter / 右键「打开目录」：文件在资源管理器里定位；应用打开所在文件夹
+; 项对应的原始文件路径（path 可能挂在展示项本身，也可能挂在 src 指向的索引项上）
+;   展示项（LauncherDisplayItem）把 path 放在 src 里，单测/索引项则直接挂在项上；
+;   src 还可能是 0（网址项）或字符串（引擎项的查询词），故先判 IsObject 再读。
+LauncherItemPath(item) {
+    path := LauncherItemProp(item, "path")
+    if (path != "")
+        return path
+    src := LauncherItemProp(item, "src", 0)
+    return IsObject(src) ? LauncherItemProp(src, "path") : ""
+}
+
+; 项路径以 .lnk 结尾时解析出它**指向的目标程序**；其余一律返回 ""
+;   判据用**路径后缀**而不是 kind：这样手写项、文件结果里的 .lnk 也自然支持，
+;   而 UWP / 网址 / 引擎磁贴 / 文件夹 / exe 等本来就没有 .lnk 路径，全部落到 ""（不加特例）。
+;   解析本身完全复用 LauncherLinkTarget：「目标为空 / 指向目录 / 目标不存在」三种降级都在那里，
+;   绝不再写第二套 WScript.Shell 解析（两套口径迟早会走偏）。
+LauncherLinkTargetOf(item) {
+    if !IsObject(item)
+        return ""
+    path := LauncherItemPath(item)
+    ; ⚠️ SubStr(s, -4) 才是「末尾四个字符，含点」；写 -3 只拿到 "lnk"，判据会恒假（踩过）
+    if (StrLen(path) < 4 || StrLower(SubStr(path, -4)) != ".lnk")
+        return ""
+    return LauncherLinkTarget(path)
+}
+
+; 项菜单是否支持「打开目标」：必须是 .lnk，且目标能解析成真实存在的文件（非目录）
+LauncherCanRevealTarget(item) {
+    return LauncherLinkTargetOf(item) != ""
+}
+
+; Ctrl+Enter / 右键「打开目录」：定位快捷方式文件 / 文件本身；应用打开所在文件夹
+;   定位对象是**条目自己的路径** —— .lnk 应用定位到的就是那个 .lnk 文件；
+;   要定位快捷方式指向的目标程序，用 LauncherRevealTarget（菜单里的「打开目标」）。
 ; 网页类 / UWP 退化为普通打开（没有可定位的路径）
 LauncherReveal(item := 0) {
     if !IsObject(item)
@@ -1851,7 +1884,8 @@ LauncherReveal(item := 0) {
         return
     }
     src := item["src"]
-    path := src.path
+    ; src 只对 app / file / cmd 是对象；网址项是 0、引擎项存的是查询词，直接读 .path 会抛
+    path := IsObject(src) ? src.path : ""
     LauncherClose()
     try {
         if IsObject(src) && src.HasProp("isDir") && src.isDir
@@ -1865,8 +1899,36 @@ LauncherReveal(item := 0) {
     }
 }
 
+; 右键「打开目标」：定位 .lnk **指向的目标程序**（打开它所在目录并选中该 exe）
+;   与「打开目录」的区别：那个定位的是快捷方式文件本身，这个定位的是它指向的 exe；
+;   用 /select 而不是只开目录，是因为多一个高亮，用户能一眼看到是哪个程序。
+;   解析不到目标时退化成 LauncherReveal（不弹空提示，用户至少还能看到 .lnk 所在的目录）。
+LauncherRevealTarget(item := 0) {
+    if !IsObject(item)
+        item := LauncherCurItem()
+    if !IsObject(item) {
+        LauncherReveal()
+        return
+    }
+    target := LauncherLinkTargetOf(item)
+    if (target = "") {
+        LauncherReveal(item)
+        return
+    }
+    LauncherClose()
+    try {
+        Run("explorer.exe /select,`"" target "`"")
+    } catch as err {
+        DebugLog("启动器: 定位目标失败 [" target "] - " err.Message)
+        ToolTip("定位失败：" err.Message)
+        SetTimer(() => ToolTip(), -3000)
+    }
+}
+
 ; ------------------------------------------------------------------
-; 右键菜单：打开 / 用管理员打开 / 打开目录
+; 右键菜单：打开 / 用管理员打开 / 打开目录 / 打开目标
+; 「打开目录」定位**快捷方式文件或文件本身**（应用打开所在文件夹）；
+; 「打开目标」定位**快捷方式指向的目标程序**（打开 exe 所在目录并选中它），非 .lnk 置灰。
 ; 用原生 Menu：键盘可达、跟随系统主题与 DPI，不需要自绘一套菜单控件。
 ; ⚠️ 菜单弹出期间窗口会失活，LauncherMenuOpen 用来屏蔽「失焦即关」与空闲关闭；
 ;    选择结果先记进 choice，等 Show() 返回、标记复位之后再执行 ——
@@ -1880,8 +1942,10 @@ LauncherContextMenu(item) {
     ; 网址 / 网页搜索 / UWP 没有可定位的路径：「打开目录」同样置灰（置灰而不是点了没反应）
     kind := item["kind"]
     canReveal := !(kind = "url" || kind = "web" || kind = "uwp")
+    ; 「打开目标」只对「.lnk 且目标可解析」成立（判据在 LauncherLinkTargetOf 里，按路径后缀走）
+    canRevealTarget := LauncherCanRevealTarget(item)
     ; 第一项的文案按**展示类别**走：引擎磁贴长着 app 的样子，但点它是「搜索」而不是「打开」
-    ; （菜单其余两项照旧按 kind 置灰，见上面 canAdmin / canReveal）
+    ; （菜单其余各项照旧按 kind / 路径置灰，见上面 canAdmin / canReveal / canRevealTarget）
     openLabel := (LauncherItemType(item) = "engine") ? "搜索" : "打开"
     choice := ""
 
@@ -1894,6 +1958,10 @@ LauncherContextMenu(item) {
     m.Add("打开目录", (*) => (choice := "reveal"))
     if !canReveal
         m.Disable("打开目录")
+    ; 紧跟在「打开目录」下面：两项都叫「打开…」，放一起才好对比「定位 .lnk / 定位目标 exe」
+    m.Add("打开目标", (*) => (choice := "revealTarget"))
+    if !canRevealTarget
+        m.Disable("打开目标")
     ; 菜单项默认（加粗）落在最常用的第一项上
     try m.Default := openLabel
 
@@ -1919,6 +1987,8 @@ LauncherContextMenu(item) {
         LauncherRun(item, true)
     else if (choice = "reveal")
         LauncherReveal(item)
+    else if (choice = "revealTarget")
+        LauncherRevealTarget(item)
 }
 
 ; 启动 UWP / 应用商店应用：先走 shell:AppsFolder（实测可用），失败再让 explorer 转一手。
@@ -2120,7 +2190,7 @@ LauncherOnMouseDown(wParam, lParam, msg, hwnd) {
     return 1
 }
 
-; 右键项：先把命中行选中，再弹「打开 / 用管理员打开 / 打开目录」
+; 右键项：先把命中行选中，再弹「打开 / 用管理员打开 / 打开目录 / 打开目标」
 ; 只处理落在具体项上的右键；标题与留白区放行默认行为（不弹菜单）
 LauncherOnMouseRightUp(wParam, lParam, msg, hwnd) {
     global LauncherGui, LauncherView, LauncherSelRow, LauncherSelCol

@@ -9,7 +9,8 @@
 ;   Launcher.ahk —— LauncherParse（关键字解析：blank/file/cmd/url/text）/ LauncherPlaceFit（落位与
 ;                   可用高度上限）/ LauncherAnchorPointPure（落位锚点：前台窗口中心 / 光标兜底）/
 ;                   LauncherFlow 的行过滤与上界夹取 / LauncherItemsFromFiles（应用项兜底）/
-;                   LauncherIconBitmap（图标位图：正好 px×px / 惰性缓存 / 取不到只降级）
+;                   LauncherIconBitmap（图标位图：正好 px×px / 惰性缓存 / 取不到只降级）/
+;                   LauncherLinkTargetOf + LauncherCanRevealTarget（右键「打开目标」的可用性）
 ; 单跑：AutoHotkey64 test\Launcher\test_unit_launcher.ahk
 ; 聚合：AutoHotkey64 test\run_all_tests.ahk
 ; 判定：失败数 > 0 时退出码非 0；详细结果见 junit_unit_launcher.xml 与 stdout
@@ -1156,6 +1157,82 @@ class LauncherUnitTest {
         Yunit.Assert(!LauncherCanRunAsAdmin(Map("kind", "uwp", "src", Map("path", "AUMID"))), "UWP 不应支持提权")
         ; 空值不能抛异常（右键落在空白处时菜单不该炸）
         Yunit.Assert(!LauncherCanRunAsAdmin(0), "空项应返回 false")
+    }
+
+    ; ---- 右键菜单「打开目标」：定位 .lnk 指向的目标程序；非 .lnk / 目标解析不到一律置灰 ----
+    ;   与「打开目录」的分工：「打开目录」定位 .lnk 自身，「打开目标」定位它指向的 exe。
+    ;   判据走路径后缀（不是 kind），所以手写项、文件结果里的 .lnk 也自然支持；
+    ;   解析不到目标（目标为空 / 指向目录 / 目标不存在）必须**静默返回 ""**，
+    ;   让菜单项自然置灰 —— 绝不能抛异常（右键会整个炸掉）。
+    test_右键菜单_打开目标可用性() {
+        lnkExe := A_Temp "\_tmp_launcher_target_unit.lnk"        ; 指向真实文件（解释器自身）
+        lnkMissing := A_Temp "\_tmp_launcher_target_missing.lnk" ; 指向不存在的路径
+        lnkDir := A_Temp "\_tmp_launcher_target_dir.lnk"         ; 指向目录
+        for p in [lnkExe, lnkMissing, lnkDir]
+            if FileExist(p)
+                try FileDelete p
+        try {
+            ; 前置：FileCreateShortcut 允许 target 不存在，故三个快捷方式都建得出来
+            FileCreateShortcut A_AhkPath, lnkExe, A_ScriptDir
+            FileCreateShortcut A_Temp "\_tmp_launcher_no_such_target.exe", lnkMissing, A_ScriptDir
+            FileCreateShortcut A_Temp, lnkDir, A_ScriptDir
+            for p in [lnkExe, lnkMissing, lnkDir]
+                Yunit.Assert(FileExist(p) ? true : false, "前置：应能创建测试用 .lnk（" p "）")
+
+            ; ① 真 .lnk → 目标解析成功：path 挂在项上（单测/索引项形状）
+            flat := {name: "x", path: lnkExe, kind: "app"}
+            Yunit.Assert(LauncherCanRevealTarget(flat), "指向真实文件的 .lnk 应支持「打开目标」")
+            Yunit.Assert(LauncherLinkTargetOf(flat) = A_AhkPath
+                , ".lnk 应解析出解释器自身路径，实际 [" LauncherLinkTargetOf(flat) "]")
+            ; ② 生产形状：展示项把 path 放在 src 里（LauncherDisplayItem 的结构）
+            disp := LauncherDisplayItem("AutoHotkey", "", "app", "", "A", "", "", {name: "AutoHotkey", path: lnkExe, kind: "app"})
+            Yunit.Assert(LauncherCanRevealTarget(disp), "展示项（path 在 src 里）也应支持「打开目标」")
+            Yunit.Assert(LauncherLinkTargetOf(disp) = A_AhkPath
+                , "展示项也应解析出同一个目标，实际 [" LauncherLinkTargetOf(disp) "]")
+
+            ; ③ 目标不存在 → 降级为不可用（LauncherLinkTarget 的 FileExist 分支），且不抛
+            Yunit.Assert(!LauncherCanRevealTarget({name: "x", path: lnkMissing, kind: "app"})
+                , "目标不存在的 .lnk 应置灰")
+            Yunit.Assert(LauncherLinkTargetOf({name: "x", path: lnkMissing, kind: "app"}) = ""
+                , "目标不存在的 .lnk 应解析为空串")
+            ; ④ 目标指向目录 → 同样不可用（DirExist 降级，否则会把目录当 exe 去 /select）
+            Yunit.Assert(!LauncherCanRevealTarget({name: "x", path: lnkDir, kind: "app"})
+                , "目标指向目录的 .lnk 应置灰")
+            Yunit.Assert(LauncherLinkTargetOf({name: "x", path: lnkDir, kind: "app"}) = ""
+                , "目标指向目录的 .lnk 应解析为空串")
+
+            ; ⑤ 非 .lnk：exe / 网址 / UWP / 空路径 / 命令 → 全为假，且都不抛
+            notLink := [{name: "exe", path: A_AhkPath, kind: "app"}
+                , {name: "url", path: "https://a.b", kind: "manual"}
+                , {name: "uwp", path: "", kind: "uwp"}
+                , {name: "cmd", path: ">ipconfig", kind: "cmd"}
+                , Map("kind", "web", "src", "报告")]
+            for it in notLink {
+                caught := ""
+                revealed := true
+                try {
+                    revealed := LauncherCanRevealTarget(it)
+                } catch as err {
+                    caught := err.Message
+                }
+                Yunit.Assert(caught = "", "非 .lnk 项不应抛异常（" LauncherItemProp(it, "name") "），实际：" caught)
+                ; 大小写也要认（.LNK 同样是快捷方式），但这里造的是非 .lnk，只断言不命中
+                Yunit.Assert(!revealed, "非 .lnk 项不应支持「打开目标」：" LauncherItemProp(it, "name"))
+            }
+            ; ⑥ 后缀判据只认 .lnk：名字里带 lnk、或只有 "lnk" 三个字母都不算
+            Yunit.Assert(LauncherLinkTargetOf({name: "x", path: "C:\a.lnk.txt", kind: "file"}) = ""
+                , "以 .lnk.txt 结尾不应被当成快捷方式")
+            Yunit.Assert(LauncherLinkTargetOf({name: "x", path: "lnk", kind: "file"}) = ""
+                , "路径过短（< 4 字符）不应被当成快捷方式")
+            ; ⑦ 空值不能抛（菜单在空白处调用时）
+            Yunit.Assert(!LauncherCanRevealTarget(0), "空项应返回 false")
+            Yunit.Assert(LauncherLinkTargetOf(0) = "", "空项应解析为空串")
+        } finally {
+            ; 按具体文件名逐个删除（不用通配），避免误删其它临时文件
+            for p in [lnkExe, lnkMissing, lnkDir]
+                if FileExist(p)
+                    try FileDelete p
+        }
     }
 }
 
