@@ -38,7 +38,9 @@ LauncherFileAutoStart := false
 LauncherUwpAutoRefresh := false
 LauncherIndexAutoRefresh := false
 LauncherEverythingEnabled := false
+LauncherWebIconAutoRefresh := false          ; 引擎图标：单测绝不联网、绝不拉 PowerShell
 LAUNCHER_FILE_CACHE := A_Temp "\_tmp_launcher_files_unit.txt"
+LAUNCHER_WEBICON_DIR := A_Temp "\_tmp_launcher_icons_unit"   ; 也不许碰用户真实的 Data\launcher_icons
 
 ; 测试用的 usage 文件：指到临时目录，绝不碰用户真实的 Data\launcher_usage.ini
 LAUNCHER_USAGE_FILE := A_Temp "\_tmp_launcher_usage_unit.ini"
@@ -372,17 +374,22 @@ class LauncherUnitTest {
             , "丢弃第二段后高 246 < minH，应夹到 " layout["minH"]
                 . "（若为 370，说明 bodyLimit 漏了 bottomPad），实际 " padCase["h"])
 
-        ; B 分支（引擎 + 文件）：225 + 39n。上限 320 时 n=2 得 303 ≤ 320、n=3 得 342 > 320
-        bSecs := [Map("type", "row", "title", "网页搜索", "kind", "web", "count", 1, "empty", 0)
+        ; B 分支（两个引擎磁贴并排 + 文件）：271 + 39n。引擎磁贴占一格 104（旧并排卡片只有 58，故整体高 46）；
+        ;   2 个引擎并排仍只占 1 行，几何与只有 1 个引擎时完全一致。
+        ;   maxH=320 → bodyLimit = 320 − 34 − 10 = 276：引擎磁贴那行底 196 ≤ 276 留下；
+        ;   文件第 1 行底 228+38 = 266 ≤ 276 留下，第 2 行底 305 > 276 丢掉 ⇒ 只剩 1 行、h = 310
+        bSecs := [Map("type", "grid", "title", "网页搜索", "kind", "web", "count", 2, "empty", 0)
             , Map("type", "list", "title", "文件", "kind", "file", "count", 10, "empty", 0)]
         bFit := LauncherFlow(layout, bSecs, 320)
         Yunit.Assert(bFit["secs"].Length = 2
             , "上限 320 时引擎段与文件段都应保留，实际 " bFit["secs"].Length)
-        Yunit.Assert(bFit["secs"][2]["rows"].Length = 2
-            , "上限 320 时文件段应只剩 2 行，实际 " bFit["secs"][2]["rows"].Length)
-        Yunit.Assert(bFit["h"] = 303, "上限 320 时窗口高应为 303（225+39×2），实际 " bFit["h"])
+        Yunit.Assert(bFit["secs"][1]["rows"].Length = 1
+            , "两个引擎磁贴应排在同一行（仍只占 1 行），实际 " bFit["secs"][1]["rows"].Length " 行")
+        Yunit.Assert(bFit["secs"][2]["rows"].Length = 1
+            , "上限 320 时文件段应只剩 1 行，实际 " bFit["secs"][2]["rows"].Length)
+        Yunit.Assert(bFit["h"] = 310, "上限 320 时窗口高应为 310（271+39×1），实际 " bFit["h"])
         ; 被丢掉的行不许留下痕迹：行数 × 行高 + 底部留白 + 状态栏不得越过上限
-        lastRow := bFit["secs"][2]["rows"][2]
+        lastRow := bFit["secs"][2]["rows"][1]
         Yunit.Assert(lastRow["y"] + lastRow["h"] + layout["bottomPad"] + layout["statusH"] <= 320
             , "最后一行底 + 留白 + 状态栏应落在上限内，实际 "
                 . (lastRow["y"] + lastRow["h"] + layout["bottomPad"] + layout["statusH"]))
@@ -454,6 +461,83 @@ class LauncherUnitTest {
             LauncherUsage := savedUsage
             if FileExist(LAUNCHER_USAGE_FILE)
                 try FileDelete LAUNCHER_USAGE_FILE
+        }
+    }
+
+    ; ---- C 分支：两个引擎磁贴并入「应用」网格（应用在前 + 两个引擎并排垫底，单段）----
+    ;   为什么合并：引擎若单独成段，要多付一个段头 26 + 段间 6，1366×768@150%（maxH 331）
+    ;   上两段要 376 装不下 → 引擎被整段过滤，「换引擎入口」在界面上消失。
+    ;   这里钉四件事：① 只有 1 段且 kind=app；② 第 1 项永远是应用（默认回车不许变成搜索）；
+    ;   ③ 末两格是并排的两个引擎、封顶只砍应用（12 项 = 10 应用 + 2 引擎）；
+    ;   ④ 两行装不下时收成一行，但**两个引擎都必须在**（宁可少显示两个应用）。
+    test_C分支引擎并入应用网格() {
+        global LauncherItems, LauncherMaxH, LauncherActiveEngineId, LauncherView
+        global LauncherResults, LauncherLastQuery, LAUNCHER_MIN_H
+        savedItems := LauncherItems
+        savedMaxH := LauncherMaxH
+        savedEngine := LauncherActiveEngineId
+        savedQuery := LauncherLastQuery
+        try {
+            LauncherActiveEngineId := "bing"
+            fakeItems := []
+            Loop 12
+                fakeItems.Push(MakeFakeItem("合并样例" Format("{:02d}", A_Index)))
+            LauncherItems := fakeItems
+
+            ; ① 不限高：单段；总数按两行封顶 12 项（10 应用 + 2 引擎）；h = 344
+            LauncherMaxH := 0
+            LauncherLastQuery := ""
+            LauncherBuildView("合并样例")
+            secs := LauncherView["secs"]
+            Yunit.Assert(secs.Length = 1
+                , "C 分支只应有 1 段（引擎并入应用网格），实际 " secs.Length " 段")
+            Yunit.Assert(secs[1]["type"] = "grid" && secs[1]["kind"] = "app"
+                , "唯一一段应是应用网格（grid/app），实际 [" secs[1]["type"] "/" secs[1]["kind"] "]")
+            Yunit.Assert(secs[1]["countText"] = "12 项"
+                , "应用 12 项时总数应封顶在两行 12 项（10 应用 + 2 引擎），实际 ["
+                    . secs[1]["countText"] "]")
+            Yunit.Assert(LauncherResults.Length = 12
+                , "结果条数应与段条数一致，实际 " LauncherResults.Length)
+            Yunit.Assert(LauncherItemType(LauncherResults[1]) = "app"
+                , "第一项必须是应用（默认选中它，回车不许变成搜索），实际 ["
+                    . LauncherItemType(LauncherResults[1]) "]")
+            Yunit.Assert(LauncherItemType(LauncherResults[LauncherResults.Length]) = "engine"
+                , "最后一项必须是引擎磁贴（第二个引擎），实际 ["
+                    . LauncherItemType(LauncherResults[LauncherResults.Length]) "]")
+            Yunit.Assert(LauncherItemType(LauncherResults[LauncherResults.Length - 1]) = "engine"
+                , "倒数第 2 项必须是引擎磁贴（默认引擎），实际 ["
+                    . LauncherItemType(LauncherResults[LauncherResults.Length - 1]) "]")
+            ; 封顶只砍应用：12 格 = 10 应用 + 2 引擎，故第 10 项仍是应用、第 11 项起才是引擎
+            Yunit.Assert(LauncherItemType(LauncherResults[10]) = "app"
+                , "封顶后第 10 项应仍是应用（只砍应用、不砍引擎），实际 ["
+                    . LauncherItemType(LauncherResults[10]) "]")
+            Yunit.Assert(LauncherItemType(LauncherResults[11]) = "engine"
+                , "封顶后第 11 项就该是第一个引擎（12 格 = 10 应用 + 2 引擎），实际 ["
+                    . LauncherItemType(LauncherResults[11]) "]")
+            Yunit.Assert(LauncherView["h"] = 344, "两行网格应算出 344，实际 " LauncherView["h"])
+
+            ; ② 1366×768@150% 的 maxH=331：两行（344）装不下 → 收成一行；两个引擎都必须在
+            LauncherMaxH := 331
+            LauncherBuildView("合并样例")
+            secs := LauncherView["secs"]
+            Yunit.Assert(secs.Length = 1, "收行后仍应是 1 段（不许整段消失），实际 " secs.Length " 段")
+            Yunit.Assert(LauncherResults.Length = 6
+                , "收成 1 行应是 4 应用 + 2 引擎共 6 项，实际 " LauncherResults.Length)
+            Yunit.Assert(LauncherItemType(LauncherResults[1]) = "app"
+                , "收行后第 1 项仍必须是应用，实际 [" LauncherItemType(LauncherResults[1]) "]")
+            Yunit.Assert(LauncherItemType(LauncherResults[LauncherResults.Length]) = "engine"
+                , "收行后第二个引擎仍必须可见，实际末项 ["
+                    . LauncherItemType(LauncherResults[LauncherResults.Length]) "]")
+            Yunit.Assert(LauncherItemType(LauncherResults[LauncherResults.Length - 1]) = "engine"
+                , "收行后默认引擎仍必须可见（宁可少两个应用），实际倒数第 2 项 ["
+                    . LauncherItemType(LauncherResults[LauncherResults.Length - 1]) "]")
+            Yunit.Assert(LauncherView["h"] = LAUNCHER_MIN_H
+                , "1 行内容 240 应被夹到最小高度 " LAUNCHER_MIN_H "，实际 " LauncherView["h"])
+        } finally {
+            LauncherItems := savedItems
+            LauncherMaxH := savedMaxH
+            LauncherActiveEngineId := savedEngine
+            LauncherLastQuery := savedQuery
         }
     }
 
@@ -862,6 +946,100 @@ class LauncherUnitTest {
         }
         Yunit.Assert(caught = "", "缺 pyFull 不应抛异常，实际：" caught)
         Yunit.Assert(initialsScore = 0, "缺 pyFull 时拼音档整体不参与（wx 应为 0），实际 " initialsScore)
+    }
+
+    ; ---- 展示类别（type）：显式 type 优先，否则按 kind 派生 ----
+    ;   引擎项是唯一的「两个字段各管一半」的现实用例：kind=web 决定启动/提权/常用口径，
+    ;   type=engine 决定画成 app 同款磁贴、右键第一项写「搜索」、去吃 favicon 图标。
+    ;   派生规则一旦写错（比如把 web 派生成 app），引擎就会进「常用」、右键出现「用管理员打开」。
+    test_展示类别派生() {
+        Yunit.Assert(LauncherKindToType("file") = "file", "file → file")
+        Yunit.Assert(LauncherKindToType("cmd") = "cmd", "cmd → cmd")
+        Yunit.Assert(LauncherKindToType("url") = "url", "url → url")
+        Yunit.Assert(LauncherKindToType("web") = "engine", "web → engine")
+        ; 其余启动通道（含任务栏 / 桌面 / 快速启动 / 手写 / UWP）在展示上都是 app
+        for kind in ["app", "taskbar", "desktop", "quicklaunch", "manual", "uwp", ""]
+            Yunit.Assert(LauncherKindToType(kind) = "app", "[" kind "] 应派生为 app")
+        ; 显示项只有 kind 时走派生
+        Yunit.Assert(LauncherItemType(Map("name", "x", "kind", "web")) = "engine"
+            , "未显式给 type 的 web 项应派生为 engine")
+        ; 显式 type 优先于 kind（引擎项就是这条）
+        Yunit.Assert(LauncherItemType(Map("name", "x", "kind", "web", "type", "engine")) = "engine"
+            , "显式 type 优先")
+        ; 索引项是对象字面量（不是 Map）：两条读法都要认
+        Yunit.Assert(LauncherItemType({name: "x", kind: "file"}) = "file"
+            , "对象字面量（索引项）也应能派生")
+        ; 空值不许抛（右键落在空白 / 单测传 0）
+        Yunit.Assert(LauncherItemType(0) = "", "空项应返回空串")
+    }
+
+    ; ---- 引擎项字段契约：kind 保持 web、type 是 engine、path 指向 favicon 缓存 ----
+    ;   两个引擎**各出一项**（并排显示，用户拍板的方案 3），且顺序 = 「默认引擎排最左」：
+    ;   第一项恒为 LauncherEngineActive()，其余按引擎表顺序 —— Alt+1/2 的序号就是从这里来的。
+    test_引擎项字段() {
+        global LauncherActiveEngineId, LAUNCHER_WEBICON_DIR, LAUNCHER_PREFS_FILE
+        savedEngine := LauncherActiveEngineId
+        savedDir := LAUNCHER_WEBICON_DIR
+        savedPrefs := LAUNCHER_PREFS_FILE
+        tempPrefs := A_Temp "\_tmp_launcher_prefs_engine_unit.ini"
+        try {
+            LAUNCHER_WEBICON_DIR := A_Temp "\_tmp_launcher_icons_unit"
+            LAUNCHER_PREFS_FILE := tempPrefs
+            if FileExist(tempPrefs)
+                FileDelete tempPrefs
+            ; ① 偏好为空 → 默认引擎是引擎表第一家（Bing），它必须排第一
+            LauncherActiveEngineId := ""
+            engines := LauncherItemsFromEngines("报告")
+            Yunit.Assert(engines.Length = 2, "两个引擎应各出一项，实际 " engines.Length)
+            Yunit.Assert(engines[1]["name"] = "Bing"
+                , "默认引擎应排第一（Bing），实际 [" engines[1]["name"] "]")
+            Yunit.Assert(engines[2]["name"] = "Google"
+                , "其余按引擎表顺序（Google），实际 [" engines[2]["name"] "]")
+            engItem := engines[1]
+            Yunit.Assert(engItem["kind"] = "web", "引擎项 kind 应保持 web（启动/提权/常用口径不变），实际 [" engItem["kind"] "]")
+            Yunit.Assert(engItem["type"] = "engine", "引擎项 type 应为 engine，实际 [" engItem["type"] "]")
+            Yunit.Assert(engItem["path"] = LAUNCHER_WEBICON_DIR "\bing.ico"
+                , "path 应指向 favicon 缓存，实际 [" engItem["path"] "]")
+            Yunit.Assert(engines[2]["path"] = LAUNCHER_WEBICON_DIR "\google.ico"
+                , "第二项的 path 应指向 google.ico，实际 [" engines[2]["path"] "]")
+            ; 键帽字段已退休：UI 上不再画 Alt+N 键帽（两个磁贴都在眼前，Alt+N 对应第 N 格）
+            Yunit.Assert(engItem["alt"] = "", "引擎项不该再带键帽（alt 应为空），实际 [" engItem["alt"] "]")
+            Yunit.Assert(engines[2]["alt"] = "", "第二项也不该带键帽，实际 [" engines[2]["alt"] "]")
+            Yunit.Assert(!LauncherCanRunAsAdmin(engItem), "引擎项不支持「用管理员打开」")
+            ; 两家的 url 必须各指向自己的搜索接口，且都带上当前关键词
+            Yunit.Assert(InStr(engItem["url"], "bing.com/search?q=") > 0
+                , "第一项 url 应指向 Bing 搜索接口，实际 " engItem["url"])
+            Yunit.Assert(InStr(engines[2]["url"], "google.com/search?q=") > 0
+                , "第二项 url 应指向 Google 搜索接口，实际 " engines[2]["url"])
+            ; 缓存文件不存在时必须降级（0），不能抛错，也不能因为「kind=web」就走 UWP / 解析分支
+            Yunit.Assert(LauncherIconBitmap(engItem, 40) = 0
+                , "favicon 还没下载时应返回 0（绘制层退回品牌色块 + 首字母）")
+
+            ; ② 换默认引擎 → 顺序跟着换：Google 排第一（Alt+1 就打中它）
+            LauncherWebEngineSave("google", tempPrefs)
+            LauncherActiveEngineId := ""
+            engines2 := LauncherItemsFromEngines("报告")
+            Yunit.Assert(engines2.Length = 2, "换引擎后仍应是 2 项，实际 " engines2.Length)
+            Yunit.Assert(engines2[1]["name"] = "Google"
+                , "新的默认引擎应排第一（Google），实际 [" engines2[1]["name"] "]")
+            Yunit.Assert(engines2[2]["name"] = "Bing"
+                , "剩下那家排第二（Bing），实际 [" engines2[2]["name"] "]")
+            Yunit.Assert(InStr(engines2[1]["url"], "google.com/search?q=") > 0
+                , "第一项的 url 应跟着换成 google，实际 " engines2[1]["url"])
+            ; LauncherEnginesOrdered 就是「屏幕顺序」的唯一来源，两处必须一致
+            ordered := LauncherEnginesOrdered()
+            Yunit.Assert(ordered[1]["id"] = "google"
+                , "LauncherEnginesOrdered 第 1 个应是新默认引擎 google，实际 [" ordered[1]["id"] "]")
+            Yunit.Assert(ordered[2]["id"] = "bing"
+                , "LauncherEnginesOrdered 第 2 个应是 bing，实际 [" ordered[2]["id"] "]")
+        } finally {
+            ; 复位：会话缓存 + 隔离的偏好文件都不留给后面的用例
+            LauncherActiveEngineId := savedEngine
+            LAUNCHER_WEBICON_DIR := savedDir
+            LAUNCHER_PREFS_FILE := savedPrefs
+            if FileExist(tempPrefs)
+                try FileDelete tempPrefs
+        }
     }
 
     ; ---- 图标位图契约（LauncherIconBitmap）：正好 px×px / 惰性缓存 / 取不到只降级 ----

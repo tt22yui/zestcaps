@@ -79,6 +79,11 @@ class WebSearchUnitTest {
         Yunit.Assert(engines.Length = 2, "应有两个引擎")
         Yunit.Assert(engines[1]["id"] = "bing", "第一个应为 bing")
         Yunit.Assert(engines[2]["id"] = "google", "第二个应为 google")
+        ; icon 只是个数据字段（本文件是纯函数，不联网）：WebIcon.ahk 拿它拼 -Targets 交给 PowerShell
+        Yunit.Assert(engines[1]["icon"] = "https://www.bing.com/favicon.ico"
+            , "Bing 应带官网 favicon 地址，实际 [" engines[1].Get("icon", "<缺字段>") "]")
+        Yunit.Assert(engines[2]["icon"] = "https://www.google.com/favicon.ico"
+            , "Google 应带官网 favicon 地址，实际 [" engines[2].Get("icon", "<缺字段>") "]")
         Yunit.Assert(LauncherWebSearchUrl(engines[1], "微") = "https://www.bing.com/search?q=%E5%BE%AE"
             , "Bing URL 拼接失败：" LauncherWebSearchUrl(engines[1], "微"))
         Yunit.Assert(LauncherWebSearchUrl(engines[2], "a b") = "https://www.google.com/search?q=a%20b"
@@ -86,7 +91,9 @@ class WebSearchUnitTest {
     }
 
     ; ---- 上次使用的引擎：读写 / 回退 / 只认认识的 id ----
-    ; 设计前提：引擎只展示当前这一家，所以「记住上次选择」必须可靠，否则用户每次都被重置回 Bing
+    ; 设计前提：默认引擎**排在最左**（顺序见 Launcher.ahk 的 LauncherEnginesOrdered），
+    ; 所以「记住上次选择」必须可靠，否则用户每次都被重置回 Bing；本文件只钉偏好读写，
+    ; 排序与 Alt+N 的对应关系由 test_unit_launcher.ahk / test_launcher_gui.ahk 负责。
     test_引擎偏好读写() {
         global LAUNCHER_PREFS_FILE
         savedFile := LAUNCHER_PREFS_FILE
@@ -109,14 +116,13 @@ class WebSearchUnitTest {
         }
     }
 
-    test_引擎查找与键帽() {
+    ; 按 id 查引擎（Alt+N ↔ 第 N 格的映射已由 Launcher.ahk 的 LauncherEnginesOrdered 接管，
+    ; WebSearch.ahk 里的键名换算函数已删，故这里只钉查找）
+    test_引擎查找() {
         Yunit.Assert(LauncherWebEngineById("bing")["name"] = "Bing", "按 id 应能取到 Bing")
         Yunit.Assert(LauncherWebEngineById("google")["name"] = "Google", "按 id 应能取到 Google")
         Yunit.Assert(LauncherWebEngineById("baidu") = "", "不存在的 id 应返回空串")
         Yunit.Assert(LauncherWebEngineById("") = "", "空 id 应返回空串")
-        Yunit.Assert(LauncherWebEngineAltKey(1) = "Alt+1", "第 1 个引擎键帽应为 Alt+1")
-        Yunit.Assert(LauncherWebEngineAltKey(2) = "Alt+2", "第 2 个引擎键帽应为 Alt+2")
-        Yunit.Assert(LauncherWebEngineAltKey(0) = "", "越界索引应返回空串")
     }
 }
 

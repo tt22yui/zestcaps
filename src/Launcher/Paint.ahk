@@ -1,7 +1,7 @@
 ; ==================================================================
 ; 启动器绘制层（Gdip）
 ;   内容模型（view）由 Launcher.ahk 组装，本层只负责画：
-;     view.secs[i] = { type: grid|list|row, title, kind, countText, headY, headH,
+;     view.secs[i] = { type: grid|list, title, kind, countText, headY, headH,
 ;                      rows:[ { y, h, gi, items:[...], empty: 0|Map(t1,t2) } ] }
 ;     view.h    本次窗口高度（随内容变，见 Layout.LauncherFlow）
 ;     view.selR / view.selC / view.hoverR   选中与悬停
@@ -25,8 +25,6 @@ LAUNCHER_FS_CELL    := 12.5
 LAUNCHER_FS_CELLSUB := 10
 LAUNCHER_FS_FNAME   := 13
 LAUNCHER_FS_FDIR    := 11
-LAUNCHER_FS_ENG     := 13
-LAUNCHER_FS_ENGSUB  := 10.5
 LAUNCHER_FS_DIRECT  := 15.5
 LAUNCHER_FS_SUB     := 11
 LAUNCHER_FS_STATUS  := 11
@@ -66,7 +64,7 @@ LauncherPaintWarmUp() {
         return
     started := A_TickCount
     text := "记事本 メモ帳 한글"
-    for role in ["sec", "cell", "fname", "engname", "direct", "status", "badge", "empty2", "key", "keytext"]
+    for role in ["sec", "cell", "fname", "direct", "status", "badge", "empty2", "key", "keytext"]
         LauncherMeasureW(g, text, LauncherPaintFont(role, LauncherScale))
     Gdip_DeleteGraphics(g)
     DebugLog("启动器: 字体预热 " (A_TickCount - started) " ms")
@@ -142,10 +140,6 @@ LauncherFontSize(role) {
             return LAUNCHER_FS_FNAME
         case "fdir":
             return LAUNCHER_FS_FDIR
-        case "engname":
-            return LAUNCHER_FS_ENG
-        case "engsub":
-            return LAUNCHER_FS_ENGSUB
         case "direct":
             return LAUNCHER_FS_DIRECT
         case "sub":
@@ -363,8 +357,6 @@ LauncherPaint(g, scale, view, pal, layout) {
     argbSel     := LauncherArgbA(pal["accent"], 36)
     argbHover   := LauncherArgbA(pal["text"], 14)
     argbStatus  := LauncherArgbA(pal["text"], 6)
-    argbCardBg  := LauncherArgbA(pal["text"], 10)
-    argbCardSel := LauncherArgbA(pal["accent"], 34)
     argbWeak    := LauncherArgbA(pal["text_dim"], LauncherIsLightColor(pal["surface"]) ? 215 : 180)
     argbPlaceholderBg := LauncherArgbA(pal["text"], 22)
 
@@ -410,9 +402,6 @@ LauncherPaint(g, scale, view, pal, layout) {
             if (sec["type"] = "grid") {
                 LauncherDrawGridRow(g, scale, row, isSel, view, pal, layout
                     , argbText, argbDim, argbSel, argbHover, argbPlaceholderBg, argbAccent)
-            } else if (sec["type"] = "row") {
-                LauncherDrawEngineRow(g, scale, row, isSel, view, pal, layout, argbAccent, argbBorder
-                    , argbCardBg, argbCardSel, argbText, argbWeak)
             } else if (sec["kind"] = "url") {
                 LauncherDrawDirect(g, scale, row, isSel, layout, pal, argbAccent, argbText, argbWeak)
             } else {
@@ -457,7 +446,12 @@ LauncherCellSelected(rowGi, col, view) {
     return (rowGi = view["selR"] && col = view["selC"])
 }
 
-; ---- 网格行：背板 + 图标 + 名称 ----
+; ---- 网格行：背板 + 图标 + 名称（应用结果 / 常用 / 引擎磁贴 三者同款）----
+;   引擎磁贴不另画一套：它与 app 单元的差别只在「图标底色的来源」——
+;     · app：有真图标就贴图，没有就画淡色空心块 + 首字（维持原样）；
+;     · engine：有官网 favicon（缓存文件）就贴图，没有就用**品牌色**块 + 白色首字母。
+;   为什么引擎不用灰色占位块：Bing / Google 的品牌色本身就是识别信息，涂灰等于丢了它。
+;   分支一律走 LauncherItemType（app | engine | file | url | cmd），不再散着判 kind。
 LauncherDrawGridRow(g, scale, row, isSel, view, pal, layout
     , argbText, argbDim, argbSel, argbHover, argbPlaceholderBg, argbAccent) {
     padX := layout["padX"]
@@ -483,9 +477,15 @@ LauncherDrawGridRow(g, scale, row, isSel, view, pal, layout
 
         ix := cellX + (cellW - iconSize) / 2
         iy := padTop + (padSize - iconSize) / 2
-        placeholder := (item["kind"] = "cmd") ? ">" : item["name"]
-        iconBg := (item["kind"] = "cmd") ? LauncherArgbA(pal["accent"], 40) : argbPlaceholderBg
-        iconFg := (item["kind"] = "cmd") ? argbAccent : argbDim
+        itype := LauncherItemType(item)
+        placeholder := (itype = "cmd") ? ">" : item["name"]
+        iconBg := (itype = "cmd") ? LauncherArgbA(pal["accent"], 40) : argbPlaceholderBg
+        iconFg := (itype = "cmd") ? argbAccent : argbDim
+        if (itype = "engine") {
+            ; 引擎：底色取引擎自己的品牌色，字用白色（深色块上灰字看不见）
+            iconBg := LauncherItemArgb(item, argbPlaceholderBg)
+            iconFg := LauncherArgb("FFFFFF")
+        }
         LauncherDrawRowIcon(g, item, iconPx, ix * scale, iy * scale
             , iconBg, iconFg, placeholder, scale, Round(13 * scale), "cell")
 
@@ -496,60 +496,6 @@ LauncherDrawGridRow(g, scale, row, isSel, view, pal, layout
         LauncherDrawText(g, item["name"], LauncherPaintFont("cell", scale)
             , LauncherPaintFormat(1, 3, false, 0), nameColor
             , cellX * scale, nameY * scale, cellW * scale, layout["cellNameH"] * scale)
-    }
-}
-
-; ---- 引擎行：两张并排卡片 ----
-LauncherDrawEngineRow(g, scale, row, isSel, view, pal, layout, argbAccent, argbBorder
-    , argbCardBg, argbCardSel, argbText, argbWeak) {
-    padX := layout["padX"]
-    padW := layout["w"] - padX * 2
-    gap := layout["engineGap"]
-    n := row["count"]
-    if (n < 1)
-        return
-    cardW := (padW - gap * (n - 1)) / n
-    for c, item in row["items"] {
-        col := c - 1                                  ; 1 基遍历下标 → 0 基列号
-        x := padX + col * (cardW + gap)
-        selected := isSel && LauncherCellSelected(row["gi"], col, view)
-        LauncherFillRoundRect(g, selected ? argbCardSel : argbCardBg, x * scale, row["y"] * scale
-            , cardW * scale, row["h"] * scale, 12 * scale)
-        if selected
-            LauncherStrokeRoundRect(g, LauncherArgbA(pal["accent"], 150), x * scale, row["y"] * scale
-                , cardW * scale, row["h"] * scale, 12 * scale, Max(1, Round(scale)))
-        else
-            LauncherStrokeRoundRect(g, argbBorder, x * scale, row["y"] * scale
-                , cardW * scale, row["h"] * scale, 12 * scale, Max(1, Round(scale)))
-
-        iconSize := 28
-        ix := x + 14
-        iy := row["y"] + (row["h"] - iconSize) / 2
-        ; 引擎卡片没有真图标（kind="web" → LauncherIconBitmap 直接给 0），
-        ; 这里只画「色块 + 引擎短名」，与旧行为一致
-        LauncherDrawRowIcon(g, item, Round(iconSize * scale), ix * scale, iy * scale
-            , LauncherArgb(item["color"]), LauncherArgb("FFFFFF"), item["tag"], scale
-            , Round(8 * scale), "engname")
-
-        textX := ix + iconSize + 11
-        keyW := 50
-        textW := Max(40, x + cardW - textX - keyW - 6)
-        LauncherDrawText(g, "用 " item["name"] " 搜索", LauncherPaintFont("engname", scale)
-            , LauncherPaintFormat(0, 3), selected ? argbAccent : argbText
-            , textX * scale, (row["y"] + 9) * scale, textW * scale, 18 * scale)
-        LauncherDrawText(g, item["sub"], LauncherPaintFont("engsub", scale)
-            , LauncherPaintFormat(0, 3), argbWeak
-            , textX * scale, (row["y"] + 28) * scale, textW * scale, 16 * scale)
-
-        if (item["alt"] != "") {
-            kw := Max(30 * scale, LauncherMeasureW(g, item["alt"], LauncherPaintFont("key", scale)) + 10 * scale)
-            kx := x + cardW - kw - 12
-            ky := row["y"] + (row["h"] - 16) / 2
-            LauncherFillRoundRect(g, LauncherArgbA(pal["text"], 16), kx * scale, ky * scale, kw, 16 * scale, 3 * scale)
-            LauncherStrokeRoundRect(g, LauncherArgbA(pal["text"], 30), kx * scale, ky * scale, kw, 16 * scale, 3 * scale, Max(1, Round(scale)))
-            LauncherDrawText(g, item["alt"], LauncherPaintFont("key", scale), LauncherPaintFormat(1, 0)
-                , LauncherArgb(pal["text_dim"]), kx * scale, ky * scale, kw, 16 * scale)
-        }
     }
 }
 

@@ -8,13 +8,17 @@
 ; 依赖：无（可单独 include 做单测）
 ; ==================================================================
 
-; 引擎表（顺序即展示顺序；short/color 供绘制层画图标）
+; 引擎表（顺序即展示顺序；short/color 供绘制层画图标，icon 供后台缓存官网 favicon）
+;   icon 只是一个**数据字段**：本文件是纯函数、不联网也不碰磁盘，真正的下载由
+;   WebIcon.ahk 在后台跑（它拿这里的 id + icon 拼 -Targets 交给 PowerShell）。
 LauncherWebEngines() {
     return [
         Map("id", "bing", "name", "Bing", "short", "b", "color", "0C8484"
-            , "host", "bing.com", "url", "https://www.bing.com/search?q="),
+            , "host", "bing.com", "url", "https://www.bing.com/search?q="
+            , "icon", "https://www.bing.com/favicon.ico"),
         Map("id", "google", "name", "Google", "short", "G", "color", "4285F4"
-            , "host", "google.com", "url", "https://www.google.com/search?q=")
+            , "host", "google.com", "url", "https://www.google.com/search?q="
+            , "icon", "https://www.google.com/favicon.ico")
     ]
 }
 
@@ -55,11 +59,6 @@ LauncherWebEngineSave(id, file := "") {
             DirCreate(dir)
         IniWrite id, file, "Web", "Engine"
     }
-}
-
-; 引擎切换键：第 index 个引擎对应的 Alt+N（超出范围返回 ""）
-LauncherWebEngineAltKey(index) {
-    return (index >= 1 && index <= 9) ? "Alt+" index : ""
 }
 
 ; 常见顶级域：只认这些，避免把 "报告.docx"、"main.cpp" 当成网址

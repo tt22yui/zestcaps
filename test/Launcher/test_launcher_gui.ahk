@@ -4,9 +4,11 @@
 ;   1) 打开后窗口 / 输入框 / 画布 / 位图 / 视图模型都已就绪
 ;   2) 主题调色板、图标源尺寸、窗口圆角
 ;   3) 第 1 步解析：空白 / 网址 / 关键词 / ' 文件 / > 命令
-;   4) 第 2 步分流：C（应用网格 + 引擎）、B（引擎 + 文件列表）、A（网址直达 + 引擎）
+;   4) 第 2 步分流：C（应用网格，两个引擎磁贴并排垫在**末尾**）、B（引擎磁贴 + 文件列表）、
+;      A（网址直达 + 引擎磁贴）
 ;   5) 第 3 步导航：←→↑↓ 二维移动，跨段时列号夹取
-;   6) 命中测试：LauncherFlowHit 把点映射到 (行, 列)
+;   6) 命中测试：LauncherFlowHit 把点映射到 (行, 列)——含「点引擎磁贴要命中」（旧 row 段在这里
+;      读 sec["padW"] 抛 "Item has no value"，右键/悬停/点击全废）
 ;   7) 首页只有一段「常用」：只收应用（文件/命令/网页不进网格），且只收用过 ≥2 次的
 ;   8) 窗口高度随内容变化，且不超出工作区（窗口太高会被任务栏压住状态栏）
 ;   9) Esc 关窗（走 WM_KEYDOWN → OnMessage，必须是排队消息）
@@ -43,6 +45,9 @@ LAUNCHER_FILE_CACHE := A_Temp "\_tmp_launcher_files_gui.txt"
 LauncherFileAutoStart := false
 LauncherIndexAutoRefresh := false
 LauncherEverythingEnabled := false
+; 引擎图标：目录指到临时目录 + 关掉自动下载 —— 测试既不许联网，也不许碰用户真实 Data\launcher_icons
+LAUNCHER_WEBICON_DIR := A_Temp "\_tmp_launcher_icons_gui"
+LauncherWebIconAutoRefresh := false
 ; 「启用文件搜索」现在同时管「B 分支要不要出文件段」：测试必须显式打开，
 ; 否则结果会随用户 config.ini 里的开关而变（用例不该依赖本机配置）
 FileSearchEnabled := true
@@ -325,46 +330,188 @@ Check(LauncherStatusRightText = "←→↑↓ 选择 · ↵ 运行 · 空格 搜
 Check(InStr(LauncherStatusRightText, "空格") > 0, "空输入提示应露出文件搜索入口")
 
 ; ------------------------------------------------------------------
-; C 分支：应用有结果 → 网格 + 引擎
+; C 分支：应用有结果 → 应用与**两个**引擎磁贴**同一段**网格（引擎并排垫在末尾）
 ; ------------------------------------------------------------------
 Step("C 分支断言")
 LauncherEdit.Value := "记事"
 LauncherRefresh()
 Sleep 120
-Check(LauncherSections.Length = 2, "C 分支应有两段，实际 " LauncherSections.Length)
-Check(SecType(1) = "grid" && SecKind(1) = "app", "第一段应为应用网格")
-Check(SecType(2) = "row" && SecKind(2) = "web", "第二段应为引擎卡片")
-Check(SecItemCount(1) >= 1, "应用段应有结果")
-Check(SecItemCount(2) = 1, "引擎段只显示当前引擎 1 项，实际 " SecItemCount(2))
+Check(LauncherSections.Length = 1, "C 分支应只有 1 段（引擎并入应用网格），实际 " LauncherSections.Length)
+Check(SecType(1) = "grid" && SecKind(1) = "app", "唯一一段应为应用网格（grid/app）")
+Check(SecTitle(1) = "应用", "段标题应仍是「应用」，实际 [" SecTitle(1) "]")
+Check(SecItemCount(1) = 3, "「记事」命中 1 个应用 + 2 个引擎，应共 3 项，实际 " SecItemCount(1))
+Check(LauncherSections[1]["countText"] = SecItemCount(1) " 项"
+    , "段标题条数应含引擎磁贴，实际 [" LauncherSections[1]["countText"] "]")
+Check(LauncherRows.Length = 1, "3 项应排成 1 行（每行 6 列），实际 " LauncherRows.Length " 行")
 Check(LauncherSelRow = 0 && LauncherSelCol = 0, "默认应选中第一行第一列")
 lgCHeight := LauncherWinH
-Check(lgCHeight > 200, "C 分支窗口高度应大于 200，实际 " lgCHeight)
+; 单段 1 行 = contentTop 66 + 段头 26 + 单元 104 + bottomPad 10 + statusH 34 = 240，被 minH 夹到 250
+; （引擎从 1 项变成并排 2 项后仍是 1 行，所以这条几何不动）
+Check(lgCHeight = LAUNCHER_MIN_H
+    , "C 分支 1 行应落到最小高度 " LAUNCHER_MIN_H "（内容 240 < minH），实际 " lgCHeight)
 
-; 引擎项内容：默认 Bing，另一家收在 Alt+2 键帽里，URL 含关键词的百分号编码
-lgEngineRow := LauncherRows[LauncherRows.Length]
-Check(lgEngineRow["type"] = "row", "最后一行应是引擎行")
-Check(lgEngineRow["items"][1]["name"] = "Bing", "默认引擎应为 Bing")
-Check(lgEngineRow["items"][1]["alt"] = "Alt+2", "另一家应作为 Alt+2 键帽提示，实际 [" lgEngineRow["items"][1]["alt"] "]")
-Check(InStr(lgEngineRow["items"][1]["url"], "bing.com/search?q=") > 0, "Bing URL 应指向搜索接口")
-Check(InStr(lgEngineRow["items"][1]["url"], "%E8%AE%B0%E4%BA%8B") > 0
-    , "关键词应按 UTF-8 编码进 URL，实际 " lgEngineRow["items"][1]["url"])
+; 两个引擎必须是**末尾两格**：默认选中第一格仍是匹配最好的应用，回车不会变成搜索
+lgLastItem := LauncherResults[LauncherResults.Length]
+lgFirstEngine := LauncherResults[LauncherResults.Length - 1]
+Check(lgFirstEngine["name"] = "Bing", "倒数第 2 项应是默认引擎 Bing（第一个引擎格），实际 ["
+    . lgFirstEngine["name"] "]")
+Check(lgLastItem["name"] = "Google", "末项应是另一家引擎 Google（第二个引擎格），实际 ["
+    . lgLastItem["name"] "]")
+Check(LauncherResults[1]["type"] != "engine"
+    , "第一项不许是引擎（否则默认回车就变成搜索），实际 type=[" LauncherResults[1]["type"] "]")
+Check(LauncherItemType(LauncherResults[1]) = "app", "第一项应是应用磁贴")
+
+; 两个引擎项都要满足「双字段」契约：kind 仍是 web（启动/提权/常用都按它走，行为不变），
+; type 是 engine（只影响展示与右键文案）；alt 已置空（键帽语义改由「Alt+N 对应第 N 格」接管）。
+for lgEng in [lgFirstEngine, lgLastItem] {
+    Check(lgEng["kind"] = "web", "引擎项 kind 应保持 web，实际 [" lgEng["kind"] "]")
+    Check(lgEng["type"] = "engine", "引擎项 type 应为 engine，实际 [" lgEng["type"] "]")
+    Check(LauncherItemType(lgEng) = "engine", "LauncherItemType 应认显式 type=engine")
+    Check(lgEng["alt"] = "", "引擎项不该再带键帽（alt 应为空），实际 [" lgEng["alt"] "]")
+    Check(LauncherCanRunAsAdmin(lgEng) = false, "引擎项不应支持「用管理员打开」")
+}
+Check(InStr(lgFirstEngine["url"], "bing.com/search?q=") > 0, "第一格的 Bing URL 应指向搜索接口")
+Check(InStr(lgLastItem["url"], "google.com/search?q=") > 0, "第二格的 Google URL 应指向搜索接口")
+Check(InStr(lgLastItem["url"], "%E8%AE%B0%E4%BA%8B") > 0
+    , "关键词应按 UTF-8 编码进 URL，实际 " lgLastItem["url"])
+; 图标管线从 Map 的 path 取图（LauncherIconDesc）：必须指向隔离目录，绝不许落到用户真实 Data
+Check(lgFirstEngine["path"] = LAUNCHER_WEBICON_DIR "\bing.ico"
+    , "第一格引擎 path 应指向隔离目录的 bing.ico，实际 [" lgFirstEngine["path"] "]")
+Check(lgLastItem["path"] = LAUNCHER_WEBICON_DIR "\google.ico"
+    , "第二格引擎 path 应指向隔离目录的 google.ico，实际 [" lgLastItem["path"] "]")
+Check(LauncherItemType(Map("name", "x", "kind", "web")) = "engine", "未显式给 type 时 web 应派生为 engine")
+Check(LauncherItemType(Map("name", "x", "kind", "file")) = "file", "file kind 应派生为 file")
+Check(LauncherItemType(Map("name", "x", "kind", "cmd")) = "cmd", "cmd kind 应派生为 cmd")
+Check(LauncherItemType(Map("name", "x", "kind", "url")) = "url", "url kind 应派生为 url")
+Check(LauncherItemType(Map("name", "x", "kind", "app")) = "app", "app kind 应派生为 app")
 
 ; ------------------------------------------------------------------
-; 二维导航：↓ 到引擎行、→ 换引擎、↑ 回网格
+; 引擎磁贴命中（右键可达性的钉子）
+;   旧实现把 LauncherView["secs"]（view 段，没有 padW 键）喂给 LauncherFlowHit，
+;   而 FlowHit 的 "row" 分支要读 sec["padW"] → 在引擎卡片上悬停/点击/右键一律抛
+;   "Item has no value"。现在引擎是普通 grid 单元，命中走 layout["cellW"] 分支。
+;   这里直接调「鼠标路径用的那个函数」，点合并段的**末尾两格**（两个引擎并排）。
+;   末格 = 第二个引擎（Google），倒数第 2 格 = 默认引擎（Bing）。
+; ------------------------------------------------------------------
+lgLayoutE := LauncherLayout()
+lgFlowE := Map("secs", LauncherView["secs"])
+lgEngineGeo := LauncherSections[1]["rows"][1]
+lgEngineGi := lgEngineGeo["gi"]
+lgEngineCol := SecItemCount(1) - 1
+lgEngineHitErr := ""
+lgEngineHit := 0
+try
+    lgEngineHit := LauncherFlowHit(lgLayoutE, lgFlowE
+        , lgLayoutE["padX"] + lgLayoutE["cellW"] * lgEngineCol + 10, lgEngineGeo["y"] + 10)
+catch as lgEngineCatchErr
+    lgEngineHitErr := lgEngineCatchErr.Message
+Check(lgEngineHitErr = "", "在引擎磁贴上做命中测试不应抛异常，实际 [" lgEngineHitErr "]")
+Check(IsObject(lgEngineHit) && lgEngineHit["gi"] = lgEngineGi && lgEngineHit["c"] = lgEngineCol
+    , "点引擎磁贴应命中该行第 " lgEngineCol " 列（gi=" lgEngineGi "），实际 "
+    . (IsObject(lgEngineHit) ? lgEngineHit["gi"] "," lgEngineHit["c"] : "<未命中>"))
+; 命中结果必须真的能取到引擎项（右键菜单拿的就是这一项）
+lgHitItem := 0
+if IsObject(lgEngineHit)
+    lgHitItem := LauncherRows[lgEngineHit["gi"] + 1]["items"][lgEngineHit["c"] + 1]
+Check(IsObject(lgHitItem) && lgHitItem["type"] = "engine"
+    , "命中结果应指向引擎项（右键菜单据此弹「搜索」），实际 type=["
+    . (IsObject(lgHitItem) ? lgHitItem["type"] : "<取不到项>") "]")
+Check(IsObject(lgHitItem) && lgHitItem["name"] = "Google"
+    , "末格应是第二个引擎 Google，实际 [" (IsObject(lgHitItem) ? lgHitItem["name"] : "") "]")
+; 倒数第 2 格同样必须命中引擎项（默认引擎那格，右键也要能弹「搜索」）
+lgEngineCol2 := SecItemCount(1) - 2
+lgEngineHitFirst := LauncherFlowHit(lgLayoutE, lgFlowE
+    , lgLayoutE["padX"] + lgLayoutE["cellW"] * lgEngineCol2 + 10, lgEngineGeo["y"] + 10)
+lgHitItem2 := 0
+if IsObject(lgEngineHitFirst)
+    lgHitItem2 := LauncherRows[lgEngineHitFirst["gi"] + 1]["items"][lgEngineHitFirst["c"] + 1]
+Check(IsObject(lgHitItem2) && LauncherItemType(lgHitItem2) = "engine"
+    , "倒数第 2 格（默认引擎）也应命中引擎项，实际 type=["
+    . (IsObject(lgHitItem2) ? LauncherItemType(lgHitItem2) : "<取不到项>") "]")
+Check(IsObject(lgHitItem2) && lgHitItem2["name"] = "Bing"
+    , "倒数第 2 格应是默认引擎 Bing，实际 [" (IsObject(lgHitItem2) ? lgHitItem2["name"] : "") "]")
+; 列的夹取：点最右一格之外仍应落在本行内（列号夹到 count-1），不许返回越界列
+lgEngineHit2 := LauncherFlowHit(lgLayoutE, lgFlowE
+    , lgLayoutE["padX"] + lgLayoutE["cellW"] * (lgLayoutE["cols"] - 1) + 10, lgEngineGeo["y"] + 10)
+Check(IsObject(lgEngineHit2) && lgEngineHit2["c"] = SecItemCount(1) - 1
+    , "点超出项数的格应把列号夹到 " (SecItemCount(1) - 1) "，实际 "
+    . (IsObject(lgEngineHit2) ? lgEngineHit2["c"] : -1))
+
+; ------------------------------------------------------------------
+; 二维导航：单段单行（应用 + 两个引擎同一行）
+;   ↓ 不越界；→ 依次走到两个引擎格（提示换成「↵ 搜索」）；再 → 夹在最后一列；←← 回应用格
 ; ------------------------------------------------------------------
 Step("导航断言")
 LauncherSelectMove(0, 1)
-Check(LauncherSelRow = 1, "↓ 后应到引擎行，实际 " LauncherSelRow)
+Check(LauncherSelRow = 0, "单段单行时 ↓ 不应越界，实际 " LauncherSelRow)
 Check(LauncherSelCol = 0, "↓ 后列应保持 0，实际 " LauncherSelCol)
-Check(LauncherStatusRightText = "↵ 搜索 · Alt+2 换引擎 · esc 关闭"
-    , "选中引擎后提示应切换，实际 [" LauncherStatusRightText "]")
-Check(InStr(LauncherStatusRightText, "Alt+2") > 0
-    , "引擎提示里应有换引擎键帽 Alt+2，实际 [" LauncherStatusRightText "]")
+; ⚠️ 这里不能断言全局 LauncherSel：LauncherSelectMove 在「没有真的移动」时会提前 return
+;   （`if !moved return`，早于 `LauncherSel := cur["flat"]`），所以单行布局下的 ↓ 之后它仍是
+;   上一次的值（Open 时置 0）。旧用例能断言它，是因为当时 ↓ 真能移到引擎行、把 LauncherSel 写成 1。
+;   改判「当前项」本身（更强）：↓ 之后选中的必须仍是第 1 个扁平项（flat 从 1 起）。
+Check(IsObject(LauncherCurItem()) && LauncherCurItem()["flat"] = 1
+    , "↓ 后仍应选中第 1 个扁平项，实际 ["
+    . (IsObject(LauncherCurItem()) ? LauncherCurItem()["flat"] : "<无选中>") "]")
 LauncherSelectMove(1, 0)
-Check(LauncherSelCol = 0, "只有一个引擎时 → 应夹在 0 列，实际 " LauncherSelCol)
-LauncherSelectMove(0, -1)
-Check(LauncherSelRow = 0, "↑ 应回到网格行，实际 " LauncherSelRow)
+Check(LauncherSelCol = 1, "→ 应移到第 1 个引擎格（第 2 列），实际 " LauncherSelCol)
+Check(IsObject(LauncherCurItem()) && LauncherCurItem()["name"] = "Bing"
+    , "第 2 列应是默认引擎 Bing，实际 ["
+    . (IsObject(LauncherCurItem()) ? LauncherCurItem()["name"] : "<无选中>") "]")
+; 两个引擎都在眼前，提示里不再有「Alt+N 换引擎」这一项（键帽语义由 Alt+N 对应第 N 格接管）
+Check(LauncherStatusRightText = "↵ 搜索 · esc 关闭"
+    , "选中引擎后提示应为引擎版，实际 [" LauncherStatusRightText "]")
+Check(InStr(LauncherStatusRightText, "换引擎") = 0
+    , "两个磁贴都在眼前，不该再有「换引擎」提示，实际 [" LauncherStatusRightText "]")
+LauncherSelectMove(1, 0)
+Check(LauncherSelCol = 2, "再 → 应移到第 2 个引擎格（第 3 列），实际 " LauncherSelCol)
+Check(IsObject(LauncherCurItem()) && LauncherCurItem()["name"] = "Google"
+    , "第 3 列应是另一家引擎 Google，实际 ["
+    . (IsObject(LauncherCurItem()) ? LauncherCurItem()["name"] : "<无选中>") "]")
+Check(LauncherStatusRightText = "↵ 搜索 · esc 关闭"
+    , "第二个引擎格的提示应与第一个一致，实际 [" LauncherStatusRightText "]")
+LauncherSelectMove(1, 0)
+Check(LauncherSelCol = 2, "已是最后一列，再 → 应夹住不动，实际 " LauncherSelCol)
+LauncherSelectMove(-1, 0)
+LauncherSelectMove(-1, 0)
+Check(LauncherSelCol = 0, "←← 应回到应用格，实际 " LauncherSelCol)
 Check(LauncherSel = 1, "选中项应回到第 1 个扁平项，实际 " LauncherSel)
+
+; ------------------------------------------------------------------
+; 默认引擎排最左：Alt+1 / Alt+2 的下标 = 屏幕上从左到右的第 N 格
+;   把偏好写成 google 并清掉会话缓存，重刷后第一格必须是 Google、第二格 Bing，
+;   且第一格 url 真的指向 google.com（顺序换了，快捷键语义才跟着对齐）。
+;   测完恢复 Bing + 复位会话缓存，避免污染后面所有用例。
+; ------------------------------------------------------------------
+Step("默认引擎排最左")
+LauncherWebEngineSave("google", LAUNCHER_PREFS_FILE)
+LauncherActiveEngineId := ""                 ; 清缓存 → 下次 LauncherEngineActive() 重读偏好
+LauncherEdit.Value := "记事"
+LauncherRefresh()
+Sleep 150
+Check(SecItemCount(1) = 3, "换默认引擎后仍应是 1 应用 + 2 引擎共 3 项，实际 " SecItemCount(1))
+lgOrderEngine1 := LauncherRows[1]["items"][2]        ; 第 1 个引擎格
+lgOrderEngine2 := LauncherRows[1]["items"][3]        ; 第 2 个引擎格
+Check(lgOrderEngine1["name"] = "Google", "默认引擎换了以后第一格应是 Google，实际 ["
+    . lgOrderEngine1["name"] "]")
+Check(lgOrderEngine2["name"] = "Bing", "第二格应是另一家引擎 Bing，实际 ["
+    . lgOrderEngine2["name"] "]")
+Check(InStr(lgOrderEngine1["url"], "google.com/search?q=") > 0
+    , "第一格的 url 应指向 google.com，实际 " lgOrderEngine1["url"])
+Check(InStr(lgOrderEngine1["url"], "%E8%AE%B0%E4%BA%8B") > 0
+    , "第一格也要带上当前关键词（Alt+1 就是用它搜），实际 " lgOrderEngine1["url"])
+; 顺序函数的返回值与屏幕上看到的顺序必须一致（Alt+N 打中的是第 N 格）
+Check(LauncherEnginesOrdered()[1]["id"] = "google"
+    , "LauncherEnginesOrdered 的第 1 个应是新默认引擎 google，实际 ["
+    . LauncherEnginesOrdered()[1]["id"] "]")
+Check(LauncherItemType(lgOrderEngine1) = "engine" && LauncherItemType(lgOrderEngine2) = "engine"
+    , "两个引擎格都应是 engine 磁贴")
+; 复位：把偏好与会话缓存都还回 Bing
+LauncherWebEngineSave("bing", LAUNCHER_PREFS_FILE)
+LauncherActiveEngineId := "bing"
+LauncherRefresh()
+Sleep 150
+Check(LauncherRows[1]["items"][2]["name"] = "Bing", "复原后第一格应回到 Bing，实际 ["
+    . LauncherRows[1]["items"][2]["name"] "]")
 
 ; 选中必须只落在「一个单元格」上：早先只判行号，一行 6 个图标全高亮，
 ; ←→ 移动看不出变化（用户以为方向键没有焦点框）
@@ -372,7 +519,7 @@ Check(LauncherSel = 1, "选中项应回到第 1 个扁平项，实际 " Launcher
 LauncherEdit.Value := "样"
 LauncherRefresh()
 Sleep 150
-Check(SecItemCount(1) = 2, "「样」应命中 2 个应用用于列判定，实际 " SecItemCount(1))
+Check(SecItemCount(1) = 4, "「样」应命中 2 个应用 + 2 个引擎共 4 项，实际 " SecItemCount(1))
 Check(LauncherSelCol = 0, "换查询后列应重置为 0，实际 " LauncherSelCol)
 Check(LauncherCellSelected(0, 0, LauncherView), "同行同列（第 1 项）应判为选中")
 Check(!LauncherCellSelected(0, 1, LauncherView), "同行第 2 列不应判为选中（那是整行高亮的 bug）")
@@ -388,11 +535,11 @@ Check(LauncherSelCol = 0, "← 后应回到第 1 列，实际 " LauncherSelCol)
 ; 命中测试：点映射到 (行, 列)
 ; ------------------------------------------------------------------
 Step("命中测试断言")
-; 用「样」同时命中手写样例与 UWP 样例，网格才有第二列可点
+; 用「样」同时命中手写样例与 UWP 样例，网格才有第二列可点（+ 2 个引擎共 4 项）
 LauncherEdit.Value := "样"
 LauncherRefresh()
 Sleep 120
-Check(SecItemCount(1) = 2, "「样」应命中 2 个应用，实际 " SecItemCount(1))
+Check(SecItemCount(1) = 4, "「样」应命中 2 个应用 + 2 个引擎共 4 项，实际 " SecItemCount(1))
 lgLayout := LauncherLayout()
 lgFlow := Map("secs", LauncherView["secs"])
 lgRowY := LauncherSections[1]["rows"][1]["y"]
@@ -408,7 +555,7 @@ lgHitF := LauncherFlowHit(lgLayout, lgFlow, lgLayout["padX"] + 10.4, lgRowY + 3.
 Check(IsObject(lgHitF) && lgHitF["gi"] = 0 && lgHitF["c"] = 0, "浮点坐标也应正常命中（不能被类型卡住）")
 
 ; ------------------------------------------------------------------
-; B 分支：应用无结果 → 引擎 + 文件列表（10 条）
+; B 分支：应用无结果 → 两个引擎磁贴并排 + 文件列表（10 条）
 ; ------------------------------------------------------------------
 Step("B 分支断言")
 LauncherFileIndexReset(lgFiles)
@@ -417,14 +564,26 @@ LauncherEdit.Value := "报告"
 LauncherRefresh()
 Sleep 150
 Check(LauncherSections.Length = 2, "B 分支应有两段，实际 " LauncherSections.Length)
-Check(SecType(1) = "row" && SecKind(1) = "web", "第一段应为引擎卡片")
+Check(SecType(1) = "grid" && SecKind(1) = "web", "第一段应为引擎磁贴（grid 段）")
 Check(SecType(2) = "list" && SecKind(2) = "file", "第二段应为文件列表")
+; 引擎段现在是**并排 2 项**（同一行），段标题仍是「网页搜索」
+Check(SecItemCount(1) = 2, "引擎段应并排 2 个磁贴，实际 " SecItemCount(1))
+Check(LauncherSections[1]["title"] = "网页搜索"
+    , "引擎段标题应仍是「网页搜索」，实际 [" LauncherSections[1]["title"] "]")
+Check(LauncherSections[1]["rows"].Length = 1
+    , "两个引擎磁贴应排在同一行，实际 " LauncherSections[1]["rows"].Length " 行")
+Check(LauncherSections[1]["rows"][1]["items"][1]["name"] = "Bing"
+    , "引擎段第 1 格应是默认引擎 Bing，实际 ["
+    . LauncherSections[1]["rows"][1]["items"][1]["name"] "]")
+Check(LauncherSections[1]["rows"][1]["items"][2]["name"] = "Google"
+    , "引擎段第 2 格应是另一家引擎 Google，实际 ["
+    . LauncherSections[1]["rows"][1]["items"][2]["name"] "]")
 ; 本节把可用高度上限钉成 10000（见顶部 PinMaxH），故条数应是满额的 10 条；
 ; 「矮屏按高度截断」由后面「高度上限截断断言」小节专门验，两者分开、都不依赖真实屏幕
 Check(SecItemCount(2) = 10, "文件段应显示满额 10 条，实际 " SecItemCount(2))
 Check(LauncherSelRow = 0 && LauncherSelCol = 0, "默认应选中第一个引擎")
 Check(LauncherWinH > lgCHeight, "B 分支（文件列表）应比 C 分支更高，实际 " LauncherWinH " vs " lgCHeight)
-Check(LauncherStatusRightText = "↵ 搜索 · Alt+2 换引擎 · esc 关闭", "选中引擎时提示应为引擎版")
+Check(LauncherStatusRightText = "↵ 搜索 · esc 关闭", "选中引擎时提示应为引擎版")
 
 ; 文件行内容：文件名 + 父目录
 lgFileRow := LauncherRows[2]
@@ -477,13 +636,18 @@ LauncherPlace(&lgTruncX, &lgTruncY)
 Check(LauncherMaxH = 320, "高度上限开关应生效（期望 320），实际 " LauncherMaxH)
 LauncherRefresh()
 Sleep 150
-; B 分支高度 = 225 + 39n：n=2 得 303 ≤ 320，n=3 得 342 > 320，故应剩 2 条
-Check(SecItemCount(2) = 2, "注入上限 320 后文件段应剩 2 条，实际 " SecItemCount(2))
-; 段标题的条数必须跟着截断改写：变异「去掉 secs[i]["count"] := kept」时 rows 仍是 2 条、
+; B 分支高度 = 271 + 39n（引擎磁贴占一格 104；旧并排卡片只有 58，故比 225+39n 高 46）：
+;   引擎从 1 项变成并排 2 项仍只占 1 行，几何不变。
+;   bodyLimit = 320 − 状态栏 34 − 留白 10 = 276；引擎磁贴那行底 196 ≤ 276 留下；
+;   文件第 1 行底 228+38 = 266 ≤ 276 留下，第 2 行底 305 > 276 丢掉 ⇒ 只剩 1 条，h = 310
+Check(SecItemCount(2) = 1, "注入上限 320 后文件段应剩 1 条，实际 " SecItemCount(2))
+Check(LauncherWinH = 310, "上限 320 下应剩 1 条文件（271+39×1），窗口高应为 310，实际 " LauncherWinH)
+; 段标题的条数必须跟着截断改写：变异「去掉 secs[i]["count"] := kept」时 rows 仍是 1 条、
 ;   LauncherWinH 也不变，只有标题会写成截断前的「10 项」—— 只用 LauncherRows / SecItemCount 守不住。
 Check(LauncherSections[2]["countText"] = SecItemCount(2) " 项"
     , "段标题条数必须等于实际可见条数，实际 [" LauncherSections[2]["countText"] "] vs " SecItemCount(2))
-Check(SecKind(1) = "web" && SecItemCount(1) = 1, "截断时不许牺牲引擎行（它是唯一换引擎入口）")
+Check(SecKind(1) = "web" && SecItemCount(1) = 2, "截断时不许牺牲引擎磁贴（两个都要在），实际 "
+    . SecItemCount(1))
 Check(LauncherStatusRightText != "", "截断后状态栏文字不应为空，实际 [" LauncherStatusRightText "]")
 Check(LauncherWinH >= LAUNCHER_MIN_H && LauncherWinH <= Max(320, LAUNCHER_MIN_H)
     , "截断后窗口高度应落在 [minH, 上限] 内，实际 " LauncherWinH)
@@ -585,7 +749,8 @@ LauncherRefresh()
 Sleep 120
 Check(LauncherSections.Length = 2, "A 分支应有两段，实际 " LauncherSections.Length)
 Check(SecKind(1) = "url", "第一段应为网页直达，实际 [" SecKind(1) "]")
-Check(SecType(2) = "row", "第二段应为引擎卡片")
+Check(SecType(2) = "grid", "第二段应为引擎磁贴（grid 段），实际 [" SecType(2) "]")
+Check(SecItemCount(2) = 2, "A 分支的引擎段也应并排 2 个磁贴，实际 " SecItemCount(2))
 lgUrlItem := LauncherRows[1]["items"][1]
 Check(lgUrlItem["kind"] = "url", "直达项 kind 应为 url")
 Check(lgUrlItem["url"] = "https://github.com/zestcaps"
@@ -772,9 +937,11 @@ PinMaxH()
 ;     （InStr("xreport.md","rep") 位置 2 → 60 − (2−1) = 59），跨分档排序，
 ;     不依赖任何 tie-break（路径长度 / 文件夹优先）。
 ;   一屏能放几条按 LauncherFlow 的判据算：bodyLimit = maxH − statusH = 286，
-;     文件段 bodyY = contentTop 66 + 段标题 26 = 92，第 i 行底 = 92 + 39i + 38 ≤ 286 → i ≤ 4 → 5 行。
-;   所以 6 条命中里第 6 名（xreport.md）会被截掉 —— 正是我们要的观测点。
-;   修复前应为红（依据）：limit 被交回搜索时缩小集只含前 5 条 → xreport.md 被丢 → 第二次查 0 条。
+;     文件段 bodyY = contentTop 66 + 段标题 26 = 92，第 i 行底 = 92 + 39i + 38 ≤ bodyLimit 276
+;     （= 320 − 状态栏 34 − 留白 10）→ i ≤ 3 → 4 行。
+;   所以 6 条命中里第 5、6 名都会被截掉 —— 正是我们要的观测点（xreport.md 排第 6）。
+;   修复前应为红（依据）：limit 被交回搜索时缩小集只含前 4 条（= 一屏能放的条数），
+;   于是第 5、6 条（含 xreport.md）被丢 → 第二次查 0 条。
 Step("命中缩小不被显示条数污染")
 LauncherFileIndexReset([A_Temp "\_tmp_lg_rep1.txt", A_Temp "\_tmp_lg_rep2.txt"
     , A_Temp "\_tmp_lg_rep3.txt", A_Temp "\_tmp_lg_rep4.txt", A_Temp "\_tmp_lg_rep5.txt"

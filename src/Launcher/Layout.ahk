@@ -1,7 +1,7 @@
 ; ==================================================================
 ; 启动器布局几何 —— 纯函数，不碰任何窗口句柄
 ;   三层信息架构：段(section) → 视觉行(row) → 单元(cell)
-;     段有三种：grid（应用网格，6 列）/ list（文件列表，每项一行）/ row（引擎卡片并排）
+;     段有两种：grid（磁贴网格，6 列；应用结果与引擎磁贴共用）/ list（文件列表，每项一行）
 ;   为什么单独一层：绘制（Gdip）与命中测试（鼠标点击）用的是同一批矩形，
 ;   两边各写一遍必然漂移；抽成纯函数后可以单测「某个点落在哪一行哪一列」。
 ;   单位：逻辑像素。绘制前统一乘 scale（启动器的 LauncherScale，取**焦点屏幕**——
@@ -27,7 +27,7 @@ LAUNCHER_EDGE_PAD   := 8      ; 窗口与工作区边缘的最小留白（落位
 ; 但仍在视觉中线上方，给下方结果列表留出更多可用高度（矮屏上少截断几行）。
 LAUNCHER_ANCHOR_Y_PCT := 0.30
 
-; 网格（应用结果 / 常用）
+; 网格（应用结果 / 常用 / 引擎磁贴 —— 三者同一套单元几何）
 LAUNCHER_COLS       := 6      ; 每行几个
 LAUNCHER_CELL_H     := 104    ; 单元高度（背板 72 + 名称两行）
 LAUNCHER_PAD_SIZE   := 72     ; 图标背板边长（选中时填色）
@@ -42,9 +42,7 @@ LAUNCHER_ROW_PAD_L  := 13     ; 行内左内边距（选中竖条不压图标）
 LAUNCHER_ICON_GAP   := 11     ; 图标与文字的间距
 LAUNCHER_ROW_RADIUS := 8      ; 行圆角
 
-; 引擎卡片 / 网页直达
-LAUNCHER_ENGINE_H   := 58     ; 引擎卡片高
-LAUNCHER_ENGINE_GAP := 10     ; 两张卡片之间
+; 网页直达（唯一还带专属高度的大卡片）
 LAUNCHER_DIRECT_H   := 68     ; 「网页直达」大卡片高
 
 ; 其它
@@ -79,8 +77,6 @@ LauncherLayout() {
         "rowPadL", LAUNCHER_ROW_PAD_L,
         "iconGap", LAUNCHER_ICON_GAP,
         "rowRadius", LAUNCHER_ROW_RADIUS,
-        "engineH", LAUNCHER_ENGINE_H,
-        "engineGap", LAUNCHER_ENGINE_GAP,
         "directH", LAUNCHER_DIRECT_H,
         "emptyH", LAUNCHER_EMPTY_H,
         "cornerRadius", LAUNCHER_CORNER_RADIUS,
@@ -90,7 +86,7 @@ LauncherLayout() {
 
 ; ------------------------------------------------------------------
 ; 流向布局：把「段列表」摊成「每段的顶边 + 每行的矩形 + 窗口总高」
-;   sections: [{type:"grid"|"list"|"row", count:N, kind:"app"|"file"|"web"|"url"|"cmd", title:"", empty:bool}]
+;   sections: [{type:"grid"|"list", count:N, kind:"app"|"file"|"web"|"url"|"cmd", title:"", empty:bool}]
 ;   maxH: 可用高度上限（逻辑像素）；0 = 不夹（老调用点与单测行为不变）
 ;   返回: Map("h", 窗口高,
 ;            "secs", [{y, headY, bodyY, bodyH, rows:[{y, h, count, kind, gi}]}])
@@ -103,22 +99,24 @@ LauncherLayout() {
 ;     ② 上界夹取（保险丝）：只剩「极端屏 + 已有最小行数仍放不下」时兜底，保证窗口绝不把
 ;        状态栏顶出工作区（行过滤之后通常已不可达）。
 ;   丢行顺序就是段的 y 顺序（段的先后本身就是产品优先级）：靠后的段先被牺牲。
-;   各分支的最小可达高度（内容高）：
-;     B（引擎 + 文件 n 条）= 225 + 39n；文件模式 = 135 + 39n；首页「常用」1 行 = 240（被 minH 夹到 250）、
-;     2 行 = 344；首页空态 = 184（被 minH 夹到 250）；C（网格 + 引擎）= 330（1 行网格）/ 434（2 行）；
-;     A（直达 + 引擎）= 294。常见档位实测（LauncherPlaceFit，工作区取 1366×728 / 800×440）：
-;       1366×768@150% → y=146、maxH=331：2 行网格的 C（434）必定触发过滤（收成 1 行网格），
-;         而 1 行网格的 C（330）差 1px 恰好不触发；
+;   各分支的最小可达高度（内容高；2026-11 引擎改 app 同款磁贴后重算，1 格 = 104）：
+;     B（两个引擎磁贴**并排一行** + 文件 n 条）= 271 + 39n —— 引擎那一行的高度只看「占几行」，
+;       与磁贴个数无关：2 个引擎并排仍只占 1 行（1 格高）；
+;     文件模式 = 135 + 39n；首页「常用」1 行 = 240（被 minH 夹到 250）、2 行 = 344；
+;     首页空态 = 184（被 minH 夹到 250）；
+;     C（两个引擎磁贴**并排垫在**应用网格末尾，单段）= 240（1 行、被 minH 夹到 250）/ 344（2 行）
+;       —— 引擎占 2 格：1 行最多 cols−2 个应用，2 行封顶 cols×2 格时也先留出这 2 格；
+;     A（直达 + 两个引擎磁贴并排一行）= 340。常见档位实测（LauncherPlaceFit，工作区取 1366×728 / 800×440）：
+;       1366×768@150% → y=146、maxH=331：C 段的 2 行（344）装不下 → 收成 1 行（240），
+;         **两个引擎磁贴跟着 1 行一起显示**——这正是把引擎并进应用段的目的（引擎若单独成段，
+;         要多付一个段头 26 + 段间 6，合计 376 > 331，会被整段过滤掉）；
 ;       800×480@100% → y=132、maxH=300：首页「常用」两行 344 装不下 → 收起第 2 行、只显示 6 项
-;         （落到 250），C 同样触发；
+;         （落到 250），C 同样收成 1 行；
 ;       800×480@125% → y=106、maxH=238（见 test_unit_launcher 的落位用例）：首页同样只剩 1 行。
 ;     这几档都不是长尾，是常见分辨率 + 缩放组合。
 ; ------------------------------------------------------------------
 LauncherFlow(layout, sections, maxH := 0) {
-    padX := layout["padX"]
-    padW := layout["w"] - padX * 2
     cols := layout["cols"]
-    cellW := layout["cellW"]
     ; 可用内容底边：状态栏必须始终可见，且最后一行与状态栏之间要留住 bottomPad 那道呼吸间隙。
     ; ⚠️ 漏掉 bottomPad 会让 total = 最后一行底 + bottomPad + statusH 最多到 maxH + 10：
     ;    ① 末尾保险丝被无谓触发（"行过滤后通常不会触发"的契约不成立）；
@@ -168,13 +166,6 @@ LauncherFlow(layout, sections, maxH := 0) {
                 gi += 1
                 i += cols
             }
-        } else if (sec["type"] = "row") {
-            if (maxH > 0 && bodyY + layout["engineH"] > bodyLimit) {
-                truncated := true
-                break
-            }
-            rows.Push(Map("y", bodyY, "h", layout["engineH"], "count", sec["count"], "kind", sec["kind"], "gi", gi))
-            gi += 1
         } else {
             ; list：网页直达用大卡片高度，其余用列表行高
             isDirect := (sec["kind"] = "url")
@@ -205,7 +196,7 @@ LauncherFlow(layout, sections, maxH := 0) {
         bodyH := rows[rows.Length]["y"] + rows[rows.Length]["h"] - bodyY
         secs.Push(Map("y", secY, "headY", secY, "headH", headH, "bodyY", bodyY
             , "bodyH", bodyH, "rows", rows, "kind", sec["kind"], "type", sec["type"]
-            , "title", sec["title"], "padW", padW, "cellW", cellW))
+            , "title", sec["title"]))
         y := bodyY + bodyH
     }
 
@@ -263,15 +254,6 @@ LauncherFlowHit(layout, flow, x, y) {
                 continue
             if (sec["type"] = "grid") {
                 c := (x - padX) // layout["cellW"]
-                if (c >= row["count"])
-                    c := row["count"] - 1
-                return Map("gi", row["gi"], "c", c)
-            }
-            if (sec["type"] = "row") {
-                w := (sec["padW"] - layout["engineGap"] * (row["count"] - 1)) // row["count"]
-                c := (x - padX) // (w + layout["engineGap"])
-                if (c < 0)
-                    c := 0
                 if (c >= row["count"])
                     c := row["count"] - 1
                 return Map("gi", row["gi"], "c", c)

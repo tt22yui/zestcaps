@@ -1,13 +1,18 @@
 ; ==================================================================
-; 启动器 —— 横版浮窗：搜索框 + 分段内容（应用网格 / 文件列表 / 引擎卡片）+ 状态栏
+; 启动器 —— 横版浮窗：搜索框 + 分段内容（应用网格 / 文件列表 / 引擎磁贴）+ 状态栏
 ; 三步流程（2026-11 改版）：
 ;   ① 解析关键字：网址（URL/URI/本地路径）→ 关键词（' 文件 / > 命令 / 普通搜索）
 ;   ② 分流：
-;        A 网址      → 「网页直达」大卡片 + 当前引擎（想搜这个词也随时能搜）
-;        B 应用无结果 → 当前引擎一行在上、文件结果列表在下（最多 10 条，且受一屏高度约束）
-;        C 应用有结果 → 应用网格在上、当前引擎一行在下
-;   ③ 执行：↵ 运行/打开/搜索；Ctrl+↵ 文件定位；Alt+1/2 换引擎（并记住上次用的）；右键 = 项菜单
-;   引擎只显示当前这一家：另一家收在 Alt+N 键帽里，避免附属功能和应用结果抢同一视觉层
+;        A 网址      → 「网页直达」大卡片 + 两个引擎磁贴（想搜这个词也随时能搜）
+;        B 应用无结果 → 两个引擎磁贴并排一行在上、文件结果列表在下（最多 10 条，且受一屏高度约束）
+;        C 应用有结果 → 应用网格（**两个引擎磁贴**并排垫在同一段的末尾）
+;   ③ 执行：↵ 运行/打开/搜索；Ctrl+↵ 文件定位；Alt+1/2 用第 1/2 格的引擎搜（并记住上次用的）；
+;          右键 = 项菜单
+;   引擎（Bing / Google）**两个磁贴并排显示**，点哪个就用哪个搜：默认引擎排最左，其余按引擎表
+;   顺序；`Alt+1 / Alt+2` 的下标 = 屏幕上从左到右的第 N 格（见 LauncherEnginesOrdered）。
+;   引擎与 app 用**同一套磁贴**渲染（72 背板 + 40 图标 + 两行名称），区别只在数据的
+;   type 字段（app | engine | file | url | cmd，见 LauncherItemType）；图标取官网 favicon，
+;   由 WebIcon.ahk 后台缓存到 Data\launcher_icons\，取不到才退回「品牌色块 + 首字母」
 ; 交互：热键开关；输入即过滤；←→↑↓ 二维导航；右键菜单（打开/用管理员打开/打开目录）；
 ;       Esc / 失焦 / 空闲自动关闭
 ; 热键由 src\Hotkeys\Hotkeys.ahk 统一注册（默认 Alt+空格，设置窗口可改）
@@ -23,8 +28,8 @@
 ;     圆角 Win11 走 DWM、Win10 走区域裁剪
 ;   - DPI：本窗口单独走「线程级 PMv2 + Gui -DPIScale」，所有 Gui 坐标 / 尺寸都是物理像素
 ;     （见 LauncherPx / LauncherAnchorPoint 的注释；其它模块仍保持进程的 System aware 不变）
-; 依赖：Config.ahk、DebugLog.ahk、WebSearch.ahk（网址判定/引擎）、Pinyin(.ahk/Data)、
-;       Match.ahk、Index.ahk、Usage.ahk、FileIndex.ahk、FileSearch.ahk、
+; 依赖：Config.ahk、DebugLog.ahk、WebSearch.ahk（网址判定/引擎）、WebIcon.ahk（引擎图标缓存）、
+;       Pinyin(.ahk/Data)、Match.ahk、Index.ahk、Usage.ahk、FileIndex.ahk、FileSearch.ahk、
 ;       Common\Theme.ahk、Common\Monitor.ahk、Common\UiKit.ahk、Layout.ahk（几何）、Paint.ahk（绘制）
 ; ==================================================================
 
@@ -35,6 +40,7 @@
 #Include "Layout.ahk"      ; 几何纯函数（绘制与命中测试共用）
 #Include "Paint.ahk"       ; Gdip 绘制层（可在离屏位图上跑）
 #Include "WebSearch.ahk"   ; 网址判定 / 归一化 / UTF-8 编码 / 引擎表（纯函数）
+#Include "WebIcon.ahk"     ; 引擎图标后台缓存（走 PowerShell 拉官网 favicon；不放进纯函数模块）
 #Include "Pinyin.ahk"      ; 必须先于 PinyinData.ahk：数据文件用顶层调用往它里面追加音节
 #Include "PinyinData.ahk"
 #Include "Match.ahk"
@@ -291,7 +297,7 @@ LauncherOpen() {
     LauncherApplyEditColors()     ; Edit 底色画刷必须先于第一次绘制
     ; 消息钩子同样提到 Show 之前注册：WM_CTLCOLOREDIT 要靠它把 Edit 涂成主题色（成对注销见 LauncherClose）
     OnMessage(WM_KEYDOWN, LauncherOnKey)          ; ←→↑↓ / Enter / Esc / Backspace
-    OnMessage(WM_SYSKEYDOWN, LauncherOnSysKey)    ; Alt+1 / Alt+2 直接换引擎
+    OnMessage(WM_SYSKEYDOWN, LauncherOnSysKey)    ; Alt+1 / Alt+2 用第 N 格的引擎搜
     OnMessage(WM_CHAR, LauncherOnChar)            ; 空输入时按空格进入文件模式（吞掉这次空格）
     OnMessage(WM_ACTIVATE, LauncherOnActivate)    ; 失焦即关
     OnMessage(WM_CTLCOLOREDIT, LauncherOnCtlColor) ; 输入框底色（父窗口收，按 lParam 过滤）
@@ -883,22 +889,23 @@ LauncherIconDesc(item) {
     return desc
 }
 
-; 该项有没有「真图标」可取：cmd / 文件夹 / 网页 / URL / 空路径 一律没有
+; 该项有没有「真图标」可取：判据是**展示类别**（type），不是 kind ——
+;   引擎项 kind="web" 却真的有一个 .ico 缓存文件，只判 kind 就永远吃不到图标。
+;   cmd / 网址 / 文件夹 / 空路径 一律没有：它们的 path 不是文件，FileExist 自然为假。
 LauncherIconEligible(desc) {
     if !IsObject(desc) || desc.path = ""
         return false
     if (desc.kind = "uwp")
         return true                 ; 只有 AUMID，不判文件存在
-    if LauncherKindIsApp(desc.kind)
-        return FileExist(desc.path) ? true : false
-    if (desc.kind = "manual")
-        return FileExist(desc.path) ? true : false
-    if (desc.kind = "file") {
+    itype := LauncherKindToType(desc.kind)
+    if (itype = "file") {
         if (desc.isDir || DirExist(desc.path))
             return false            ; 文件夹照旧无图标
         return FileExist(desc.path) ? true : false
     }
-    return false                    ; cmd / web / url / 其它
+    ; app / manual：指向 exe / .lnk；engine：指向缓存下来的 favicon.ico
+    ; url / cmd：path 是地址或命令文本，FileExist 为假 ⇒ 没有图标（行为与之前一致）
+    return FileExist(desc.path) ? true : false
 }
 
 ; 提取 + 缩放的完整链路：HICON（或 UWP 位图）→ Gdip 源位图 → px×px
@@ -1143,14 +1150,50 @@ LauncherParse(text) {
 
 ; ------------------------------------------------------------------
 ; 展示项：绘制层与执行层共用的数据结构（字段齐全，避免到处判空）
-;   kind: app / manual / uwp / file / cmd / web / url
+;   kind: app / manual / uwp / file / cmd / web / url —— 「来源 / 启动通道」
+;   type: app / engine / file / url / cmd ——      「展示与行为类别」（见 LauncherItemType）
 ;   src : 原始条目（app/file/cmd）；web 项存关键词；url 项为 0
 ;   图标不再在这里预先取（旧方案在此存 ImageList 序号）：绘制层按目标像素尺寸
 ;   惰性取图并缓存，见 LauncherIconBitmap。
+;
+; 为什么 kind 与 type 要分开：kind 决定「怎么启动、算不算常用、能不能提权」，
+;   而「画成什么样、右键第一项叫什么、要不要去吃图标」只看展示类别。两件事混在一个
+;   字段里，就会出现「引擎和网址都要 URL 启动，但引擎要像 app 一样排成磁贴」这种
+;   无法用一个 kind 表达的诉求（本次需求的由来）。type 显式给了就用它，没给按 kind 派生，
+;   老调用点一个都不用改。
 ; ------------------------------------------------------------------
-LauncherDisplayItem(name, sub, kind, color, tag, alt, url, src) {
+LauncherDisplayItem(name, sub, kind, color, tag, alt, url, src, type := "") {
     return Map("name", name, "sub", sub, "kind", kind
-        , "color", color, "tag", tag, "alt", alt, "url", url, "src", src, "flat", 0)
+        , "color", color, "tag", tag, "alt", alt, "url", url, "src", src, "flat", 0
+        , "type", type)
+}
+
+; kind → 展示类别（显式 type 缺省时的派生规则）
+;   web 是「网页搜索」这个**行为**的 kind 名，展示上它是引擎磁贴，故派生成 engine
+LauncherKindToType(kind) {
+    switch kind {
+        case "file":
+            return "file"
+        case "cmd":
+            return "cmd"
+        case "url":
+            return "url"
+        case "web":
+            return "engine"
+    }
+    return "app"        ; app / taskbar / desktop / quicklaunch / manual / uwp / 其它
+}
+
+; 展示与行为类别：一律走这个函数，别在各处再散着判 kind
+;   显式 type 优先（引擎项就是这样把 kind="web" 与「像 app 一样画」分开的）；
+;   否则按 kind 派生（老数据 / 索引项 / 单测夹具都只有 kind）。
+LauncherItemType(item) {
+    if !IsObject(item)
+        return ""
+    t := LauncherItemProp(item, "type")
+    if (t != "")
+        return t
+    return LauncherKindToType(LauncherItemProp(item, "kind"))
 }
 
 LauncherItemsFromApps(apps) {
@@ -1176,20 +1219,45 @@ LauncherItemsFromFiles(files) {
     return items
 }
 
-; 只出「当前引擎」这一项：另一家收进 Alt+N 键帽，按下即用它搜（并且从此记住）
-; 两张并排卡片会把附属功能提到和应用结果同一视觉层，列表也因此变长
-LauncherItemsFromEngines(keyword) {
+; 引擎的展示顺序：**默认引擎排第一**，其余按引擎表顺序
+;   为什么这么排（2026-11 用户拍板「两个引擎磁贴并排」）：Alt+1 / Alt+2 的下标 =
+;   屏幕上从左到右的第 N 格。视觉与快捷键因此天然对齐，用户不必先记住「默认引擎算第几个」；
+;   代价是换过默认引擎之后两家在网格里的位置会互换 —— 但那正是「默认引擎排最左」这条
+;   视觉约定本身，所以两处口径永远一致。
+;   ⚠️ 展示顺序的**唯一来源**就是这个函数：LauncherItemsFromEngines 与 LauncherPickEngine
+;      都必须用它，否则「Alt+N 打中的是屏幕上第 N 格」这条契约会在某一条路径上悄悄失配。
+LauncherEnginesOrdered() {
     engines := LauncherWebEngines()
-    active := LauncherEngineActive()
-    other := ""
-    for i, e in engines
-        if (e["id"] != active)
-            other := LauncherWebEngineAltKey(i)
-    e := LauncherWebEngineById(active)
-    if !IsObject(e)
-        e := engines[1]
-    return [LauncherDisplayItem(e["name"], "「" keyword "」· " e["host"], "web"
-        , e["color"], e["short"], other, LauncherWebSearchUrl(e, keyword), keyword)]
+    activeId := LauncherEngineActive()
+    ordered := []
+    first := LauncherWebEngineById(activeId)
+    if IsObject(first)
+        ordered.Push(first)              ; 默认引擎排最左
+    for e in engines
+        if (e["id"] != activeId)
+            ordered.Push(e)              ; 其余按引擎表顺序（当前只有一家）
+    return ordered
+}
+
+; 出**全部**引擎各一项：两个磁贴并排显示，点哪个就用哪个搜（默认引擎在最左）
+;   引擎项 = kind 仍为 "web"（「不进常用」「不给提权/定位」「Run 走 url」全部保持原状）
+;            + type 为 "engine"（绘制按 app 同款磁贴、右键第一项写「搜索」）
+;            + path 指向缓存 favicon（LauncherIconDesc 从 Map 里读 path，图标管线不用改）
+;            + alt 留空：界面上不再有键帽，键帽语义改由「Alt+N 对应从左到右第 N 格」接管
+;              （两家的磁贴都在眼前，把其中一家收进键帽只会让人少看见一个入口）
+LauncherItemsFromEngines(keyword) {
+    ; 顺带拉一次后台下载：不缺图标 / 本会话已试过时立刻返回，成本只有几次 FileExist
+    try LauncherWebIconEnsure()
+    catch as err
+        DebugLog("启动器: 检查引擎图标缓存失败 - " err.Message)
+    items := []
+    for e in LauncherEnginesOrdered() {
+        item := LauncherDisplayItem(e["name"], "「" keyword "」· " e["host"], "web"
+            , e["color"], e["short"], "", LauncherWebSearchUrl(e, keyword), keyword, "engine")
+        item["path"] := LauncherWebIconFile(e["id"])   ; 官网 favicon 的本地缓存路径（可能还没下载）
+        items.Push(item)
+    }
+    return items
 }
 
 ; 当前引擎（首次调用读一次偏好；文件丢了就回退第一个）
@@ -1325,37 +1393,74 @@ LauncherBuildView(text) {
         secs.Push(Map("type", "list", "title", "网页直达", "kind", "url", "count", 1, "empty", 0))
         secItems.Push(LauncherItemsFromUrl(p["url"]))
         engines := LauncherItemsFromEngines(p["q"])
-        secs.Push(Map("type", "row", "title", "网页搜索", "kind", "web", "count", engines.Length, "empty", 0))
+        ; 引擎段是 app 同款 grid 磁贴（两个引擎同一行并排）：以前是并排宽卡片的 "row" 段，
+        ; 而 LauncherFlowHit 的 row 分支要读 sec["padW"]（view 段没有这个键）→ 引擎上右键
+        ; 直接抛 "Item has no value"。改走 grid 分支后命中恢复，不需要任何补丁式修法。
+        secs.Push(Map("type", "grid", "title", "网页搜索", "kind", "web", "count", engines.Length, "empty", 0))
         secItems.Push(engines)
     } else {
         q := p["q"]
         apps := LauncherRank(LauncherItems, LauncherNormalizeQuery(q), LAUNCHER_GRID_MAX, LauncherItemBoost)
         if apps.Length {
-            ; C：应用网格在上、引擎卡片在下
-            ; 网格也照首页那套先试算：两行放不下就退成一行，别让引擎行（唯一换引擎入口）被挤掉
+            ; C：应用与引擎**同一段**网格 —— 两个引擎磁贴并排垫在应用项之后
+            ;   为什么合并（2026-11 用户拍板）：单独成段时引擎要多占一个段头（26px）+ 段间（6px），
+            ;   1366×768@150% 那档可用高度只有 331，两段要 376 装不下 → 引擎被高度过滤掉，
+            ;   「换引擎入口」在界面上直接消失。并进同一段后 1 行只要 240，装得下。
+            ;   顺序：应用在前、引擎垫底 —— 默认选中第一格仍是匹配最好的应用，回车不会变成搜索；
+            ;   两个引擎（默认引擎在前，见 LauncherEnginesOrdered）永远成对出现、永远垫底。
             appItems := LauncherItemsFromApps(apps)
-            gridSec := Map("type", "grid", "title", "应用", "kind", "app", "count", appItems.Length, "empty", 0)
-            if (LauncherMaxH > 0 && appItems.Length > layout["cols"]) {
-                oneRow := Map("type", "grid", "title", "应用", "kind", "app", "count", layout["cols"], "empty", 0)
-                engineTrial := Map("type", "row", "title", "网页搜索", "kind", "web", "count", 1, "empty", 0)
-                if (LauncherFlow(layout, [gridSec, engineTrial], LauncherMaxH)["secs"].Length < 2) {
-                    ; 引擎行会被挤掉 → 网格先收成 1 行
-                    gridSec := oneRow
-                    trimmedApps := []
-                    Loop layout["cols"]
-                        trimmedApps.Push(appItems[A_Index])
-                    appItems := trimmedApps
+            engineItems := LauncherItemsFromEngines(q)
+            cols := layout["cols"]
+            ; 合并后总数按「两行」封顶（cols×2）：网格的设计上限本来就是两行（LAUNCHER_GRID_MAX），
+            ; 而 14 项（12 应用 + 2 引擎）会多出一个只放引擎的第 3 行 —— 那一行既白占 104px，
+            ; 又会让「两行本来装得下」的屏误判成装不下，把应用砍到只剩 5 个。
+            ; **封顶只砍应用，绝不砍引擎**：keepApps 恒等于「两行格数 − 引擎占的格数」（现在 = 10）。
+            maxItems := cols * 2
+            keepApps := Min(appItems.Length, maxItems - engineItems.Length)
+            if (keepApps < 0)
+                keepApps := 0
+            if (keepApps < appItems.Length) {
+                capped := []
+                Loop keepApps
+                    capped.Push(appItems[A_Index])
+                appItems := capped
+            }
+            mergedItems := []
+            for it in appItems
+                mergedItems.Push(it)
+            for it in engineItems
+                mergedItems.Push(it)
+            gridSec := Map("type", "grid", "title", "应用", "kind", "app"
+                , "count", mergedItems.Length, "empty", 0)
+            ; 项数超过一行时先试算「这段能不能一条不少地显示」：
+            ;   ⚠️ 判据必须是「一条都不能少」，不能只数行数 —— 少一条时被丢的恰好可能是引擎。
+            if (LauncherMaxH > 0 && mergedItems.Length > cols) {
+                cTrial := LauncherFlow(layout, [gridSec], LauncherMaxH)
+                kept := 0
+                if cTrial["secs"].Length
+                    for rowGeo in cTrial["secs"][1]["rows"]
+                        kept += rowGeo["count"]
+                if (kept < mergedItems.Length) {
+                    ; 两行装不下 → 收成一行：**牺牲应用格也要留住两个引擎** —— 引擎是唯一的搜索入口
+                    ; （界面上没有第二个地方能点到它），少显示一个应用只是「靠后的那名看不见」，
+                    ; 而且继续打字缩小范围就能找回来。收行后 = (cols − 引擎占格数) 应用 + 2 引擎，
+                    ; 现在即 4 应用 + 2 引擎（引擎占的格数由 engineItems.Length 决定，别写死）。
+                    keep := Min(Max(cols - engineItems.Length, 0), appItems.Length)
+                    trimmed := []
+                    Loop keep
+                        trimmed.Push(appItems[A_Index])
+                    for it in engineItems
+                        trimmed.Push(it)
+                    mergedItems := trimmed
+                    gridSec["count"] := mergedItems.Length
                 }
             }
             secs.Push(gridSec)
-            secItems.Push(appItems)
-            engines := LauncherItemsFromEngines(q)
-            secs.Push(Map("type", "row", "title", "网页搜索", "kind", "web", "count", engines.Length, "empty", 0))
-            secItems.Push(engines)
+            secItems.Push(mergedItems)
         } else {
-            ; B：引擎卡片在上、文件列表在下
+            ; B：两个引擎磁贴并排一行在上、文件列表在下（引擎必须保住：没有任何应用结果时它就是主入口）
             engines := LauncherItemsFromEngines(q)
-            secs.Push(Map("type", "row", "title", "网页搜索", "kind", "web", "count", engines.Length, "empty", 0))
+            secs.Push(Map("type", "grid", "title", "网页搜索", "kind", "web", "count", engines.Length, "empty", 0))
             secItems.Push(engines)
             ; 文件段只在「启用文件搜索」时出现：设置页承诺「关闭只影响文件模式」，
             ; 这里若照样渲染文件段（还照发 Everything 查询）就与承诺不符
@@ -1592,12 +1697,9 @@ LauncherHintSpec(kind, item := 0) {
     if (kind = "url")
         return [Map("keys", ["↵"], "label", "打开网页"), Map("keys", ["esc"], "label", "关闭")]
     if (kind = "web") {
-        ; 只展示一个引擎：←→ 没意义了，换成「另存一家在 Alt+N」
-        spec := [Map("keys", ["↵"], "label", "搜索")]
-        if (IsObject(item) && item["alt"] != "")
-            spec.Push(Map("keys", [item["alt"]], "label", "换引擎"))
-        spec.Push(Map("keys", ["esc"], "label", "关闭"))
-        return spec
+        ; 两个引擎磁贴都在眼前（并排一行），点哪个就用哪个搜 —— 不再需要「换引擎」提示；
+        ; 键帽语义改由「Alt+N 对应从左到右第 N 格」接管，故这里也不读 item["alt"]。
+        return [Map("keys", ["↵"], "label", "搜索"), Map("keys", ["esc"], "label", "关闭")]
     }
     if (kind = "file")
         return [Map("keys", ["↑", "↓"], "label", "选择"), Map("keys", ["↵"], "label", "打开")
@@ -1778,10 +1880,13 @@ LauncherContextMenu(item) {
     ; 网址 / 网页搜索 / UWP 没有可定位的路径：「打开目录」同样置灰（置灰而不是点了没反应）
     kind := item["kind"]
     canReveal := !(kind = "url" || kind = "web" || kind = "uwp")
+    ; 第一项的文案按**展示类别**走：引擎磁贴长着 app 的样子，但点它是「搜索」而不是「打开」
+    ; （菜单其余两项照旧按 kind 置灰，见上面 canAdmin / canReveal）
+    openLabel := (LauncherItemType(item) = "engine") ? "搜索" : "打开"
     choice := ""
 
     m := Menu()
-    m.Add("打开", (*) => (choice := "open"))
+    m.Add(openLabel, (*) => (choice := "open"))
     m.Add("用管理员打开", (*) => (choice := "admin"))
     if !canAdmin
         m.Disable("用管理员打开")
@@ -1789,8 +1894,8 @@ LauncherContextMenu(item) {
     m.Add("打开目录", (*) => (choice := "reveal"))
     if !canReveal
         m.Disable("打开目录")
-    ; 菜单项默认（加粗）落在最常用的「打开」上
-    try m.Default := "打开"
+    ; 菜单项默认（加粗）落在最常用的第一项上
+    try m.Default := openLabel
 
     LauncherMenuOpen := true
     try m.Show()
@@ -1890,7 +1995,8 @@ LauncherOnKey(wParam, lParam, msg, hwnd) {
     return ""
 }
 
-; WM_SYSKEYDOWN：Alt+1 / Alt+2 直接换引擎搜当前关键词（不用先移动选中）
+; WM_SYSKEYDOWN：Alt+1 / Alt+2 用第 1 / 第 2 格的引擎搜当前关键词（不用先移动选中）
+;   下标 = 屏幕上从左到右的第 N 格（见 LauncherPickEngine / LauncherEnginesOrdered）。
 ;   Alt 组合走的是 SYSKEYDOWN，WM_KEYDOWN 收不到；同样必须按目标窗口过滤。
 LauncherOnSysKey(wParam, lParam, msg, hwnd) {
     global LauncherGui, LauncherEdit, VK_1, VK_2
@@ -1904,17 +2010,23 @@ LauncherOnSysKey(wParam, lParam, msg, hwnd) {
 }
 
 ; Alt+N：把第 index 个引擎设为默认并记住；有关键词就立刻用它搜（保留原来的一步走）
-; 没有关键词时只记住选择，下次打开就用它
+;   下标口径 = **屏幕上从左到右的第 N 格**（顺序取自 LauncherEnginesOrdered，默认引擎排第一），
+;   所以 Alt+1 永远打中第一格、Alt+2 打中第二格，跟眼睛看到的一致。
+;   没有关键词时只切默认引擎 —— 但**必须重刷视图**：默认引擎换了以后两家磁贴会互换位置
+;   （默认引擎排最左），不刷新的话界面还停在旧顺序上，用户会以为按键没生效（实测踩过）。
 LauncherPickEngine(index) {
     global LauncherEdit
-    engines := LauncherWebEngines()
+    engines := LauncherEnginesOrdered()
     if (index < 1 || index > engines.Length)
         return
     e := engines[index]
     LauncherEngineSet(e["id"])
     q := IsObject(LauncherEdit) ? Trim(LauncherEdit.Value) : ""
-    if (q = "")
+    if (q = "") {
+        LauncherRefresh()
+        LauncherIdleTouch()
         return
+    }
     LauncherClose()
     try Run(LauncherWebSearchUrl(e, q))
 }
