@@ -131,7 +131,7 @@ FileSearchEnabled       := IniReadText(CONFIG_FILE, "Features", "FileSearchEnabl
 ;   深度和上限是防扫爆的保护值，刷新间隔是缓存新鲜度。放出去只会变成「改坏了不知道找谁」的旋钮。
 ; 设计取舍：
 ;   - 扫桌面 + 下载：这两处放「刚拿到、还没归类」的东西，正是要搜的场景；
-;     内置索引不承担全盘扫描（要全盘就直接用 Everything / 资源管理器）；
+;     内置索引不承担全盘扫描（要全盘就直接用资源管理器）；
 ;   - Depth 0 = 不限层数（受 MaxEntries 约束，防止整盘扫成几十万条拖慢启动）；
 ;   - MaxResults 是结果条数上限（ListView 可视 8 行，其余靠滚动，别取太大）。
 ; ==================================================================
@@ -544,12 +544,9 @@ if !FileExist(CONFIG_FILE) {
 if FileExist(CONFIG_FILE) && IniReadText(CONFIG_FILE, "Screenshot", "FreezeScreen", "") != ""
     try IniDelete CONFIG_FILE, "Screenshot", "FreezeScreen"
 
-; 文件搜索参数改为内置常量（见上方），旧版写进 [FileSearch] 的键一律清掉：
+; 文件搜索参数改为内置常量（见上方），旧版写进 [FileSearch] 的整段一并清掉：
 ; 留着会让「手改 ini 却不生效」变成新的困惑源
-for legacyFileSearchKey in ["Folders", "Depth", "MaxEntries", "RefreshMinutes", "UseEverything", "MaxResults"] {
-    if IniReadText(CONFIG_FILE, "FileSearch", legacyFileSearchKey, "`0") != "`0"
-        try IniDelete CONFIG_FILE, "FileSearch", legacyFileSearchKey
-}
+try IniDelete CONFIG_FILE, "FileSearch"
 ; 自动更新开关已取消（编译版恒定启动检查，只走托盘红点）：旧键留着会让人误以为关了就不检查
 if IniReadText(CONFIG_FILE, "Features", "AutoUpdateEnabled", "`0") != "`0"
     try IniDelete CONFIG_FILE, "Features", "AutoUpdateEnabled"

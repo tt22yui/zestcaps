@@ -1,12 +1,8 @@
 ; ==================================================================
 ; 启动器 —— 文件搜索：内置索引（桌面 + 下载）+ 开始菜单应用
 ;
-; 为什么不用 Everything（2026-11-30 撤除）：
-;   曾经完整实现过它的 WM_COPYDATA IPC（QUERY2W + LIST2 解析），但本机 Everything
-;   1.4.1.1032 上 FindWindowW / WM_USER 版本查询都正常，**所有** WM_COPYDATA 查询却一律
-;   返回 FALSE（连 voidtools 官方 SDK 的 Everything64.dll 也是 EVERYTHING_ERROR_IPC），
-;   日志里长期刷「Everything 查询失败（IPC 未响应）」。与其挂一个会静默失败的第三方，
-;   不如把内置索引做扎实 —— 扫描与缓存见 FileIndex.ahk。
+; 只查内置索引（扫描与缓存见 FileIndex.ahk）：不依赖任何第三方全盘搜索工具，
+; 也就不存在「对方在不在跑、IPC 通不通」这类外部状态。
 ; 本文件只负责「合并 + 打分 + 排序 + 命中缩小」：
 ;   - 输入：内置文件索引项（kind="file"，带 isDir）+ 开始菜单应用项（kind="app"，无 isDir）；
 ;   - 排序：分高 → 文件夹优先 → 路径短 → 路径字典序（稳定可复现）；

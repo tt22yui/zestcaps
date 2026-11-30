@@ -116,7 +116,7 @@ The CapsLock-based input method switching on macOS has always been a great exper
   (without closing the launcher; press it again to close), and `Backspace` on an empty input leaves file mode too.
   Rows show "file name + parent folder" and the status line shows "文件 · full path"
 - File search uses **the built-in index only**, covering **Desktop and Downloads (3 levels) + Start Menu apps**.
-  Everything is no longer used: its IPC queries failed on this machine all along, so the whole integration was removed
+  No third-party whole-disk search tool is involved
 - The built-in index scans in the background (time-sliced, paused while the launcher window is open) and caches
   results in `Data\launcher_files.txt`; the cache is rebuilt in the background once an hour
 - The file-search switch is "启用文件搜索" on the "Launcher" page of the settings window; range and depth are built-in
