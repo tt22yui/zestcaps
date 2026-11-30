@@ -123,28 +123,6 @@ RecycleBinEnabled       := IniReadText(CONFIG_FILE, "Features", "RecycleBinEnabl
 AutoResetEnglishEnabled := IniReadText(CONFIG_FILE, "Features", "AutoResetEnglishEnabled", 0) = "1"          ; 空闲自动复位到英文：1=开 0=关（默认关，依赖输入状态指示器）
 ClipboardListEnabled    := IniReadText(CONFIG_FILE, "Features", "ClipboardListEnabled", 0) = "1"            ; 剪贴板列表（默认 Ctrl+Shift+V，热键可配置）：1=开 0=关（默认关）
 LauncherEnabled         := IniReadText(CONFIG_FILE, "Features", "LauncherEnabled", 1) = "1"                ; 应用启动器（默认 Alt+空格，热键可配置）：1=开 0=关（默认开，保持既有行为）
-FileSearchEnabled       := IniReadText(CONFIG_FILE, "Features", "FileSearchEnabled", 1) = "1"              ; 启动器内的文件搜索（空输入按空格进入）：1=开 0=关（默认开；关闭后不影响启动器本身）
-; ==================================================================
-; 文件搜索参数（启动器内文件模式；内置常量，不再开放成 ini 配置项）
-; 范围 = 内置索引（桌面 + 下载，层数受限）+ 开始菜单应用（复用应用索引）。
-; 为什么不再让用户配：这几个值没有「用户能比默认更好的判断」——范围放大只多几万条噪音，
-;   深度和上限是防扫爆的保护值，刷新间隔是缓存新鲜度。放出去只会变成「改坏了不知道找谁」的旋钮。
-; 设计取舍：
-;   - 扫桌面 + 下载：这两处放「刚拿到、还没归类」的东西，正是要搜的场景；
-;     内置索引不承担全盘扫描（要全盘就直接用资源管理器）；
-;   - Depth 0 = 不限层数（受 MaxEntries 约束，防止整盘扫成几十万条拖慢启动）；
-;   - MaxResults 是结果条数上限（ListView 可视 8 行，其余靠滚动，别取太大）。
-; ==================================================================
-FILE_SEARCH_FOLDERS_DEFAULT      := "%USERPROFILE%\Desktop;%USERPROFILE%\Downloads"
-FILE_SEARCH_DEPTH_DEFAULT        := 3
-FILE_SEARCH_MAX_ENTRIES_DEFAULT  := 20000
-FILE_SEARCH_REFRESH_MINUTES_DEFAULT := 60
-FILE_SEARCH_MAX_RESULTS_DEFAULT  := 30
-FileSearchFolders       := FILE_SEARCH_FOLDERS_DEFAULT      ; 索引范围（; 分隔，支持 %VAR%）
-FileSearchDepth         := FILE_SEARCH_DEPTH_DEFAULT        ; 目录层数（0=不限）
-FileSearchMaxEntries    := FILE_SEARCH_MAX_ENTRIES_DEFAULT  ; 条目上限
-FileSearchRefreshMinutes := FILE_SEARCH_REFRESH_MINUTES_DEFAULT  ; 缓存有效期（分钟）
-FileSearchMaxResults    := FILE_SEARCH_MAX_RESULTS_DEFAULT  ; 结果条数上限
 ; ==================================================================
 ; 剪贴板列表参数（条数上限在设置页可调；其余硬编码）
 ; ==================================================================
@@ -528,8 +506,6 @@ if !FileExist(CONFIG_FILE) {
         IniWrite 0, CONFIG_FILE, "Features", "ClipboardListEnabled"
         ; 启动器是唯一「默认开启」的额外功能（既有行为：装上就能用），故这里写 1
         IniWrite 1, CONFIG_FILE, "Features", "LauncherEnabled"
-        ; 文件搜索默认开启：它只是启动器内的一种输入模式，关掉后空格不再进文件模式、其余行为不变
-        IniWrite 1, CONFIG_FILE, "Features", "FileSearchEnabled"
         IniWrite CLIP_LIMIT_DEFAULT, CONFIG_FILE, "Clipboard", "Limit"
         IniWrite CLIP_KEEP_DAYS_DEFAULT, CONFIG_FILE, "Clipboard", "KeepDays"
     } catch as configErr {
@@ -544,9 +520,11 @@ if !FileExist(CONFIG_FILE) {
 if FileExist(CONFIG_FILE) && IniReadText(CONFIG_FILE, "Screenshot", "FreezeScreen", "") != ""
     try IniDelete CONFIG_FILE, "Screenshot", "FreezeScreen"
 
-; 文件搜索参数改为内置常量（见上方），旧版写进 [FileSearch] 的整段一并清掉：
+; 文件搜索功能已整体移除（2026-11-30）：旧配置里的开关与 [FileSearch] 参数段一并清掉，
 ; 留着会让「手改 ini 却不生效」变成新的困惑源
 try IniDelete CONFIG_FILE, "FileSearch"
+if IniReadText(CONFIG_FILE, "Features", "FileSearchEnabled", "`0") != "`0"
+    try IniDelete CONFIG_FILE, "Features", "FileSearchEnabled"
 ; 自动更新开关已取消（编译版恒定启动检查，只走托盘红点）：旧键留着会让人误以为关了就不检查
 if IniReadText(CONFIG_FILE, "Features", "AutoUpdateEnabled", "`0") != "`0"
     try IniDelete CONFIG_FILE, "Features", "AutoUpdateEnabled"

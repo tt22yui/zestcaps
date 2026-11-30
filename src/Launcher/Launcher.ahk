@@ -1,17 +1,17 @@
 ; ==================================================================
-; 启动器 —— 横版浮窗：搜索框 + 分段内容（应用网格 / 文件列表 / 引擎磁贴）+ 状态栏
-; 三步流程（2026-11 改版）：
-;   ① 解析关键字：网址（URL/URI/本地路径）→ 关键词（' 文件 / > 命令 / 普通搜索）
+; 启动器 —— 横版浮窗：搜索框 + 分段内容（应用网格 / 命令行 / 引擎磁贴）+ 状态栏
+; 三步流程：
+;   ① 解析关键字：网址（URL/URI/本地路径）→ > 命令 → 普通搜索
 ;   ② 分流：
-;        A 网址      → 「网页直达」大卡片 + 两个引擎磁贴（想搜这个词也随时能搜）
-;        B 应用无结果 → 两个引擎磁贴并排一行在上、文件结果列表在下（最多 10 条，且受一屏高度约束）
+;        A 网址      → 「网页直达」单项 + 两个引擎磁贴（想搜这个词也随时能搜）
+;        B 应用无结果 → 两个引擎磁贴并排一行（回车直接用它搜）
 ;        C 应用有结果 → 应用网格（**两个引擎磁贴**并排垫在同一段的末尾）
-;   ③ 执行：↵ 运行/打开/搜索；Ctrl+↵ 文件定位；Alt+1/2 用第 1/2 格的引擎搜（并记住上次用的）；
+;   ③ 执行：↵ 运行/打开/搜索；Ctrl+↵ 在资源管理器定位；Alt+1/2 用第 1/2 格的引擎搜（并记住上次用的）；
 ;          右键 = 项菜单
 ;   引擎（Bing / Google）**两个磁贴并排显示**，点哪个就用哪个搜：默认引擎排最左，其余按引擎表
 ;   顺序；`Alt+1 / Alt+2` 的下标 = 屏幕上从左到右的第 N 格（见 LauncherEnginesOrdered）。
 ;   引擎与 app 用**同一套磁贴**渲染（72 背板 + 40 图标 + 两行名称），区别只在数据的
-;   type 字段（app | engine | file | url | cmd，见 LauncherItemType）；图标取官网 favicon，
+;   type 字段（app | engine | url | cmd，见 LauncherItemType）；图标取官网 favicon，
 ;   由 WebIcon.ahk 后台缓存到 Data\launcher_icons\，取不到才退回「品牌色块 + 首字母」
 ; 交互：热键开关；输入即过滤；←→↑↓ 二维导航；右键菜单（打开/用管理员打开/打开目录/打开目标）；
 ;       Esc / 失焦 / 空闲自动关闭
@@ -21,15 +21,13 @@
 ;           + config.ini [LauncherApps] 手写项 + AppsFolder 应用（UWP）
 ;   - 中文名支持拼音：全拼（weixin → 微信）与首字母（wx → 微信）
 ;   - 空查询首页：单段「常用」网格（只收应用；按使用次数降序，门槛 = 用过 ≥2 次）
-;   - 文件搜索：空输入按空格进入文件模式（唯一入口）；普通搜索在应用无结果时自动带出文件结果
-;     （范围 = 桌面 + 下载，见 FileIndex.ahk 的扫描与 FileSearch.ahk 的合并打分）
 ;   - 窗口内容全部 Gdip 自绘（Layout.ahk 几何 + Paint.ahk 绘制）；输入框是原生 Edit（IME 必需）
 ;   - 窗口宽固定、高度随内容（少结果就矮），但不超过**焦点屏幕**的工作区（见 LauncherMaxH）；
 ;     圆角 Win11 走 DWM、Win10 走区域裁剪
 ;   - DPI：本窗口单独走「线程级 PMv2 + Gui -DPIScale」，所有 Gui 坐标 / 尺寸都是物理像素
 ;     （见 LauncherPx / LauncherAnchorPoint 的注释；其它模块仍保持进程的 System aware 不变）
 ; 依赖：Config.ahk、DebugLog.ahk、WebSearch.ahk（网址判定/引擎）、WebIcon.ahk（引擎图标缓存）、
-;       Pinyin(.ahk/Data)、Match.ahk、Index.ahk、Usage.ahk、FileIndex.ahk、FileSearch.ahk、
+;       Pinyin(.ahk/Data)、Match.ahk、Index.ahk、Usage.ahk、
 ;       Common\Theme.ahk、Common\Monitor.ahk、Common\UiKit.ahk、Layout.ahk（几何）、Paint.ahk（绘制）
 ; ==================================================================
 
@@ -46,8 +44,6 @@
 #Include "Match.ahk"
 #Include "Index.ahk"
 #Include "Usage.ahk"
-#Include "FileIndex.ahk"   ; 内置文件索引（依赖 Match.ahk 的 LauncherInitials）
-#Include "FileSearch.ahk"  ; 文件结果合并/排序/命中缩小（依赖 FileIndex.ahk 的扫描与打分）
 
 ; ----- 输入框与文案（几何常量在 Layout.ahk）-----
 LAUNCHER_IDLE_MS   := 15000   ; 无任何交互多久自动关闭（防「浮窗没拿到键、Esc 也进不来」）
@@ -59,16 +55,10 @@ LAUNCHER_EDIT_W    := 566
 LAUNCHER_EDIT_H    := 22
 ; 网格图标边长（LAUNCHER_ICON_SIZE）只在 Layout.ahk 里定义一次，这里不再重复声明
 LAUNCHER_GRID_MAX   := LAUNCHER_COLS * 2   ; 网格最多展示几项（按列数派生：首页「常用」最多 2 行）
-LAUNCHER_FILE_LIST_MAX := 10  ; 文件结果列表最多几条
 LAUNCHER_HINT_TEXT  := "←→↑↓ 选择 · ↵ 运行 · esc 关闭"
-LAUNCHER_EMPTY_TEXT := "没有匹配项"
 ; 首页「常用」段的空态引导（一段两行：t1「还没有常用应用」+ t2 这句）。
 ; 措辞必须点明门槛：用过 1 次不进来，用户否则会疑惑「我明明用过」。
 LAUNCHER_IDLE_TEXT  := "输入应用名开始搜索，用过 2 次以上的应用会出现在这里"
-; 文件模式文案
-LAUNCHER_FILE_HINT_TEXT     := "↑↓ 选择 · ↵ 打开 · esc 文件模式"
-LAUNCHER_FILE_GUIDE_TEXT    := "文件搜索：桌面与下载目录"
-LAUNCHER_FILE_SCANNING_TEXT := "正在建立文件索引…"
 
 ; ----- 开窗淡入（见 LauncherFadeInStart）-----
 ; 8 帧 × 15ms ≈ 125ms：SetTimer 的真实节拍就是 ≈15.6ms，写 15 才不会被凑成 23ms（见 Common\Anim.ahk）。
@@ -79,7 +69,6 @@ LAUNCHER_FADE_STEP   := 15
 WM_CTLCOLOREDIT    := 0x0133
 WM_GETFONT         := 0x0031
 WM_KEYDOWN         := 0x0100
-WM_CHAR            := 0x0102
 WM_SYSKEYDOWN      := 0x0104
 WM_ACTIVATE        := 0x0006
 WM_MOUSEMOVE       := 0x0200
@@ -87,14 +76,12 @@ WM_LBUTTONDOWN     := 0x0201
 WM_RBUTTONUP       := 0x0205
 WM_MOUSELEAVE      := 0x02A3
 WM_ERASEBKGND      := 0x0014
-VK_BACK            := 0x08
 VK_RETURN          := 0x0D
 VK_ESCAPE          := 0x1B
 VK_LEFT            := 0x25
 VK_UP              := 0x26
 VK_RIGHT           := 0x27
 VK_DOWN            := 0x28
-VK_SPACE           := 0x20
 VK_1               := 0x31
 VK_2               := 0x32
 
@@ -111,7 +98,7 @@ LauncherView     := Map() ; 当前视图模型（绘制与测试共用，见 Lau
 LauncherWinH     := 0     ; 当前窗口逻辑高度（随内容变）
 LauncherMaxH     := 0     ; 本次会话可用高度上限（逻辑像素；0 = 不限），由 LauncherPlace 写入
 ; 测试/诊断开关：0 = 用真实工作区算出的上限；非 0 = 强制该逻辑高度。
-; 与 LauncherIndexAutoRefresh / LauncherFileAutoStart / LauncherUwpAutoRefresh 同风格，不进 config.ini
+; 与 LauncherIndexAutoRefresh / LauncherUwpAutoRefresh 同风格，不进 config.ini
 LauncherMaxHOverride := 0
 LauncherLastQuery := ""  ; 上一次的查询文本（变化时才重置选中位置）
 LauncherSelRow   := 0     ; 选中行（LauncherRows 的下标，0 起）
@@ -135,12 +122,9 @@ LauncherEditBrush := 0    ; 输入框底色画刷（WM_CTLCOLOREDIT 返回它；
 LauncherEditBk   := 0     ; 输入框背景色（COLORREF）
 LauncherEditFg   := 0     ; 输入框文字色（COLORREF）
 LauncherBuilt    := false ; 控件是否已建好（窗口对象存在 ≠ 可以绘制）
-LauncherFileModeFlag := false  ; 空输入按空格进入文件模式（唯一入口，靠它记住状态）
-LauncherFileActive   := false  ; 本次刷新是否处于文件模式
 ; 右键菜单打开中：菜单弹出会让窗口失活，若不屏蔽，WM_ACTIVATE 会立刻把启动器关掉
 ; （关掉后菜单还停在屏幕上，选完就找不到窗口了）。同时跳过 15s 空闲兜底关闭。
 LauncherMenuOpen     := false
-LauncherFileQuery    := ""     ; 本次文件查询文本
 LauncherActiveEngineId := ""   ; 当前搜索引擎 id（"" = 还没读过偏好；见 LauncherEngineActive）
 LauncherFadeTw   := 0     ; 开窗淡入的补间对象（0 = 没有进行中的淡入；关窗时停表，见 LauncherClose）
 LauncherAnchorSource := "" ; 本次落位用的锚点来源（诊断日志用，见 LauncherAnchorPoint）
@@ -168,28 +152,14 @@ LauncherOpen() {
     global LauncherUsage, LauncherScale, LauncherBuilt, LauncherView, LauncherWinH
     global LauncherDpiCtx
     global LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC, LauncherLastQuery
-    global LauncherFileModeFlag, LauncherFileActive, LauncherFileQuery, FileSearchEnabled
     global LAUNCHER_FONT, LAUNCHER_FONT_PT, LAUNCHER_EDIT_X, LAUNCHER_EDIT_Y
     global LAUNCHER_EDIT_W, LAUNCHER_EDIT_H, LAUNCHER_W, LAUNCHER_MIN_H
-    global WM_KEYDOWN, WM_CHAR, WM_SYSKEYDOWN, WM_ACTIVATE, WM_CTLCOLOREDIT
+    global WM_KEYDOWN, WM_SYSKEYDOWN, WM_ACTIVATE, WM_CTLCOLOREDIT
     global WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE, WM_ERASEBKGND
     if LauncherGui
         return
     ; 常用（使用记录）：每次打开读一次盘（后续按键只查内存快照，不重复读文件）
     LauncherUsage := LauncherUsageLoad()
-    ; 文件搜索状态复位：每次打开都从普通搜索开始；命中缩小状态一并清掉
-    LauncherFileModeFlag := false
-    LauncherFileActive := false
-    LauncherFileQuery := ""
-    ; 命中缩小状态一并清掉（FileSearch.ahk 与文件索引总是一起加载，这里仍用 try 兜一层）
-    try LauncherFileSearchReset()
-    catch as err {
-        DebugLog("启动器: 重置文件搜索状态失败 - " err.Message)
-    }
-    ; 文件索引缓存惰性读一次：先有旧缓存，用户第一次按 ' 就能搜到东西；
-    ; 缓存缺失/过期时由 FileIndex 的延迟定时器在后台重建（不占打开耗时）
-    if FileSearchEnabled
-        LauncherFileIndexEnsureLoaded()
     ; 索引惰性构建：放在首次打开，不占启动耗时（失败也要开窗，只是搜不到东西）
     if !LauncherItems.Length {
         started := A_TickCount
@@ -296,7 +266,6 @@ LauncherOpen() {
     ; 消息钩子同样提到 Show 之前注册：WM_CTLCOLOREDIT 要靠它把 Edit 涂成主题色（成对注销见 LauncherClose）
     OnMessage(WM_KEYDOWN, LauncherOnKey)          ; ←→↑↓ / Enter / Esc / Backspace
     OnMessage(WM_SYSKEYDOWN, LauncherOnSysKey)    ; Alt+1 / Alt+2 用第 N 格的引擎搜
-    OnMessage(WM_CHAR, LauncherOnChar)            ; 空输入时按空格进入文件模式（吞掉这次空格）
     OnMessage(WM_ACTIVATE, LauncherOnActivate)    ; 失焦即关
     OnMessage(WM_CTLCOLOREDIT, LauncherOnCtlColor) ; 输入框底色（父窗口收，按 lParam 过滤）
     OnMessage(WM_MOUSEMOVE, LauncherOnMouseMove)   ; 悬停高亮
@@ -385,9 +354,9 @@ LauncherClose() {
     global LauncherEditFg, LauncherBuilt, LauncherView, LauncherSections, LauncherRows
     global LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC, LauncherWinH
     global LauncherStatusLeftText, LauncherStatusRightText, LauncherLastQuery, LauncherMaxH
-    global LauncherFileModeFlag, LauncherFileActive, LauncherFileQuery, LauncherDpiCtx
+    global LauncherDpiCtx
     global LauncherFadeTw, LauncherMenuOpen
-    global WM_KEYDOWN, WM_CHAR, WM_SYSKEYDOWN, WM_ACTIVATE, WM_CTLCOLOREDIT
+    global WM_KEYDOWN, WM_SYSKEYDOWN, WM_ACTIVATE, WM_CTLCOLOREDIT
     global WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE, WM_ERASEBKGND, WM_RBUTTONUP
     if !LauncherGui
         return
@@ -395,7 +364,6 @@ LauncherClose() {
     ; 先注销再销毁，避免销毁过程中的消息回调摸到已失效的会话状态
     OnMessage(WM_KEYDOWN, LauncherOnKey, 0)
     OnMessage(WM_SYSKEYDOWN, LauncherOnSysKey, 0)
-    OnMessage(WM_CHAR, LauncherOnChar, 0)
     OnMessage(WM_ACTIVATE, LauncherOnActivate, 0)
     OnMessage(WM_CTLCOLOREDIT, LauncherOnCtlColor, 0)
     OnMessage(WM_MOUSEMOVE, LauncherOnMouseMove, 0)
@@ -438,17 +406,8 @@ LauncherClose() {
     LauncherView := Map()
     LauncherStatusLeftText := ""
     LauncherStatusRightText := ""
-    ; 文件模式状态与「命中缩小」都随会话结束清掉，下次打开从普通搜索开始
-    LauncherFileModeFlag := false
-    LauncherFileActive := false
-    LauncherFileQuery := ""
     ; 右键菜单状态一并复位（窗口被强关时菜单已随窗口消失，标记不能留着）
     LauncherMenuOpen := false
-    ; 命中缩小状态一并清掉（FileSearch.ahk 与文件索引总是一起加载，这里仍用 try 兜一层）
-    try LauncherFileSearchReset()
-    catch as err {
-        DebugLog("启动器: 重置文件搜索状态失败 - " err.Message)
-    }
     ; 成对恢复线程 DPI 上下文（从 LauncherOpen 切到 PMv2 起，整个窗口生命周期都属于本会话）。
     ; 放在最后：窗口已销毁、消息钩子已注销，恢复后本线程重新回到进程的 System aware 口径，
     ; 别的模块（剪贴板浮窗 / 截图 / 设置窗）不会继承这次临时切换。
@@ -567,8 +526,7 @@ LauncherAnchorPoint(&x, &y) {
 ;    与上面那条「按同一锚点取工作区」的约束正好相反。省略（测试等场景）时才自己取一次。
 ; 几何本身在 Layout.ahk 的 LauncherPlaceFit（纯函数，可单测）；
 ; 这里只负责「取锚点 → 取工作区 → 落位」这三步，并写本次会话的可用高度上限 LauncherMaxH
-; （窗口高度随内容无限增长时，1366×768 这类屏幕上底边会被任务栏压住，连「空格 搜文件」
-; 这条唯一入口都看不见）。
+; （窗口高度随内容无限增长时，1366×768 这类屏幕上底边会被任务栏压住，连状态行都看不见）。
 LauncherPlace(&x, &y, ax := "", ay := "") {
     global LAUNCHER_W, LauncherScale, LauncherMaxH, LauncherMaxHOverride
     if (ax = "" || ay = "") {
@@ -866,22 +824,18 @@ LauncherIconBitmap(item, px) {
     return bmp
 }
 
-; 取图需要的三元组 {kind, path, isDir}：
-;   显示项（LauncherDisplayItem）只带 kind 等展示字段，path / isDir 在 src 指向的原始索引项里；
-;   文件项反过来 —— kind 在显示项（"file"）、src 里的文件对象没有 kind。
+; 取图需要的三元组 {kind, path}：
+;   显示项（LauncherDisplayItem）只带 kind 等展示字段，path 在 src 指向的原始索引项里，
 ;   两边都可能各缺一半，所以在这里合并成一份，别让调用方各自猜。
 LauncherIconDesc(item) {
     desc := {kind: LauncherItemProp(item, "kind")
-        , path: LauncherItemProp(item, "path")
-        , isDir: LauncherItemProp(item, "isDir", false)}
+        , path: LauncherItemProp(item, "path")}
     if (desc.path = "") {
         src := LauncherItemProp(item, "src", 0)
         if IsObject(src) {
             desc.path := LauncherItemProp(src, "path")
             if (desc.kind = "")
                 desc.kind := LauncherItemProp(src, "kind")
-            if !desc.isDir
-                desc.isDir := LauncherItemProp(src, "isDir", false)
         }
     }
     return desc
@@ -895,12 +849,6 @@ LauncherIconEligible(desc) {
         return false
     if (desc.kind = "uwp")
         return true                 ; 只有 AUMID，不判文件存在
-    itype := LauncherKindToType(desc.kind)
-    if (itype = "file") {
-        if (desc.isDir || DirExist(desc.path))
-            return false            ; 文件夹照旧无图标
-        return FileExist(desc.path) ? true : false
-    }
     ; app / manual：指向 exe / .lnk；engine：指向缓存下来的 favicon.ico
     ; url / cmd：path 是地址或命令文本，FileExist 为假 ⇒ 没有图标（行为与之前一致）
     return FileExist(desc.path) ? true : false
@@ -1070,13 +1018,6 @@ LauncherRefresh() {
     LauncherPaintFrame()
 }
 
-; 文件结果的副标题：父目录（根目录下的条目就显示根本身）
-LauncherFileSubtitle(item) {
-    SplitPath(item.path, , &dir)
-    dir := LauncherFileTrimDir(dir)
-    return (dir = "") ? item.path : dir
-}
-
 ; 首页单段「常用」的组装：按使用次数降序（门槛 2 次），最多 gridMax 项
 ; gridMax = 最多几项（两行 = LAUNCHER_GRID_MAX，一行 = layout["cols"]）。
 ; 单独成函数是因为「两行放不下就收成一行」要按同一份代码重建一次：
@@ -1121,15 +1062,10 @@ LauncherCommandItem(cmd) {
 
 ; ------------------------------------------------------------------
 ; 第 1 步：解析关键字
-;   返回 Map("kind", "blank"|"file"|"cmd"|"url"|"text", "q", ..., "url", ...)
+;   返回 Map("kind", "blank"|"cmd"|"url"|"text", "q", ..., "url", ...)
 ; ------------------------------------------------------------------
 LauncherParse(text) {
-    global LauncherFileModeFlag, FileSearchEnabled
     t := Trim(text)
-    ; 文件模式是「模式」不是「前缀」：空输入也要返回 file，
-    ; 否则按空格后界面与首页毫无区别，LauncherFileActive 也会是 false（Esc 退化成关窗）
-    if (LauncherFileModeFlag && FileSearchEnabled)
-        return Map("kind", "file", "q", t)
     if (t = "")
         return Map("kind", "blank", "q", "")
     if (SubStr(t, 1, 1) = ">")
@@ -1163,8 +1099,6 @@ LauncherDisplayItem(name, sub, kind, color, tag, alt, url, src, type := "") {
 ;   web 是「网页搜索」这个**行为**的 kind 名，展示上它是引擎磁贴，故派生成 engine
 LauncherKindToType(kind) {
     switch kind {
-        case "file":
-            return "file"
         case "cmd":
             return "cmd"
         case "url":
@@ -1191,22 +1125,6 @@ LauncherItemsFromApps(apps) {
     items := []
     for a in apps
         items.Push(LauncherDisplayItem(a.name, "", a.kind, "", SubStr(a.name, 1, 1), "", "", a))
-    return items
-}
-
-LauncherItemsFromFiles(files) {
-    items := []
-    for f in files {
-        ; 内置文件搜索会把开始菜单应用一起返回（FileSearch.LauncherAppMatches），
-        ; 应用项没有 isDir：按原 kind 走，执行时才进得对通道（.lnk / uwp / 手写命令）
-        kind := (IsObject(f) && f.HasProp("kind")) ? f.kind : "file"
-        isDir := IsObject(f) && (kind = "file") && f.HasProp("isDir") && f.isDir
-        tag := isDir ? "DIR" : LauncherFileExtTag(f.path)
-        item := LauncherDisplayItem(f.name, LauncherFileSubtitle(f), kind
-            , LauncherFileColor(tag), tag, "", "", f)
-        item["isDir"] := isDir      ; 文件夹不吃图标（见 LauncherIconEligible）
-        items.Push(item)
-    }
     return items
 }
 
@@ -1274,58 +1192,18 @@ LauncherItemsFromUrl(url) {
     return [LauncherDisplayItem(LauncherUrlHost(url), url, "url", "", "", "", url, 0)]
 }
 
-; 文件类型标签（图标色块里显示）：扩展名去点、取前 3 位大写
-LauncherFileExtTag(path) {
-    SplitPath(path, , , &ext)
-    ext := StrUpper(ext)
-    if (ext = "")
-        return "FILE"
-    return SubStr(ext, 1, 3)
-}
-
-; 文件图标底色：按常见类型给色，其余中性灰
-LauncherFileColor(tag) {
-    switch tag {
-        case "DOC", "RTF":
-            return "2B579A"
-        case "XLS", "CSV":
-            return "217346"
-        case "PPT":
-            return "D24726"
-        case "PDF":
-            return "C0392B"
-        case "TXT", "LOG":
-            return "5B6670"
-        case "MD":
-            return "6B7280"
-        case "PNG", "JPG", "GIF", "BMP":
-            return "8E44AD"
-        case "ZIP", "RAR", "7Z":
-            return "B7791F"
-        case "EXE", "MSI", "BAT", "CMD", "AHK":
-            return "3A7BD5"
-        case "HTM", "HTX":
-            return "E44D26"
-        case "DIR":
-            return "E0A526"
-    }
-    return "7A7F87"
-}
-
 ; ------------------------------------------------------------------
 ; 第 2 步：组装分段（三条分支在这一个函数里看全）
 ; ------------------------------------------------------------------
 LauncherBuildView(text) {
     global LauncherItems, LauncherSections, LauncherRows, LauncherView, LauncherResults
     global LauncherSel, LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC
-    global LauncherFileActive, LauncherFileQuery, LauncherLastQuery, LauncherMaxH
-    global FileSearchEnabled
-    global LAUNCHER_GRID_MAX, LAUNCHER_FILE_LIST_MAX, LAUNCHER_EMPTY_TEXT, LAUNCHER_IDLE_TEXT
-    global LAUNCHER_FILE_GUIDE_TEXT, LAUNCHER_FILE_SCANNING_TEXT
+    global LauncherLastQuery, LauncherMaxH
+    global LAUNCHER_GRID_MAX, LAUNCHER_IDLE_TEXT
 
     layout := LauncherLayout()
     ; 查询文本变了就把选中重置到第一项；异步刷新（索引重建）不重置，
-    ; 否则用户正在用方向键挑文件时会被后台刷新打断
+    ; 否则用户正在用方向键挑应用时会被后台刷新打断
     if (text != LauncherLastQuery) {
         LauncherLastQuery := text
         LauncherSelRow := 0
@@ -1333,42 +1211,17 @@ LauncherBuildView(text) {
     }
     p := LauncherParse(text)
     mode := p["kind"]
-    LauncherFileActive := (mode = "file")
-    LauncherFileQuery := (mode = "file") ? p["q"] : ""
 
     secs := []
     secItems := []
 
     if (mode = "blank") {
         ; 首页单段「常用」的组装见 LauncherBlankBuild；能不能放两行由 LauncherFlow 试算决定
-        ; （窗口高度有上限时，两行网格会让底部的「空格 搜文件」被任务栏压住 —— 那是文件搜索唯一入口）
         blank := LauncherBlankBuild(LAUNCHER_GRID_MAX)
         if (LauncherMaxH > 0 && LauncherFlow(layout, blank["secs"])["h"] > LauncherMaxH)
             blank := LauncherBlankBuild(layout["cols"])
         secs := blank["secs"]
         secItems := blank["items"]
-    } else if (mode = "file") {
-        if (p["q"] = "") {
-            items := []
-            empty := Map("t1", "文件搜索", "t2", LAUNCHER_FILE_GUIDE_TEXT)
-        } else {
-            ; ⚠️ 查询范围永远取满 LAUNCHER_FILE_LIST_MAX：LauncherFileSearch 会把「本次 limit 内的
-            ;    结果」写进 LauncherFileSearchLastPaths，那份集合是下一次按键「命中缩小」的输入
-            ;    （FileSearch.ahk 的 restrictMap）。在这里按屏幕高度缩小 limit，会让「多打一个字
-            ;    结果反而变少」。显示条数由下面统一的高度预算截断。
-            files := LauncherFileSearch(p["q"], LAUNCHER_FILE_LIST_MAX)
-            items := LauncherItemsFromFiles(files)
-            if items.Length
-                empty := 0
-            else {
-                ; 首次扫盘还没建好索引时，空态要说「正在建立索引」，别让用户以为真的没有
-                emptyText := LauncherFileIndexScanning() ? LAUNCHER_FILE_SCANNING_TEXT : "换个关键词试试"
-                empty := Map("t1", LAUNCHER_EMPTY_TEXT, "t2", emptyText)
-            }
-        }
-        secs.Push(Map("type", "list", "title", items.Length ? "文件" : "文件搜索", "kind", "file"
-            , "count", items.Length, "empty", empty))
-        secItems.Push(items)
     } else if (mode = "cmd") {
         items := []
         if (p["q"] != "") {
@@ -1448,30 +1301,16 @@ LauncherBuildView(text) {
             secs.Push(gridSec)
             secItems.Push(mergedItems)
         } else {
-            ; B：两个引擎磁贴并排一行在上、文件列表在下（引擎必须保住：没有任何应用结果时它就是主入口）
+            ; B：没有任何应用命中 → 只剩两个引擎磁贴（它们就是主入口：回车直接用它搜）
             engines := LauncherItemsFromEngines(q)
             secs.Push(Map("type", "grid", "title", "网页搜索", "kind", "web", "count", engines.Length, "empty", 0))
             secItems.Push(engines)
-            ; 文件段只在「启用文件搜索」时出现：设置页承诺「关闭只影响文件模式」，
-            ; 这里若照样渲染文件段就与承诺不符
-            if FileSearchEnabled {
-                ; 查询范围取满（理由同文件模式分支：limit 会进「命中缩小」的 restrictMap）
-                files := LauncherFileSearch(q, LAUNCHER_FILE_LIST_MAX)
-                fileItems := LauncherItemsFromFiles(files)
-                empty := fileItems.Length ? 0
-                    : Map("t1", "没有匹配的文件", "t2", "按 ↵ 直接搜索「" q "」，或换个关键词")
-                secs.Push(Map("type", "list", "title", fileItems.Length ? "文件" : "文件搜索", "kind", "file"
-                    , "count", fileItems.Length, "empty", empty))
-                secItems.Push(fileItems)
-            }
         }
     }
 
     ; 高度预算：几何只有 LauncherFlow 一个口径 —— 放不下的行由它直接不生成（行过滤是主机制），
     ; 这里只把「实际留下的条数」回写到段与 items，让 countText / 结果条数 / flat 顺序三者一致
     ; （否则段标题会写「12 项」而只显示 6 行，比不截断更误导）。
-    ; ⚠️ 搜索调用已按 LAUNCHER_FILE_LIST_MAX 取满：把 limit 交回 LauncherFileSearch 会污染
-    ;    下一次输入的「命中缩小」集合（FileSearch 会把本次 limit 内的结果记成 restrictMap）。
     geom := LauncherFlow(layout, secs, LauncherMaxH)
     if (LauncherMaxH > 0) {
         ; 被截断的尾部段：LauncherFlow 不会为它生成任何行，段整体丢弃（免得剩一个空标题）
@@ -1553,7 +1392,7 @@ LauncherBuildView(text) {
     LauncherHoverC := -1
 
     LauncherView := Map(
-        "mode", (mode = "url" || mode = "file" || mode = "cmd") ? mode : "app",
+        "mode", (mode = "url" || mode = "cmd") ? mode : "app",
         "secs", viewSecs,
         "h", geom["h"],
         "selR", LauncherSelRow,
@@ -1590,7 +1429,6 @@ LauncherCurItem() {
 ; 更新状态栏（徽章 / 正文 / 键位提示），BuildView 与导航后共用
 LauncherUpdateStatus(cur) {
     global LauncherStatusLeftText, LauncherStatusRightText, LauncherView
-    global FileSearchEnabled, LauncherEdit
     badge := ""
     text := ""
     hintKind := "none"
@@ -1604,26 +1442,16 @@ LauncherUpdateStatus(cur) {
                 badge := "网页"
                 text := "用 " cur["name"] " 搜索：" cur["src"]
                 hintKind := "web"
-            case "file":
-                badge := "文件"
-                text := cur["src"].path
-                hintKind := "file"
             case "cmd":
                 badge := "命令"
                 text := cur["src"].path
-                hintKind := "file"
+                hintKind := "cmd"
             default:
                 badge := LauncherSourceLabel(cur["kind"])
                 text := cur["src"].path
                 hintKind := "app"
-                ; 空输入首页：补一句「空格 搜文件」（文件模式唯一的入口）
-                if FileSearchEnabled && IsObject(LauncherEdit) && LauncherEdit.Value = ""
-                    hintKind := "appblank"
         }
     }
-    ; 没有任何结果可选中（初始的「还没有使用记录」）：只提示空格入口
-    if (!IsObject(cur) && FileSearchEnabled && IsObject(LauncherEdit) && LauncherEdit.Value = "")
-        hintKind := "bspace"
     LauncherStatusLeftText := text
     LauncherStatusRightText := LauncherHintText(hintKind, cur)
     if LauncherView.Count {
@@ -1690,18 +1518,10 @@ LauncherHintSpec(kind, item := 0) {
         ; 键帽语义改由「Alt+N 对应从左到右第 N 格」接管，故这里也不读 item["alt"]。
         return [Map("keys", ["↵"], "label", "搜索"), Map("keys", ["esc"], "label", "关闭")]
     }
-    if (kind = "file")
-        return [Map("keys", ["↑", "↓"], "label", "选择"), Map("keys", ["↵"], "label", "打开")
-            , Map("keys", ["esc"], "label", "关闭")]
+    if (kind = "cmd")
+        return [Map("keys", ["↵"], "label", "执行"), Map("keys", ["esc"], "label", "关闭")]
     if (kind = "none")
         return [Map("keys", ["esc"], "label", "关闭")]
-    if (kind = "bspace")
-        ; 一条结果都没有时也别把入口藏起来：只剩两条提示
-        return [Map("keys", ["空格"], "label", "搜文件"), Map("keys", ["esc"], "label", "关闭")]
-    if (kind = "appblank")
-        ; 空输入首页：文件搜索唯一的入口就是空格，不提示等于没人知道
-        return [Map("keys", ["←", "→", "↑", "↓"], "label", "选择"), Map("keys", ["↵"], "label", "运行")
-            , Map("keys", ["空格"], "label", "搜文件"), Map("keys", ["esc"], "label", "关闭")]
     return [Map("keys", ["←", "→", "↑", "↓"], "label", "选择"), Map("keys", ["↵"], "label", "运行")
         , Map("keys", ["esc"], "label", "关闭")]
 }
@@ -1748,8 +1568,6 @@ LauncherSourceLabel(kind) {
             return "UWP"
         case "cmd":
             return "命令"
-        case "file":
-            return "文件"
     }
     return "其他"
 }
@@ -1776,8 +1594,6 @@ LauncherRun(item := 0, asAdmin := false) {
             Run(verb item["url"])                           ; 浏览器打开（含引擎搜索）
         else if (kind = "cmd")
             Run(verb "`"" A_ComSpec "`" /c " item["src"].path)
-        else if (kind = "file")
-            LauncherRunFile(src, verb)                      ; 文件夹直接打开，文件交给关联程序
         else if (kind = "uwp")
             LauncherRunUwp(src.path)                        ; shell:AppsFolder\<AppID>（UWP 不支持提权）
         else
@@ -1790,37 +1606,21 @@ LauncherRun(item := 0, asAdmin := false) {
         ToolTip(hint err.Message)
         SetTimer(() => ToolTip(), -3000)
     }
-    ; 使用记录（「常用」）只收「应用」：文件、命令、网页搜索都不算
+    ; 使用记录（「常用」）只收「应用」：命令、网页搜索都不算
     ; 任务栏 / 桌面 / 快速启动 的快捷方式同样是应用，一并计入 —— 任务栏固定项不再单独成段，
     ; 只有在「常用」里攒够次数（≥2 次）才会出现在首页
     if succeeded && (LauncherKindIsApp(kind) || kind = "uwp")
         LauncherUsageRecord(item["name"])
 }
 
-; 打开文件 / 文件夹：文件夹直接 Run(path)，文件用引号包住交给 ShellExecute
-; ⚠️ isDir 只有内置文件索引的条目才有（开始菜单应用项没有这个字段），
-;    直接读会抛「no property named isDir」，故先判 HasProp
-LauncherRunFile(item, verb := "") {
-    if (item.HasProp("isDir") && item.isDir)
-        Run(verb item.path)
-    else
-        Run(verb "`"" item.path "`"")
-}
-
-; 项菜单是否支持「用管理员打开」：文件夹 / 网址 / UWP 都不成立
-;   文件夹提权等于再起一个 explorer 进程，语义上不是用户要的「以管理员身份打开这个目录」；
+; 项菜单是否支持「用管理员打开」：网址 / 引擎 / UWP 都不成立
 ;   网址由浏览器承接，提权没有意义；UWP 走 AppsFolder 激活，不接受 runas。
-; 其余（.lnk / exe / 手写命令 / 普通文件）走 ShellExecute 的 runas，由系统弹 UAC。
+; 其余（.lnk / exe / 手写命令）走 ShellExecute 的 runas，由系统弹 UAC。
 LauncherCanRunAsAdmin(item) {
     if !IsObject(item)
         return false
     kind := item["kind"]
     if (kind = "url" || kind = "web" || kind = "uwp")
-        return false
-    ; 文件夹判定看原始条目（src 是 FileIndex 造的对象字面量，isDir 在它身上；
-    ; 展示项是 Map，isDir 只是键，HasProp 读不到，别在展示项上判）
-    src := item["src"]
-    if (kind = "file" && IsObject(src) && src.HasProp("isDir") && src.isDir)
         return false
     return true
 }
@@ -1873,14 +1673,11 @@ LauncherReveal(item := 0) {
         return
     }
     src := item["src"]
-    ; src 只对 app / file / cmd 是对象；网址项是 0、引擎项存的是查询词，直接读 .path 会抛
+    ; src 只对 app / cmd 是对象；网址项是 0、引擎项存的是查询词，直接读 .path 会抛
     path := IsObject(src) ? src.path : ""
     LauncherClose()
     try {
-        if IsObject(src) && src.HasProp("isDir") && src.isDir
-            Run("explorer.exe `"" path "`"")
-        else
-            Run("explorer.exe /select,`"" path "`"")
+        Run("explorer.exe /select,`"" path "`"")
     } catch as err {
         DebugLog("启动器: 定位失败 [" path "] - " err.Message)
         ToolTip("定位失败：" err.Message)
@@ -2011,8 +1808,8 @@ LauncherOnUwpRefreshed() {
 ; ------------------------------------------------------------------
 ; OnMessage 回调是本线程全局的：必须按消息目标窗口过滤，否则别的窗口按键也会进来
 LauncherOnKey(wParam, lParam, msg, hwnd) {
-    global LauncherGui, LauncherEdit, LauncherFileActive
-    global VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN, VK_ESCAPE, VK_BACK
+    global LauncherGui, LauncherEdit
+    global VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN, VK_ESCAPE
     if !LauncherGui || !LauncherEdit || hwnd != LauncherEdit.Hwnd
         return ""
     LauncherIdleTouch()
@@ -2030,26 +1827,15 @@ LauncherOnKey(wParam, lParam, msg, hwnd) {
             LauncherSelectMove(0, 1)
             return 1
         case VK_RETURN:
-            ; Ctrl+Enter：在资源管理器中定位（文件项）；其余按普通打开
+            ; Ctrl+Enter：在资源管理器中定位（.lnk 项）；其余按普通打开
             if GetKeyState("Ctrl", "P")
                 LauncherReveal()
             else
                 LauncherRun()
             return 1
         case VK_ESCAPE:
-            ; 文件模式下的 Esc 只退出模式，不关窗（再按一次才关）
-            if LauncherFileActive {
-                LauncherExitFileMode()
-                return 1
-            }
             LauncherClose()
             return 1
-        case VK_BACK:
-            ; 文件模式且输入已空：再按退格退出文件模式（否则用户会以为键坏了）
-            if LauncherFileActive && LauncherEdit.Value = "" {
-                LauncherExitFileMode()
-                return 1
-            }
     }
     return ""
 }
@@ -2088,38 +1874,6 @@ LauncherPickEngine(index) {
     }
     LauncherClose()
     try Run(LauncherWebSearchUrl(e, q))
-}
-
-; WM_CHAR：空输入时按空格进入文件模式，并吞掉这次空格（Edit 保持空）
-; 为什么拦 WM_CHAR 而不是 WM_KEYDOWN：空格字符是在消息循环的翻译阶段生成 WM_CHAR 后
-; 才插进 Edit 的，拦 WM_KEYDOWN 挡不住那次插入；拦 WM_CHAR 返回 1 才能真正吞掉。
-LauncherOnChar(wParam, lParam, msg, hwnd) {
-    global LauncherGui, LauncherEdit, LauncherFileModeFlag, LauncherFileActive, FileSearchEnabled
-    global VK_SPACE
-    if !FileSearchEnabled
-        return ""
-    if !LauncherGui || !LauncherEdit || hwnd != LauncherEdit.Hwnd
-        return ""
-    if (wParam != VK_SPACE)
-        return ""
-    if (LauncherFileModeFlag || LauncherFileActive)
-        return ""
-    if (LauncherEdit.Value != "")
-        return ""
-    LauncherFileModeFlag := true
-    LauncherRefresh()
-    LauncherIdleTouch()
-    return 1
-}
-
-; 退出文件模式（不关窗）：清掉标记回到普通搜索，框里已有文字继续当应用查询
-LauncherExitFileMode() {
-    global LauncherFileModeFlag, LauncherEdit
-    LauncherFileModeFlag := false
-    LauncherRefresh()
-    LauncherIdleTouch()
-    if IsObject(LauncherEdit)
-        LauncherEdit.Focus()
 }
 
 ; 失焦即关：用顶层窗口的 WM_ACTIVATE(WA_INACTIVE)，与「焦点落在哪个子控件」无关

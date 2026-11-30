@@ -8,7 +8,7 @@
 ;   Usage.ahk   —— LauncherUsageParseValue / ParseSection / BoostFor / Stat / Record / Load
 ;   Launcher.ahk —— LauncherParse（关键字解析：blank/file/cmd/url/text）/ LauncherPlaceFit（落位与
 ;                   可用高度上限）/ LauncherAnchorPointPure（落位锚点：前台窗口中心 / 光标兜底）/
-;                   LauncherFlow 的行过滤与上界夹取 / LauncherItemsFromFiles（应用项兜底）/
+;                   LauncherFlow 的行过滤与上界夹取 /
 ;                   LauncherIconBitmap（图标位图：正好 px×px / 惰性缓存 / 取不到只降级）/
 ;                   LauncherLinkTargetOf + LauncherCanRevealTarget（右键「打开目标」的可用性）
 ; 单跑：AutoHotkey64 test\Launcher\test_unit_launcher.ahk
@@ -35,11 +35,9 @@ DEBUG_LOG_ENABLED := false                 ; 屏蔽日志写入，避免污染�
 #Include "..\..\src\Launcher\Launcher.ahk"
 
 ; 测试隔离：不扫盘、不写缓存、不联网（Launcher.ahk 的顶层 SetTimer 会在 5s 后调到这里）
-LauncherFileAutoStart := false
 LauncherUwpAutoRefresh := false
 LauncherIndexAutoRefresh := false
 LauncherWebIconAutoRefresh := false          ; 引擎图标：单测绝不联网、绝不拉 PowerShell
-LAUNCHER_FILE_CACHE := A_Temp "\_tmp_launcher_files_unit.txt"
 LAUNCHER_WEBICON_DIR := A_Temp "\_tmp_launcher_icons_unit"   ; 也不许碰用户真实的 Data\launcher_icons
 
 ; 测试用的 usage 文件：指到临时目录，绝不碰用户真实的 Data\launcher_usage.ini
@@ -241,60 +239,24 @@ class LauncherUnitTest {
         }
     }
 
-    ; ---- 关键字解析：文件模式是「模式」，空输入也要判成 file ----
-    ; 回归背景：早先 LauncherParse 把「空文本」判在文件模式之前，按空格进文件模式后
-    ; text="" → 返回 blank → 界面与首页毫无区别、LauncherFileActive 也是 false（Esc 退化成关窗）
+    ; ---- 关键字解析：空白 / > 命令 / 网址 / 普通关键词 ----
     test_Parse关键字解析() {
-        global LauncherFileModeFlag, FileSearchEnabled
-        savedFlag := LauncherFileModeFlag
-        savedEnabled := FileSearchEnabled
-        try {
-            FileSearchEnabled := true
-
-            ; 普通搜索态
-            LauncherFileModeFlag := false
-            blankEmpty := LauncherParse("")
-            Yunit.Assert(blankEmpty["kind"] = "blank", "空串应为 blank，实际 " blankEmpty["kind"])
-            Yunit.Assert(blankEmpty["q"] = "", "空串的 q 应为空")
-            blankSpace := LauncherParse("   ")
-            Yunit.Assert(blankSpace["kind"] = "blank", "纯空格应为 blank，实际 " blankSpace["kind"])
-            cmdParsed := LauncherParse(">ping")
-            Yunit.Assert(cmdParsed["kind"] = "cmd", "> 开头应为 cmd，实际 " cmdParsed["kind"])
-            Yunit.Assert(cmdParsed["q"] = "ping", "命令应去掉前导 > 与空格，实际 [" cmdParsed["q"] "]")
-            urlParsed := LauncherParse("github.com")
-            Yunit.Assert(urlParsed["kind"] = "url", "裸域名应为 url，实际 " urlParsed["kind"])
-            Yunit.Assert(urlParsed["url"] = "https://github.com", "裸域名应补 https，实际 " urlParsed["url"])
-            textParsed := LauncherParse("报告")
-            Yunit.Assert(textParsed["kind"] = "text", "中文关键词应为 text，实际 " textParsed["kind"])
-            ; 回归：' 前缀曾有第二个文件模式入口（两套入口 = 两倍记忆成本），现已砍掉
-            quotePlain := LauncherParse("'报告")
-            Yunit.Assert(quotePlain["kind"] = "text", "' 前缀不应再进入文件模式，实际 " quotePlain["kind"])
-
-            ; 文件模式：空输入仍是 file（编辑器内容为空，q 也应为空）
-            LauncherFileModeFlag := true
-            fileEmpty := LauncherParse("")
-            Yunit.Assert(fileEmpty["kind"] = "file", "文件模式空输入应为 file，实际 " fileEmpty["kind"])
-            Yunit.Assert(fileEmpty["q"] = "", "文件模式空输入的 q 应为空，实际 [" fileEmpty["q"] "]")
-            fileText := LauncherParse("  报告  ")
-            Yunit.Assert(fileText["kind"] = "file", "文件模式下有关键词仍应为 file，实际 " fileText["kind"])
-            Yunit.Assert(fileText["q"] = "报告", "文件查询应去掉首尾空白，实际 [" fileText["q"] "]")
-            ; 文件模式优先于命令前缀：整段都是文件查询，不能因为以 > 开头就去执行命令
-            fileCmd := LauncherParse(">ping")
-            Yunit.Assert(fileCmd["kind"] = "file", "文件模式下 > 开头也应是文件查询，实际 " fileCmd["kind"])
-            ; 文件模式里 ' 就是普通字符（不再剥前缀）
-            fileQuote := LauncherParse("'报告")
-            Yunit.Assert(fileQuote["kind"] = "file" && fileQuote["q"] = "'报告"
-                , "文件模式里 ' 应原样保留，实际 kind=" fileQuote["kind"] " q=[" fileQuote["q"] "]")
-
-            ; 关掉「启用文件搜索」后，标记残留也不该生效（否则设置项与行为不符）
-            FileSearchEnabled := false
-            disabled := LauncherParse("")
-            Yunit.Assert(disabled["kind"] = "blank", "文件搜索关闭时应退回 blank，实际 " disabled["kind"])
-        } finally {
-            ; 断言失败会抛异常中断本用例：全局状态必须无论如何都复原，否则会污染后续用例
-            LauncherFileModeFlag := savedFlag
-            FileSearchEnabled := savedEnabled
-        }
+        blankEmpty := LauncherParse("")
+        Yunit.Assert(blankEmpty["kind"] = "blank", "空串应为 blank，实际 " blankEmpty["kind"])
+        Yunit.Assert(blankEmpty["q"] = "", "空串的 q 应为空")
+        blankSpace := LauncherParse("   ")
+        Yunit.Assert(blankSpace["kind"] = "blank", "纯空格应为 blank，实际 " blankSpace["kind"])
+        cmdParsed := LauncherParse(">ping")
+        Yunit.Assert(cmdParsed["kind"] = "cmd", "> 开头应为 cmd，实际 " cmdParsed["kind"])
+        Yunit.Assert(cmdParsed["q"] = "ping", "命令应去掉前导 > 与空格，实际 [" cmdParsed["q"] "]")
+        urlParsed := LauncherParse("github.com")
+        Yunit.Assert(urlParsed["kind"] = "url", "裸域名应为 url，实际 " urlParsed["kind"])
+        Yunit.Assert(urlParsed["url"] = "https://github.com", "裸域名应补 https，实际 " urlParsed["url"])
+        textParsed := LauncherParse("报告")
+        Yunit.Assert(textParsed["kind"] = "text", "中文关键词应为 text，实际 " textParsed["kind"])
+        ; 回归：' 前缀曾有第二个文件模式入口（两套入口 = 两倍记忆成本），现已砍掉
+        quotePlain := LauncherParse("'报告")
+        Yunit.Assert(quotePlain["kind"] = "text", "' 前缀应是普通关键词，实际 " quotePlain["kind"])
     }
 
     ; ---- 落位与可用高度（纯几何，夹具硬编码）：主屏 + 偏移副屏两组 ----
@@ -374,28 +336,24 @@ class LauncherUnitTest {
             , "丢弃第二段后高 246 < minH，应夹到 " layout["minH"]
                 . "（若为 370，说明 bodyLimit 漏了 bottomPad），实际 " padCase["h"])
 
-        ; B 分支（两个引擎磁贴并排 + 文件）：271 + 39n。引擎磁贴占一格 104（旧并排卡片只有 58，故整体高 46）；
+        ; B 分支（只有两个引擎磁贴并排一行）：271。引擎磁贴占一格 104；
         ;   2 个引擎并排仍只占 1 行，几何与只有 1 个引擎时完全一致。
-        ;   maxH=320 → bodyLimit = 320 − 34 − 10 = 276：引擎磁贴那行底 196 ≤ 276 留下；
-        ;   文件第 1 行底 228+38 = 266 ≤ 276 留下，第 2 行底 305 > 276 丢掉 ⇒ 只剩 1 行、h = 310
-        bSecs := [Map("type", "grid", "title", "网页搜索", "kind", "web", "count", 2, "empty", 0)
-            , Map("type", "list", "title", "文件", "kind", "file", "count", 10, "empty", 0)]
+        bSecs := [Map("type", "grid", "title", "网页搜索", "kind", "web", "count", 2, "empty", 0)]
         bFit := LauncherFlow(layout, bSecs, 320)
-        Yunit.Assert(bFit["secs"].Length = 2
-            , "上限 320 时引擎段与文件段都应保留，实际 " bFit["secs"].Length)
+        Yunit.Assert(bFit["secs"].Length = 1
+            , "上限 320 时引擎段应保留，实际 " bFit["secs"].Length)
         Yunit.Assert(bFit["secs"][1]["rows"].Length = 1
-            , "两个引擎磁贴应排在同一行（仍只占 1 行），实际 " bFit["secs"][1]["rows"].Length " 行")
-        Yunit.Assert(bFit["secs"][2]["rows"].Length = 1
-            , "上限 320 时文件段应只剩 1 行，实际 " bFit["secs"][2]["rows"].Length)
-        Yunit.Assert(bFit["h"] = 310, "上限 320 时窗口高应为 310（271+39×1），实际 " bFit["h"])
-        ; 被丢掉的行不许留下痕迹：行数 × 行高 + 底部留白 + 状态栏不得越过上限
-        lastRow := bFit["secs"][2]["rows"][1]
+            , "两个引擎磁贴应排在同一行（只占 1 行），实际 " bFit["secs"][1]["rows"].Length " 行")
+        Yunit.Assert(bFit["h"] = layout["minH"]
+            , "引擎一行内容高 240 < minH，窗口高应夹到 " layout["minH"] "，实际 " bFit["h"])
+        ; 最后一行不许越过上限：行底 + 底部留白 + 状态栏都在 maxH 内
+        lastRow := bFit["secs"][1]["rows"][1]
         Yunit.Assert(lastRow["y"] + lastRow["h"] + layout["bottomPad"] + layout["statusH"] <= 320
             , "最后一行底 + 留白 + 状态栏应落在上限内，实际 "
                 . (lastRow["y"] + lastRow["h"] + layout["bottomPad"] + layout["statusH"]))
 
         ; 下限仍生效：内容很短时窗口不塌成一条
-        shortSecs := [Map("type", "list", "count", 1, "kind", "file", "title", "", "empty", 0)]
+        shortSecs := [Map("type", "list", "count", 1, "kind", "cmd", "title", "", "empty", 0)]
         Yunit.Assert(LauncherFlow(layout, shortSecs)["h"] = layout["minH"]
             , "内容极短时应夹到最小高度 " layout["minH"] "，实际 " LauncherFlow(layout, shortSecs)["h"])
     }
@@ -544,7 +502,7 @@ class LauncherUnitTest {
     ; ---- 下限不许反压上限：minH 也不能把窗口顶出工作区 ----
     ; 回归背景（本次 0.30 锚点改动把它从不可达变成可达）：800×480 的工作区在 125% 下
     ; 逻辑高只有 352，落位 y=106 → maxH=238 < minH=250。旧实现「total := minH」会把窗口
-    ; 抬到 250，底边 106+250=356 > 352 —— 整条状态栏（「空格 搜文件」这个唯一入口）被压住。
+    ; 抬到 250，底边 106+250=356 > 352 —— 整条状态栏会被任务栏压住。
     ; 0.30 锚点的危险区间是 L < 357（0.18 时代是 L < 305），800×480@125%/150%、
     ; 1024×600@175%、1280×720@200% 全在区间内，不是长尾。
     test_下限不越过上限() {
@@ -574,23 +532,12 @@ class LauncherUnitTest {
             , "上限充裕时不应夹取，实际 " LauncherFlow(layout, secs, 400)["h"])
         Yunit.Assert(LauncherFlow(layout, secs, 0)["h"] = 376
             , "maxH=0（不限）时也不应夹取，实际 " LauncherFlow(layout, secs, 0)["h"])
-        shortSecs := [Map("type", "list", "count", 1, "kind", "file", "title", "", "empty", 0)]
+        shortSecs := [Map("type", "list", "count", 1, "kind", "cmd", "title", "", "empty", 0)]
         Yunit.Assert(LauncherFlow(layout, shortSecs)["h"] = layout["minH"]
             , "maxH=0 时内容极短仍应夹到 minH " layout["minH"] "，实际 "
                 . LauncherFlow(layout, shortSecs)["h"])
         Yunit.Assert(LauncherFlow(layout, shortSecs, 600)["h"] = layout["minH"]
             , "maxH 宽裕时内容极短也应夹到 minH，实际 " LauncherFlow(layout, shortSecs, 600)["h"])
-    }
-
-    ; ---- 文件结果转换：应用项（没有 isDir）混进来时不许抛 ----
-    test_文件结果转换容错() {
-        mixed := LauncherItemsFromFiles([{name: "微信", path: A_Temp "\_tmp_launcher_mixed_微信.lnk", kind: "app"}
-            , {name: "报告.pdf", path: A_Temp "\_tmp_launcher_mixed_报告.pdf", kind: "file", isDir: false}])
-        Yunit.Assert(mixed.Length = 2, "应转换出 2 项，实际 " mixed.Length)
-        Yunit.Assert(mixed[1]["kind"] = "app", "应用项 kind 应保持 app，实际 " mixed[1]["kind"])
-        Yunit.Assert(mixed[1]["tag"] = "LNK", "应用项标签应取自扩展名，实际 " mixed[1]["tag"])
-        Yunit.Assert(mixed[2]["kind"] = "file", "文件项 kind 应为 file，实际 " mixed[2]["kind"])
-        Yunit.Assert(mixed[2]["tag"] = "PDF", "文件项标签应为 PDF，实际 " mixed[2]["tag"])
     }
 
     ; ---- 记录读写：次数累加、中文名可回读、非法名不写 ----
@@ -626,7 +573,7 @@ class LauncherUnitTest {
         ; 四类快捷方式来源都算「应用」：图标解析、ShellExecute 运行、计入使用次数（「常用」）都走同一分支
         for kind in ["app", "taskbar", "desktop", "quicklaunch"]
             Yunit.Assert(LauncherKindIsApp(kind), "应算作应用来源: " kind)
-        for kind in ["manual", "uwp", "file", "url"]
+        for kind in ["manual", "uwp", "url"]
             Yunit.Assert(!LauncherKindIsApp(kind), "不应算作应用来源: " kind)
     }
 
@@ -953,7 +900,6 @@ class LauncherUnitTest {
     ;   type=engine 决定画成 app 同款磁贴、右键第一项写「搜索」、去吃 favicon 图标。
     ;   派生规则一旦写错（比如把 web 派生成 app），引擎就会进「常用」、右键出现「用管理员打开」。
     test_展示类别派生() {
-        Yunit.Assert(LauncherKindToType("file") = "file", "file → file")
         Yunit.Assert(LauncherKindToType("cmd") = "cmd", "cmd → cmd")
         Yunit.Assert(LauncherKindToType("url") = "url", "url → url")
         Yunit.Assert(LauncherKindToType("web") = "engine", "web → engine")
@@ -967,7 +913,7 @@ class LauncherUnitTest {
         Yunit.Assert(LauncherItemType(Map("name", "x", "kind", "web", "type", "engine")) = "engine"
             , "显式 type 优先")
         ; 索引项是对象字面量（不是 Map）：两条读法都要认
-        Yunit.Assert(LauncherItemType({name: "x", kind: "file"}) = "file"
+        Yunit.Assert(LauncherItemType({name: "x", kind: "url"}) = "url"
             , "对象字面量（索引项）也应能派生")
         ; 空值不许抛（右键落在空白 / 单测传 0）
         Yunit.Assert(LauncherItemType(0) = "", "空项应返回空串")
@@ -1071,26 +1017,18 @@ class LauncherUnitTest {
         ; ④ 取不到图只能降级（返回 0），绝不抛错
         caught := ""
         missing := -1
-        try missing := LauncherIconBitmap(Map("kind", "file", "path", "C:\__nope__\x.exe"), 50)
+        try missing := LauncherIconBitmap(Map("kind", "app", "path", "C:\__nope__\x.exe"), 50)
         catch as err {
             caught := err.Message
         }
         Yunit.Assert(caught = "", "不存在的路径不应抛异常，实际：" caught)
         Yunit.Assert(missing = 0, "不存在的路径应返回 0，实际 " missing)
-        ; ⑤ cmd / 文件夹 / 空路径：本来就没有图标
+        ; ⑤ cmd / 空路径：本来就没有图标
         Yunit.Assert(LauncherIconBitmap(Map("kind", "cmd", "path", ">whoami"), 50) = 0, "cmd 项不该有图标")
-        Yunit.Assert(LauncherIconBitmap(Map("kind", "file", "path", A_ScriptDir, "isDir", true), 50) = 0
-            , "文件夹不该有图标")
         Yunit.Assert(LauncherIconBitmap(Map("kind", "app", "path", ""), 50) = 0, "空路径不该有图标")
         ; ⑥ 穿过「显示项 → src」这一层（真实结构：kind 与 path 分居两层）
         dispApp := LauncherDisplayItem("记事本", "", "app", "", "记", "", "", {name: "记事本", path: A_AhkPath, kind: "app"})
         Yunit.Assert(LauncherIconBitmap(dispApp, 50) != 0, "显示项（path 在 src 里）也应取到图标")
-        ; 文件项正好相反：kind 在显示项（"file"）、src 的文件对象没有 kind —— 不能因此判成没图标
-        dispFile := LauncherDisplayItem("AutoHotkey.exe", A_ScriptDir, "file", "", "EXE", "", ""
-            , {name: "AutoHotkey.exe", path: A_AhkPath, isDir: false})
-        dispFile["isDir"] := false
-        Yunit.Assert(LauncherIconBitmap(dispFile, 50) != 0
-            , "文件显示项（kind 在显示项、path 在 src）也应取到图标")
         ; ⑦ 释放后缓存清空（窗口关闭语义）：再取会重新生成
         LauncherIconCacheRelease()
         Yunit.Assert(LauncherIconBitmaps.Count = 0, "释放后缓存应为空，实际 " LauncherIconBitmaps.Count)
@@ -1140,17 +1078,12 @@ class LauncherUnitTest {
     }
 
     ; ---- 右键菜单：哪些项支持「用管理员打开」----
-    ;   文件夹提权无意义（会另起一个 explorer 进程）、网址由浏览器承接、UWP 走 AppsFolder 激活，
-    ;   这三类在菜单里置灰；.lnk / exe / 手写命令 / 普通文件走 ShellExecute runas。
+    ;   网址由浏览器承接、UWP 走 AppsFolder 激活，这两类在菜单里置灰；
+    ;   .lnk / exe / 手写命令走 ShellExecute runas。
     test_右键菜单_管理员启动可用性() {
         Yunit.Assert(LauncherCanRunAsAdmin(Map("kind", "app", "src", Map("path", "C:\\a.lnk"))), "应用（.lnk）应支持提权")
         Yunit.Assert(LauncherCanRunAsAdmin(Map("kind", "manual", "src", Map("path", "notepad.exe"))), "手写项应支持提权")
         Yunit.Assert(LauncherCanRunAsAdmin(Map("kind", "cmd", "src", Map("path", "ipconfig"))), "命令应支持提权")
-        Yunit.Assert(LauncherCanRunAsAdmin(Map("kind", "file", "src", Map("path", "C:\\a.txt"))), "普通文件应支持提权")
-
-        ; 文件夹：isDir 只存在于文件项上（src 是 FileIndex 造的对象字面量）
-        Yunit.Assert(!LauncherCanRunAsAdmin(Map("kind", "file", "src", {path: "C:\\dir", isDir: true}))
-            , "文件夹不应支持提权")
         Yunit.Assert(!LauncherCanRunAsAdmin(Map("kind", "url", "src", 0)), "网址不应支持提权")
         Yunit.Assert(!LauncherCanRunAsAdmin(Map("kind", "web", "src", "")), "网页搜索不应支持提权")
         Yunit.Assert(!LauncherCanRunAsAdmin(Map("kind", "uwp", "src", Map("path", "AUMID"))), "UWP 不应支持提权")
@@ -1219,9 +1152,9 @@ class LauncherUnitTest {
                 Yunit.Assert(!revealed, "非 .lnk 项不应支持「打开目标」：" LauncherItemProp(it, "name"))
             }
             ; ⑥ 后缀判据只认 .lnk：名字里带 lnk、或只有 "lnk" 三个字母都不算
-            Yunit.Assert(LauncherLinkTargetOf({name: "x", path: "C:\a.lnk.txt", kind: "file"}) = ""
+            Yunit.Assert(LauncherLinkTargetOf({name: "x", path: "C:\a.lnk.txt", kind: "app"}) = ""
                 , "以 .lnk.txt 结尾不应被当成快捷方式")
-            Yunit.Assert(LauncherLinkTargetOf({name: "x", path: "lnk", kind: "file"}) = ""
+            Yunit.Assert(LauncherLinkTargetOf({name: "x", path: "lnk", kind: "app"}) = ""
                 , "路径过短（< 4 字符）不应被当成快捷方式")
             ; ⑦ 空值不能抛（菜单在空白处调用时）
             Yunit.Assert(!LauncherCanRevealTarget(0), "空项应返回 false")

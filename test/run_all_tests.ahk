@@ -19,7 +19,6 @@ tests := [
     "DebugLog\test_unit_globalerror.ahk",   ; 全局错误处理：强制留痕 / 同位置限流 / 计数汇总（不注册 OnError）
     "Hotkeys\test_unit_hotkeys.ahk",
     "Launcher\test_unit_launcher.ahk",   ; 启动器：打分档位 / 取前 N / frecency / UWP 清单解析（纯函数）
-    "Launcher\test_unit_filesearch.ahk",  ; 启动器文件搜索：文件名打分 / 目录扫描 / 缓存往返 / 合并去重 / 命中缩小
     "Launcher\test_unit_websearch.ahk",   ; 启动器网页搜索：网址判定 / 归一化 / UTF-8 百分号编码 / 引擎 URL
     "Clipboard\test_unit_clipboard.ahk",
     "Updater\test_unit_updater.ahk",

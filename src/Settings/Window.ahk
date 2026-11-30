@@ -144,9 +144,9 @@ _SettingsBuildGeneral(gui, c) {
     c.cbDesktopShortcut.Value := DesktopShortcutEnabled
 }
 
-; ---- 启动器页：开关 + 快捷键 + 文件搜索 ----
+; ---- 启动器页：开关 + 快捷键 ----
 _SettingsBuildLauncher(gui, c) {
-    global LauncherEnabled, LauncherKey, LAUNCHER_KEY_DEFAULT, FileSearchEnabled
+    global LauncherEnabled, LauncherKey, LAUNCHER_KEY_DEFAULT
     defaultKey := LAUNCHER_KEY_DEFAULT
 
     gui.Add("GroupBox", "x28 y40 w332 h190", "应用启动器")
@@ -162,13 +162,10 @@ _SettingsBuildLauncher(gui, c) {
     c.hkLauncher.Enabled := LauncherEnabled
     c.cbLauncher.OnEvent("Click", (*) => _ToggleHotkeyBox(c.cbLauncher.Value, c.hkLauncher))
 
-    gui.Add("Text", "x44 y136 w306 h18", "输入应用名运行；以 > 开头直接执行命令")
-    ; 文件搜索：独立开关（关闭只影响文件模式，不影响启动器本身的搜索/运行）
-    c.cbFileSearch := gui.Add("CheckBox", "x44 y162 w306", "启用文件搜索")
-    c.cbFileSearch.Value := FileSearchEnabled
-    ; 小字说明：不再把「去 config.ini 改哪个段」写进界面 —— 参数已内置，
-    ; 这里只说用户需要知道的那点行为（两种进入方式 + 搜索范围）
-    gui.Add("Text", "x44 y186 w306 h34", "空输入时按空格搜文件；范围是桌面与下载目录")
+    gui.Add("Text", "x44 y140 w306 h18", "输入应用名运行；以 > 开头直接执行命令")
+    ; 小字说明：搜索/执行的三条输入法都在这里说清，用户不必去读文档
+    gui.Add("Text", "x44 y164 w306 h52", "网址直接回车打开；搜索引擎磁贴点哪个就用哪个搜；"
+        . "`n全部结果走同一份应用索引（任务栏 / 桌面 / 快速启动 / 开始菜单 + [LauncherApps]）")
 }
 
 ; ---- 指示器页 ----

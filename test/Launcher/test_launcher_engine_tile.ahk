@@ -12,7 +12,7 @@
 ;     c) C 分支几何：1 行 = 250（被 minH 夹）、2 行 = 344；注入 LauncherMaxHOverride=331
 ;        （模拟 1366×768@150%）后**两个**引擎磁贴**都还在**（末两格 type=engine），
 ;        这正是合并的理由。
-;     d) 回归面：首页「常用」不含引擎、B / A 分支段结构与 kind 不变、文件模式不受影响。
+;     d) 回归面：首页「常用」不含引擎、B / A 分支段结构与 kind 不变。
 ; 带看门狗（15 秒强制关窗退出），结果写入 %TEMP%\_tmp_launcher_engine_tile.txt
 ; ⚠️ 本用例会创建可见窗口，只能在 Windows 沙箱里跑（test\sandbox\run_tests_in_sandbox.ps1）
 ; 命名约定：本文件顶层的变量都是脚本级全局（与 src 下所有模块同处一个作用域），
@@ -36,12 +36,9 @@ DEBUG_LOG_ENABLED := false
 LAUNCHER_USAGE_FILE := A_Temp "\_tmp_launcher_usage_tile.ini"
 LAUNCHER_UWP_CACHE := A_Temp "\_tmp_launcher_uwp_tile.txt"
 LauncherUwpAutoRefresh := false
-LAUNCHER_FILE_CACHE := A_Temp "\_tmp_launcher_files_tile.txt"
-LauncherFileAutoStart := false
 LauncherIndexAutoRefresh := false
 LAUNCHER_WEBICON_DIR := A_Temp "\_tmp_launcher_icons_tile"   ; 引擎图标的隔离缓存目录
 LauncherWebIconAutoRefresh := false                         ; 绝不联网、绝不拉 PowerShell
-FileSearchEnabled := true                                   ; B 分支要不要出文件段由它决定
 if FileExist(LAUNCHER_USAGE_FILE)
     try FileDelete(LAUNCHER_USAGE_FILE)
 LAUNCHER_PREFS_FILE := A_Temp "\_tmp_launcher_prefs_tile.ini"
@@ -347,16 +344,10 @@ for etSec in LauncherSections
         , "首页各段 kind 不该是 web（引擎只出现在 B/A/C 分支），实际段 kind=[" etSec["kind"] "]")
 
 EtStep("回归：B 分支（无应用结果）")
-; 文件索引夹具：10 个含「报告」的假路径（不扫真盘）。同一批也供后面的文件模式小节用
-; （「第1份」能唯一命中第 1 条）。
-etFiles := []
-Loop 10
-    etFiles.Push("D:\工作\报告\第" A_Index "份报告.pdf")
-LauncherFileIndexReset(etFiles)
 EtQuery("报告", 150)
-EtCheck(LauncherSections.Length = 2, "B 分支应是 2 段（引擎 + 文件），实际 " LauncherSections.Length)
+EtCheck(LauncherSections.Length = 1, "B 分支只应有引擎一段，实际 " LauncherSections.Length)
 EtCheck(EtSecKind(1) = "web" && EtSecType(1) = "grid"
-    , "B 分支第 1 段应是 kind=web 的 grid 段，实际 [" EtSecType(1) "/" EtSecKind(1) "]")
+    , "B 分支该段应是 kind=web 的 grid 段，实际 [" EtSecType(1) "/" EtSecKind(1) "]")
 EtCheck(EtSecItemCount(1) = 2, "引擎段应并排 2 个磁贴，实际 " EtSecItemCount(1))
 EtCheck(LauncherSections[1]["rows"].Length = 1
     , "两个引擎磁贴应排在同一行，实际 " LauncherSections[1]["rows"].Length " 行")
@@ -364,9 +355,6 @@ EtCheck(LauncherItemType(LauncherSections[1]["rows"][1]["items"][1]) = "engine"
     , "B 分支引擎段第 1 格 type 应为 engine")
 EtCheck(LauncherItemType(LauncherSections[1]["rows"][1]["items"][2]) = "engine"
     , "B 分支引擎段第 2 格 type 也应为 engine")
-EtCheck(EtSecKind(2) = "file" && EtSecType(2) = "list"
-    , "B 分支第 2 段应是文件列表，实际 [" EtSecType(2) "/" EtSecKind(2) "]")
-EtCheck(EtSecItemCount(2) > 0, "B 分支文件段应有结果，实际 " EtSecItemCount(2))
 
 EtStep("回归：A 分支（网址直达）")
 EtQuery("github.com/zestcaps")
@@ -379,17 +367,6 @@ EtCheck(LauncherItemType(LauncherSections[2]["rows"][1]["items"][1]) = "engine"
     , "A 分支引擎段第 1 格 type 应为 engine")
 EtCheck(LauncherItemType(LauncherSections[2]["rows"][1]["items"][2]) = "engine"
     , "A 分支引擎段第 2 格 type 也应为 engine")
-
-EtStep("回归：文件模式")
-LauncherFileModeFlag := true
-EtQuery("第1份")
-EtCheck(EtSecKind(1) = "file" && EtSecType(1) = "list"
-    , "文件模式应是文件列表，实际 [" EtSecType(1) "/" EtSecKind(1) "]")
-EtCheck(!EtViewHasType("engine"), "文件模式里不该出现引擎磁贴")
-EtCheck(EtSecItemCount(1) > 0, "文件模式应有结果，实际 " EtSecItemCount(1))
-LauncherFileModeFlag := false
-LauncherRefresh()
-Sleep 80
 
 ; ==================================================================
 ; 收尾

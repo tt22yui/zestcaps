@@ -253,26 +253,13 @@ LauncherHLine(g, argb, x1, x2, y, scale) {
     Gdip_DeletePen(pen)
 }
 
-; 搜索区模式图标：放大镜 / 文件夹 / 终端
+; 搜索区模式图标：放大镜 / 终端
 LauncherDrawGlyph(g, kind, x, y, size, argb, scale) {
     w := Max(1.2, Round(1.6 * scale))
     pen := Gdip_CreatePen(argb, w)
     if !pen
         return
-    if (kind = "file") {
-        s := size
-        path := Gdip_CreatePath(0)
-        if path {
-            DllCall("gdiplus\GdipAddPathLine", "ptr", path, "float", x + 0.08 * s, "float", y + 0.80 * s, "float", x + 0.08 * s, "float", y + 0.24 * s)
-            DllCall("gdiplus\GdipAddPathLine", "ptr", path, "float", x + 0.08 * s, "float", y + 0.24 * s, "float", x + 0.40 * s, "float", y + 0.24 * s)
-            DllCall("gdiplus\GdipAddPathLine", "ptr", path, "float", x + 0.40 * s, "float", y + 0.24 * s, "float", x + 0.48 * s, "float", y + 0.34 * s)
-            DllCall("gdiplus\GdipAddPathLine", "ptr", path, "float", x + 0.48 * s, "float", y + 0.34 * s, "float", x + 0.92 * s, "float", y + 0.34 * s)
-            DllCall("gdiplus\GdipAddPathLine", "ptr", path, "float", x + 0.92 * s, "float", y + 0.34 * s, "float", x + 0.92 * s, "float", y + 0.80 * s)
-            DllCall("gdiplus\GdipClosePathFigure", "ptr", path)
-            DllCall("gdiplus\GdipDrawPath", "ptr", g, "ptr", pen, "ptr", path)
-            Gdip_DeletePath(path)
-        }
-    } else if (kind = "cmd") {
+    if (kind = "cmd") {
         DllCall("gdiplus\GdipDrawRectangle", "ptr", g, "ptr", pen
             , "float", x + size * 0.04, "float", y + size * 0.14, "float", size * 0.92, "float", size * 0.72)
         DllCall("gdiplus\GdipDrawLine", "ptr", g, "ptr", pen
@@ -371,8 +358,6 @@ LauncherPaint(g, scale, view, pal, layout) {
     mode := view["mode"]
     if (mode = "url")
         LauncherDrawGlobe(g, layout["glyphX"] * scale, glyphY, glyphSize * scale, argbDim, scale)
-    else if (mode = "file")
-        LauncherDrawGlyph(g, "file", layout["glyphX"] * scale, glyphY, glyphSize * scale, argbDim, scale)
     else if (mode = "cmd")
         LauncherDrawGlyph(g, "cmd", layout["glyphX"] * scale, glyphY, glyphSize * scale, argbDim, scale)
     else
@@ -451,7 +436,7 @@ LauncherCellSelected(rowGi, col, view) {
 ;     · app：有真图标就贴图，没有就画淡色空心块 + 首字（维持原样）；
 ;     · engine：有官网 favicon（缓存文件）就贴图，没有就用**品牌色**块 + 白色首字母。
 ;   为什么引擎不用灰色占位块：Bing / Google 的品牌色本身就是识别信息，涂灰等于丢了它。
-;   分支一律走 LauncherItemType（app | engine | file | url | cmd），不再散着判 kind。
+;   分支一律走 LauncherItemType（app | engine | url | cmd），不再散着判 kind。
 LauncherDrawGridRow(g, scale, row, isSel, view, pal, layout
     , argbText, argbDim, argbSel, argbHover, argbPlaceholderBg, argbAccent) {
     padX := layout["padX"]
@@ -534,7 +519,7 @@ LauncherDrawDirect(g, scale, row, isSel, layout, pal, argbAccent, argbText, argb
         , LauncherArgb(pal["text_dim"]), kx * scale, ky * scale, kw, 18 * scale)
 }
 
-; ---- 列表行：文件 / 命令 ----
+; ---- 列表行：命令 / 网页直达 ----
 LauncherDrawListRow(g, scale, row, isSel, hovered, layout, pal
     , argbText, argbWeak, argbSel, argbHover, argbAccent, argbPlaceholderBg) {
     padX := layout["padX"]

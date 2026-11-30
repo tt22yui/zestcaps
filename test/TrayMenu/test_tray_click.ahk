@@ -30,8 +30,6 @@ DEBUG_LOG_ENABLED := false                 ; 不污染正式日志
 LAUNCHER_USAGE_FILE := A_Temp "\_tmp_tray_usage.ini"
 LAUNCHER_UWP_CACHE := A_Temp "\_tmp_tray_uwp.txt"
 LauncherUwpAutoRefresh := false
-LAUNCHER_FILE_CACHE := A_Temp "\_tmp_tray_files.txt"
-LauncherFileAutoStart := false
 LauncherIndexAutoRefresh := false   ; 不自动重建索引（否则会覆盖用例注入的假条目）
 if FileExist(LAUNCHER_USAGE_FILE)
     try FileDelete(LAUNCHER_USAGE_FILE)

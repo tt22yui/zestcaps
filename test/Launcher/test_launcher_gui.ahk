@@ -3,8 +3,8 @@
 ; 覆盖（只有真窗口里才看得见 / 只有真实消息链才走得通的部分）：
 ;   1) 打开后窗口 / 输入框 / 画布 / 位图 / 视图模型都已就绪
 ;   2) 主题调色板、图标源尺寸、窗口圆角
-;   3) 第 1 步解析：空白 / 网址 / 关键词 / ' 文件 / > 命令
-;   4) 第 2 步分流：C（应用网格，两个引擎磁贴并排垫在**末尾**）、B（引擎磁贴 + 文件列表）、
+;   3) 第 1 步解析：空白 / 网址 / 关键词 / > 命令
+;   4) 第 2 步分流：C（应用网格，两个引擎磁贴并排垫在**末尾**）、B（只有引擎磁贴）、
 ;      A（网址直达 + 引擎磁贴）
 ;   5) 第 3 步导航：←→↑↓ 二维移动，跨段时列号夹取
 ;   6) 命中测试：LauncherFlowHit 把点映射到 (行, 列)——含「点引擎磁贴要命中」（旧 row 段在这里
@@ -12,11 +12,10 @@
 ;   7) 首页只有一段「常用」：只收应用（文件/命令/网页不进网格），且只收用过 ≥2 次的
 ;   8) 窗口高度随内容变化，且不超出工作区（窗口太高会被任务栏压住状态栏）
 ;   9) Esc 关窗（走 WM_KEYDOWN → OnMessage，必须是排队消息）
-;  10) 文件模式：空输入仍在文件模式、退出模式只退模式不关窗、应用项混入文件结果不崩
-;  11) 画布位图与落位共用同一个 DPI 缩放比（断言紧跟开窗、任何输入之前）
-;  12) 可用高度上限：真实工作区下窗口不出界 + 注入上限后行过滤（首页单段多行只剩前 6 项、
-;      文件段只剩 2 条）+ 键盘选不到被丢掉的行
-;  13) 窗口是物理像素：会话内线程 DPI 上下文为「每显示器感知」、窗口矩形 = 逻辑尺寸 × scale，
+;  10) 画布位图与落位共用同一个 DPI 缩放比（断言紧跟开窗、任何输入之前）
+;  11) 可用高度上限：真实工作区下窗口不出界 + 注入上限后行过滤（首页单段多行只剩前 6 项）
+;       + 键盘选不到被丢掉的行
+;  12) 窗口是物理像素：会话内线程 DPI 上下文为「每显示器感知」、窗口矩形 = 逻辑尺寸 × scale，
 ;      关窗后上下文回到进入前的值（需求「启动器按目标屏原生渲染」的两条钉子）
 ; 带看门狗（15 秒强制关窗退出），结果写入 %TEMP%\_tmp_launcher_gui.txt
 ; ⚠️ 本用例会创建可见窗口，只能在 Windows 沙箱里跑（test\sandbox\run_tests_in_sandbox.ps1）
@@ -41,15 +40,10 @@ DEBUG_LOG_ENABLED := false
 LAUNCHER_USAGE_FILE := A_Temp "\_tmp_launcher_usage_gui.ini"
 LAUNCHER_UWP_CACHE := A_Temp "\_tmp_launcher_uwp_gui.txt"
 LauncherUwpAutoRefresh := false
-LAUNCHER_FILE_CACHE := A_Temp "\_tmp_launcher_files_gui.txt"
-LauncherFileAutoStart := false
 LauncherIndexAutoRefresh := false
 ; 引擎图标：目录指到临时目录 + 关掉自动下载 —— 测试既不许联网，也不许碰用户真实 Data\launcher_icons
 LAUNCHER_WEBICON_DIR := A_Temp "\_tmp_launcher_icons_gui"
 LauncherWebIconAutoRefresh := false
-; 「启用文件搜索」现在同时管「B 分支要不要出文件段」：测试必须显式打开，
-; 否则结果会随用户 config.ini 里的开关而变（用例不该依赖本机配置）
-FileSearchEnabled := true
 if FileExist(LAUNCHER_USAGE_FILE)
     try FileDelete(LAUNCHER_USAGE_FILE)
 LAUNCHER_PREFS_FILE := A_Temp "\_tmp_launcher_prefs_gui.ini"   ; 引擎偏好也隔离，别改用户真实选择
@@ -187,12 +181,6 @@ PutUsage("记事本 Test", 3)
 PutUsage("任务栏应用", 2)
 PutUsage("手写样例", 1)
 
-; 文件索引：10 个含「报告」的假路径 + notepad.exe（不扫真盘）
-lgFiles := []
-Loop 10
-    lgFiles.Push("D:\工作\报告\第" A_Index "份报告.pdf")
-lgFiles.Push(A_WinDir "\System32\notepad.exe")
-
 Step("打开窗口")
 LauncherOpen()
 ; 开窗即进入淡入：alpha 0 在 Show 之前设好，首帧用户看不到（这是「白色横框闪一下」的根治手段），
@@ -278,7 +266,7 @@ if lgIconBmp1 {
     Check(lgIconBmp2 = lgIconBmp1, "同一项同一尺寸第二次调用应命中缓存（返回同一指针）")
 }
 ; 取不到图只能降级：不存在的路径必须返回 0 而不是抛错
-Check(LauncherIconBitmap(Map("kind", "file", "path", "C:\__nope__\x.exe"), 50) = 0
+Check(LauncherIconBitmap(Map("kind", "app", "path", "C:\__nope__\x.exe"), 50) = 0
     , "不存在的路径应返回 0（降级为色块 + 首字）")
 Check(LauncherIconBitmap(Map("kind", "cmd", "path", ">whoami"), 50) = 0
     , "cmd 项不该有图标")
@@ -321,12 +309,11 @@ for lgIt in LauncherResults {
     if (lgIt["kind"] != "app" && lgIt["kind"] != "uwp" && lgIt["kind"] != "manual" && lgIt["kind"] != "taskbar")
         lgAllApp := false
 }
-Check(lgAllApp, "首页里不应出现文件/命令/网页项")
+Check(lgAllApp, "首页里不应出现命令/网页项")
 Check(LauncherStatusLeftText != "", "状态栏应显示选中项路径")
 ; 期望文案写字面量：用 LauncherHintText(...) 自证等于「实现改了、测试跟着改」，钉不住任何东西
-Check(LauncherStatusRightText = "←→↑↓ 选择 · ↵ 运行 · 空格 搜文件 · esc 关闭"
-    , "空输入提示应带「空格 搜文件」，实际 [" LauncherStatusRightText "]")
-Check(InStr(LauncherStatusRightText, "空格") > 0, "空输入提示应露出文件搜索入口")
+Check(LauncherStatusRightText = "←→↑↓ 选择 · ↵ 运行 · esc 关闭"
+    , "空输入提示应为搜索提示，实际 [" LauncherStatusRightText "]")
 
 ; ------------------------------------------------------------------
 ; C 分支：应用有结果 → 应用与**两个**引擎磁贴**同一段**网格（引擎并排垫在末尾）
@@ -379,7 +366,6 @@ Check(lgFirstEngine["path"] = LAUNCHER_WEBICON_DIR "\bing.ico"
 Check(lgLastItem["path"] = LAUNCHER_WEBICON_DIR "\google.ico"
     , "第二格引擎 path 应指向隔离目录的 google.ico，实际 [" lgLastItem["path"] "]")
 Check(LauncherItemType(Map("name", "x", "kind", "web")) = "engine", "未显式给 type 时 web 应派生为 engine")
-Check(LauncherItemType(Map("name", "x", "kind", "file")) = "file", "file kind 应派生为 file")
 Check(LauncherItemType(Map("name", "x", "kind", "cmd")) = "cmd", "cmd kind 应派生为 cmd")
 Check(LauncherItemType(Map("name", "x", "kind", "url")) = "url", "url kind 应派生为 url")
 Check(LauncherItemType(Map("name", "x", "kind", "app")) = "app", "app kind 应派生为 app")
@@ -554,18 +540,14 @@ lgHitF := LauncherFlowHit(lgLayout, lgFlow, lgLayout["padX"] + 10.4, lgRowY + 3.
 Check(IsObject(lgHitF) && lgHitF["gi"] = 0 && lgHitF["c"] = 0, "浮点坐标也应正常命中（不能被类型卡住）")
 
 ; ------------------------------------------------------------------
-; B 分支：应用无结果 → 两个引擎磁贴并排 + 文件列表（10 条）
+; B 分支：应用无结果 → 只剩两个引擎磁贴并排（回车直接用它搜）
 ; ------------------------------------------------------------------
 Step("B 分支断言")
-LauncherFileIndexReset(lgFiles)
-Check(LauncherFileIndexCount() = 11, "注入的文件索引应有 11 项，实际 " LauncherFileIndexCount())
 LauncherEdit.Value := "报告"
 LauncherRefresh()
 Sleep 150
-Check(LauncherSections.Length = 2, "B 分支应有两段，实际 " LauncherSections.Length)
-Check(SecType(1) = "grid" && SecKind(1) = "web", "第一段应为引擎磁贴（grid 段）")
-Check(SecType(2) = "list" && SecKind(2) = "file", "第二段应为文件列表")
-; 引擎段现在是**并排 2 项**（同一行），段标题仍是「网页搜索」
+Check(LauncherSections.Length = 1, "B 分支只应有引擎一段，实际 " LauncherSections.Length)
+Check(SecType(1) = "grid" && SecKind(1) = "web", "该段应为引擎磁贴（grid 段）")
 Check(SecItemCount(1) = 2, "引擎段应并排 2 个磁贴，实际 " SecItemCount(1))
 Check(LauncherSections[1]["title"] = "网页搜索"
     , "引擎段标题应仍是「网页搜索」，实际 [" LauncherSections[1]["title"] "]")
@@ -577,28 +559,10 @@ Check(LauncherSections[1]["rows"][1]["items"][1]["name"] = "Bing"
 Check(LauncherSections[1]["rows"][1]["items"][2]["name"] = "Google"
     , "引擎段第 2 格应是另一家引擎 Google，实际 ["
     . LauncherSections[1]["rows"][1]["items"][2]["name"] "]")
-; 本节把可用高度上限钉成 10000（见顶部 PinMaxH），故条数应是满额的 10 条；
-; 「矮屏按高度截断」由后面「高度上限截断断言」小节专门验，两者分开、都不依赖真实屏幕
-Check(SecItemCount(2) = 10, "文件段应显示满额 10 条，实际 " SecItemCount(2))
 Check(LauncherSelRow = 0 && LauncherSelCol = 0, "默认应选中第一个引擎")
-Check(LauncherWinH > lgCHeight, "B 分支（文件列表）应比 C 分支更高，实际 " LauncherWinH " vs " lgCHeight)
 Check(LauncherStatusRightText = "↵ 搜索 · esc 关闭", "选中引擎时提示应为引擎版")
 
-; 文件行内容：文件名 + 父目录
-lgFileRow := LauncherRows[2]
-Check(lgFileRow["type"] = "list", "第二行应是文件行")
-Check(lgFileRow["items"][1]["kind"] = "file", "文件项 kind 应为 file")
-Check(lgFileRow["items"][1]["sub"] != "", "文件项应带父目录副标题")
-Check(lgFileRow["items"][1]["tag"] = "PDF", "PDF 文件类型标签应为 PDF，实际 " lgFileRow["items"][1]["tag"])
-
-; 下移到文件段后提示切换为文件版
-LauncherSelectMove(0, 1)
-Check(LauncherSelRow = 1, "↓ 后应到第一行文件，实际 " LauncherSelRow)
-Check(LauncherStatusRightText = "↑↓ 选择 · ↵ 打开 · esc 关闭"
-    , "选中文件后提示应为文件版，实际 [" LauncherStatusRightText "]")
-Check(InStr(LauncherStatusLeftText, "第1份报告.pdf") > 0, "状态栏应显示文件路径")
-
-; 窗口不得超出工作区：底边一旦被任务栏压住，状态栏（「空格 搜文件」这唯一入口的提示）就看不见
+; 窗口不得超出工作区：底边一旦被任务栏压住，状态栏就看不见
 ; ⚠️ 本节必须用**真实工作区**算出的上限（其余小节都钉了 10000），否则夹取根本没发生，断言是空的
 Step("窗口高度不出工作区")
 lgCurX := 0
@@ -626,8 +590,8 @@ Check(LauncherWinH >= LAUNCHER_MIN_H || (LauncherMaxH > 0 && LauncherWinH >= Lau
     , "窗口高度不应低于最小高度 " LAUNCHER_MIN_H "（除非已被上限 " LauncherMaxH " 夹住），实际 " LauncherWinH)
 PinMaxH()                                    ; 恢复固定上限，后面的断言继续不依赖屏幕
 
-; 注入小上限：必须按可用高度截断（确定性回归钉子，任何分辨率都能红/绿）
-Step("高度上限截断断言")
+; 注入小上限：B 分支只剩两个引擎磁贴（一行），装得下就必须一条不少
+Step("高度上限断言")
 LauncherMaxHOverride := 320                  ; 顺带验「测试开关本身被消费」
 lgTruncX := 0
 lgTruncY := 0
@@ -635,23 +599,14 @@ LauncherPlace(&lgTruncX, &lgTruncY)
 Check(LauncherMaxH = 320, "高度上限开关应生效（期望 320），实际 " LauncherMaxH)
 LauncherRefresh()
 Sleep 150
-; B 分支高度 = 271 + 39n（引擎磁贴占一格 104；旧并排卡片只有 58，故比 225+39n 高 46）：
-;   引擎从 1 项变成并排 2 项仍只占 1 行，几何不变。
-;   bodyLimit = 320 − 状态栏 34 − 留白 10 = 276；引擎磁贴那行底 196 ≤ 276 留下；
-;   文件第 1 行底 228+38 = 266 ≤ 276 留下，第 2 行底 305 > 276 丢掉 ⇒ 只剩 1 条，h = 310
-Check(SecItemCount(2) = 1, "注入上限 320 后文件段应剩 1 条，实际 " SecItemCount(2))
-Check(LauncherWinH = 310, "上限 320 下应剩 1 条文件（271+39×1），窗口高应为 310，实际 " LauncherWinH)
-; 段标题的条数必须跟着截断改写：变异「去掉 secs[i]["count"] := kept」时 rows 仍是 1 条、
-;   LauncherWinH 也不变，只有标题会写成截断前的「10 项」—— 只用 LauncherRows / SecItemCount 守不住。
-Check(LauncherSections[2]["countText"] = SecItemCount(2) " 项"
-    , "段标题条数必须等于实际可见条数，实际 [" LauncherSections[2]["countText"] "] vs " SecItemCount(2))
-Check(SecKind(1) = "web" && SecItemCount(1) = 2, "截断时不许牺牲引擎磁贴（两个都要在），实际 "
-    . SecItemCount(1))
+Check(LauncherSections.Length = 1, "B 分支只应有引擎一段，实际 " LauncherSections.Length)
+Check(SecKind(1) = "web" && SecItemCount(1) = 2
+    , "上限 320 下两个引擎磁贴都要在（不许丢），实际 " SecItemCount(1))
+Check(LauncherWinH >= LAUNCHER_MIN_H && LauncherWinH <= 320
+    , "窗口高应落在 [minH, 上限] 内，实际 " LauncherWinH)
 Check(LauncherStatusRightText != "", "截断后状态栏文字不应为空，实际 [" LauncherStatusRightText "]")
-Check(LauncherWinH >= LAUNCHER_MIN_H && LauncherWinH <= Max(320, LAUNCHER_MIN_H)
-    , "截断后窗口高度应落在 [minH, 上限] 内，实际 " LauncherWinH)
 LauncherMaxHOverride := 0
-PinMaxH()                                    ; 复原：固定上限 + 重刷回 10 条
+PinMaxH()                                    ; 复原：固定上限
 
 ; 行过滤：放不下的行必须「根本不生成」（不是画在状态栏底下、更不许键盘选中）
 ;   首页现在是**单段多行**（只有「常用」）：注入 12 条各用过 ≥2 次的假应用 → 满额时正好排满 2 行
@@ -770,80 +725,6 @@ Check(SecItemCount(1) = 1, "命令应只有 1 条，实际 " SecItemCount(1))
 Check(LauncherResults[1]["kind"] = "cmd", "命令项 kind 应为 cmd")
 
 ; ------------------------------------------------------------------
-; 文件模式（空输入按空格）
-; ------------------------------------------------------------------
-Step("文件模式断言")
-; 唯一入口：空输入按空格 → LauncherOnChar 置起标记（这里直接置标记，等价于那次空格）
-LauncherFileModeFlag := true
-LauncherEdit.Value := "第1份"
-LauncherRefresh()
-Sleep 120
-Check(SecKind(1) = "file" && SecType(1) = "list", "文件模式应为文件列表")
-Check(SecItemCount(1) = 1, "「第1份」应命中 1 条，实际 " SecItemCount(1))
-Check(SecTitle(1) = "文件", "有结果时标题应为「文件」，实际 [" SecTitle(1) "]")
-
-; 文件模式是「模式」而不是「前缀」：空输入也必须留在文件模式，
-; 否则按空格后界面与首页完全一样（用户以为按了个空键），Esc 也会退化成直接关窗
-Step("文件模式空输入与退出")
-LauncherEdit.Value := ""
-LauncherRefresh()
-Sleep 120
-Check(LauncherFileActive, "文件模式空输入时 LauncherFileActive 应为 true")
-Check(SecKind(1) = "file" && SecType(1) = "list", "文件模式空输入应仍是文件列表段")
-Check(SecItemCount(1) = 0, "文件模式空输入不应有结果项，实际 " SecItemCount(1))
-lgGuideRow := LauncherSections[1]["rows"][1]
-Check(IsObject(lgGuideRow["empty"]), "文件模式空输入应有空态文案")
-Check(IsObject(lgGuideRow["empty"]) && lgGuideRow["empty"]["t2"] = LAUNCHER_FILE_GUIDE_TEXT
-    , "空态第二行应是文件搜索引导文案，实际 [" (IsObject(lgGuideRow["empty"]) ? lgGuideRow["empty"]["t2"] : "") "]")
-
-; 退出文件模式：不许关窗，焦点要回到输入框（漏 global LauncherEdit 会在这里抛「未赋值」）
-LauncherExitFileMode()
-Sleep 120
-Check(IsObject(LauncherGui) && WinExist("ahk_id " LauncherGui.Hwnd), "退出文件模式不应关窗")
-Check(!LauncherFileModeFlag, "退出文件模式后标记应清除")
-Check(!LauncherFileActive, "退出文件模式后本次刷新不应再处于文件模式")
-; 焦点只在「本窗口确实是活动窗口」时才可判：SetFocus 对非活动窗口是空操作，
-; 沙箱里别的程序偶发抢焦点会让这条假失败，故窗口没激活时跳过而不是判失败
-lgFocusHwnd := DllCall("GetFocus", "ptr")
-lgWinActive := (WinActive("ahk_id " LauncherGui.Hwnd) != 0)
-Check(!lgWinActive || lgFocusHwnd = LauncherEdit.Hwnd
-    , "退出文件模式后焦点应回到输入框（活动=" lgWinActive "，焦点=" lgFocusHwnd "，输入框=" LauncherEdit.Hwnd "）")
-
-; 回归：内置文件搜索会把开始菜单应用一起返回（FileSearch.LauncherAppMatches），
-; 那些项没有 isDir —— 早先直接读 f.isDir 会抛「no property named isDir」，整段文件列表渲染中断
-; ⚠️ 顶层 catch 的变量名也是脚本级全局：不能叫 err（src 里大量 catch as err 会全部变成
-;    LocalSameAsGlobal 告警），故用 lgCatchErr
-Step("应用项混入文件结果")
-lgMixedItems := 0
-lgMixedErr := ""
-try
-    lgMixedItems := LauncherItemsFromFiles([{name: "微信", path: A_Temp "\_tmp_launcher_mixed_微信.lnk", kind: "app"}])
-catch as lgCatchErr
-    lgMixedErr := lgCatchErr.Message
-Check(lgMixedErr = "", "应用项混入文件结果不应抛异常，实际 [" lgMixedErr "]")
-Check(IsObject(lgMixedItems) && lgMixedItems.Length = 1
-    , "应转换出 1 项，实际 " (IsObject(lgMixedItems) ? lgMixedItems.Length : -1))
-Check(IsObject(lgMixedItems) && lgMixedItems[1]["kind"] = "app"
-    , "应用项的 kind 应保持 app（不能一律改成 file，否则执行通道走错）")
-Check(IsObject(lgMixedItems) && lgMixedItems[1]["tag"] = "LNK"
-    , "应用项的类型标签应取自扩展名，实际 [" (IsObject(lgMixedItems) ? lgMixedItems[1]["tag"] : "") "]")
-
-; 运行层兜底：LauncherRunFile 对应用项（没有 isDir）不许抛「no property named isDir」。
-; ⚠️ 这里只判「不是缺 isDir 那个错」：假路径交给 ShellExecute 必然失败（Run 会抛），
-;    那是预期副作用、不算缺陷；而缺 isDir 的异常会在 Run 之前抛，所以能区分开。
-;    修复前应为红（依据）：去掉 HasProp 后先抛 "no property named isDir"。
-Step("应用项运行兜底")
-lgRunApp := {name: "微信", path: A_Temp "\_tmp_launcher_runfile_微信.lnk", kind: "app"}
-Check(lgRunApp.HasProp("isDir") = 0, "夹具前提：应用项确实没有 isDir 字段")
-lgRunErr := ""
-try
-    LauncherRunFile(lgRunApp)
-catch as lgRunCatchErr
-    lgRunErr := lgRunCatchErr.Message
-Check(InStr(lgRunErr, "isDir") = 0
-    , "LauncherRunFile 对应用项不应因缺 isDir 抛异常，实际 [" lgRunErr "]")
-
-; ------------------------------------------------------------------
 ; 深色分支
 ; ------------------------------------------------------------------
 Step("深色分支断言")
@@ -885,13 +766,13 @@ lgGuideW := TextWidthPx(lgEmptyRow["empty"]["t2"], "empty2")
 Check(lgGuideW > 0 && lgGuideW <= Round((LAUNCHER_W - 40) * LauncherScale)
     , "引导文案应能完整显示（" lgGuideW "px）")
 
-; 一条结果都没有时（新装机器、一次都没用过）：空格入口同样要露出来
+; 一条结果都没有时（新装机器、一次都没用过）：只留「esc 关闭」这一条提示
 lgSavedItems := LauncherItems
 LauncherItems := []
 LauncherRefresh()
 Sleep 80
-Check(InStr(LauncherStatusRightText, "空格") > 0
-    , "完全无结果时也应提示空格入口，实际 [" LauncherStatusRightText "]")
+Check(LauncherStatusRightText = "esc 关闭"
+    , "完全无结果时提示应只剩 esc，实际 [" LauncherStatusRightText "]")
 LauncherItems := lgSavedItems
 LauncherRefresh()
 Sleep 80
@@ -927,43 +808,6 @@ if IsObject(LauncherGui)
 LauncherOpen()
 Sleep 200
 PinMaxH()
-
-; ------------------------------------------------------------------
-; 命中缩小没有被「显示条数」污染（调用点级：BuildView 必须给 LauncherFileSearch 传满额）
-;   变异「把显示条数交回 LauncherFileSearch」只在「真命中项排在前 N 名之外」时才丢结果，
-;   所以夹具要 6 条命中、且目标排在最后：
-;     rep1..5.txt → 前缀档 90；xreport.md → 打 rep / report 都只命中 contains 档
-;     （InStr("xreport.md","rep") 位置 2 → 60 − (2−1) = 59），跨分档排序，
-;     不依赖任何 tie-break（路径长度 / 文件夹优先）。
-;   一屏能放几条按 LauncherFlow 的判据算：bodyLimit = maxH − statusH = 286，
-;     文件段 bodyY = contentTop 66 + 段标题 26 = 92，第 i 行底 = 92 + 39i + 38 ≤ bodyLimit 276
-;     （= 320 − 状态栏 34 − 留白 10）→ i ≤ 3 → 4 行。
-;   所以 6 条命中里第 5、6 名都会被截掉 —— 正是我们要的观测点（xreport.md 排第 6）。
-;   修复前应为红（依据）：limit 被交回搜索时缩小集只含前 4 条（= 一屏能放的条数），
-;   于是第 5、6 条（含 xreport.md）被丢 → 第二次查 0 条。
-Step("命中缩小不被显示条数污染")
-LauncherFileIndexReset([A_Temp "\_tmp_lg_rep1.txt", A_Temp "\_tmp_lg_rep2.txt"
-    , A_Temp "\_tmp_lg_rep3.txt", A_Temp "\_tmp_lg_rep4.txt", A_Temp "\_tmp_lg_rep5.txt"
-    , A_Temp "\_tmp_lg_xreport.md"])
-LauncherMaxH := 320
-LauncherFileModeFlag := true
-LauncherEdit.Value := "rep"
-LauncherRefresh()
-Sleep 120
-Check(SecItemCount(1) >= 1 && SecItemCount(1) < 6
-    , "矮屏下「rep」应被截断到少于 6 条（证明截断确实发生，第 6 名被切掉），实际 " SecItemCount(1))
-LauncherEdit.Value := "report"
-LauncherRefresh()
-Sleep 120
-Check(SecItemCount(1) = 1
-    , "多打字母后仍应命中 xreport.md（缩小集不许被显示条数污染），实际 " SecItemCount(1))
-; 复原：上限、模式、文件索引夹具（后面的用例还要用 lgFiles）
-LauncherMaxH := 0
-LauncherFileModeFlag := false
-LauncherFileIndexReset(lgFiles)
-LauncherEdit.Value := ""
-LauncherRefresh()
-Sleep 100
 
 ; ------------------------------------------------------------------
 ; Esc 关窗
