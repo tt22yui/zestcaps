@@ -2,7 +2,7 @@
 
 > **[简体中文](README.md) | English**
 
-> v0.5.6 — [AGPL-3.0](LICENSE)
+> v0.5.7 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -174,7 +174,7 @@ src\
 ├── Launcher\
 │   ├── Launcher.ahk    App launcher (3-step flow / 2D navigation / dynamic height / input events / index refresh)
 │   ├── Layout.ahk      Section geometry (section -> row -> cell; shared by painting and hit-testing)
-│   ├── Paint.ahk       Gdip painting layer (tile grid / file list / direct-open card / status bar)
+│   ├── Paint.ahk       Gdip painting layer (tile grid / command list / direct-open card / status bar)
 │   ├── WebSearch.ahk   URL detection & normalization / UTF-8 percent-encoding / Bing & Google engines
 │   ├── WebIcon.ahk     Engine icon cache (fetches official favicons in the background → Data\launcher_icons, repaints on finish)
 │   ├── Pinyin.ahk      Pinyin support (char → syllable lookup, full-pinyin / initials derivation; lazy build, unit-tested)

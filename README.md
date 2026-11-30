@@ -2,7 +2,7 @@
 
 > **简体中文 | [English](README.en.md)**
 
-> v0.5.6 — [AGPL-3.0](LICENSE)
+> v0.5.7 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -227,7 +227,7 @@ src\
 ├── Launcher\
 │   ├── Launcher.ahk    应用启动器（三步流程 / 二维导航 / 动态高度 / 键鼠事件 / 索引刷新）
 │   ├── Layout.ahk      分段几何（段→行→单元；绘制与点击命中共用，可单测）
-│   ├── Paint.ahk       Gdip 绘制层（磁贴网格 / 文件列表 / 直达卡片 / 状态栏）
+│   ├── Paint.ahk       Gdip 绘制层（磁贴网格 / 命令列表 / 直达卡片 / 状态栏）
 │   ├── WebSearch.ahk   网址判定与归一化 / UTF-8 百分号编码 / Bing 与 Google 引擎表（纯函数）
 │   ├── WebIcon.ahk     引擎图标缓存（后台拉官网 favicon → Data\launcher_icons，完成即刷界面）
 │   ├── Pinyin.ahk      拼音支持（汉字→音节查表、全拼/首字母派生；惰性建表，纯逻辑可单测）
