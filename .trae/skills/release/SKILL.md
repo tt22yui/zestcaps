@@ -87,7 +87,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sa
 ### 5. git 提交（本地）
 
 - 暂存本次改动（发布日志 + 版本号变更等相关文件）。
-- 提交前检查暂存内容不含隐私/密钥/个人路径。
+- 提交前必须先执行 `bash scripts/check-privacy.sh`，拿到 `OK`（exit 0）才允许 `git commit`；命中即中止并按 `.trae/skills/privacy-guard/SKILL.md` 处理。
 - 用 conventional commit 提交到**本地**：
 
   ```bash
