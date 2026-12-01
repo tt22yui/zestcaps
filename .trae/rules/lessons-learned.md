@@ -121,6 +121,10 @@ alwaysApply: true
   - `VK_IME_ON(0x16)` / `VK_IME_OFF(0x1A)` 在本机微信输入法 + WebView2 上**无效**（发完状态不变），别指望用它做「定向」切换；翻转键（Ctrl+Space / Shift）才是唯一可用通道，所以状态只能靠上面的 Open 位来读。
   - 验证手法（无人工观察也能判）：Gdip 截窗口 → **裁出输入框那一小块**再看（整窗截图会被图像去重判成「未变化」，而且太大看不清）；打 `nihao`，出候选窗=中文、原样字母=英文。两个前置坑：① 脚本要先 `SetProcessDpiAwarenessContext(-4)`，否则 125% 缩放下 `MouseClick` 坐标偏 25%，点击落在标签栏上、字符根本进不了输入框；② Tauri 窗口的坐标别按目测比例猜，先用截图量出输入框在窗口里的**百分比**（zgit 搜索框在宽 68.3% / 高 14.8%，曾按 51.6% 点了一路「提交历史」标签）。
 
+- **引用计数式的「成对调用」只按本函数自己的 acquire 次数释放，别因为「被调函数里也有 finally」再补一手**：`SuppressIndicator`（`IndicatorSetCaptureSuppress`）是引用计数且**下限夹 0**，多松一次不会报错，只会悄悄把别人那份抹掉。`SelectRegionToCapture` 的滚动截图分支就曾在自己的 finally 里多调了一次 `SuppressIndicator(false)`（本次已删）：本函数只 acquire 过一次，`RunScrollCapture` 内部的 acquire/release 自成一对。后果分两种——单开截图时「滚动截图结束、编辑窗还开着，中/英徽标提前浮回屏幕上」；并发打开剪贴板浮窗时，浮窗自己那份抑制被这次多余的 release 归零，徽标浮到浮窗上面。**判据**：数一遍本函数里的 acquire 次数，释放点就只留等量的一处（通常是函数末尾那个 finally）。
+- **`TrayTip` 的第三参是选项字符串，不是数字**：`TrayTip msg, "ZestCaps", 3` 里的 `"3"` 不是合法选项，气泡不会带图标（与 `MsgBox` 的 `Icon!`/`IconX` 同一套关键字：`Iconi` 信息 / `Icon!` 警告 / `IconX` 错误）。更危险的是它一旦抛错，会把调用方**紧随其后**的收尾跳过——更新下载链路上 `TrayTip` 若在 `_UpdaterDlFail` 里抛，`onDone(false)` 就永远不执行，设置页停在「下载中…」。故：图标语义走字符串选项，且 `TrayTip` 一律包 `try`。
+- **「先落状态、再回调」是防重入的硬顺序**：`UpdaterTimeout` 里原来是「先 `onResult(...)`，后置 `UpdaterReqDone := true` / 清 `UpdaterOnReady`」。回调方（设置页）可能当场发起下一次检查（`UpdaterStartRequest` 会把 `UpdaterReqDone` 复位、登记新回调），于是这两句回来就把**新一轮**的状态抹成了「已结束、无回调」——表现为第二次点「检查更新」后按钮永远停在「检查中…」。凡「回调里可能重入同一个入口」的地方，本轮状态必须先封口再回调（`UpdaterFinishRequest` 本来就是这么写的，两处口径要对齐）。
+
 ## Windows 平台行为（不是本仓库的 bug）
 
 - **全屏置顶覆盖层会让 Explorer 重绘任务栏一帧，把「压在任务栏后面的窗口」短暂露出来**：现象是桌面有个窗口下边缘被任务栏压住（实测某个 Electron 窗口 `y=-9、高 1048`，底边 1039 > 任务栏顶 1030，被压 9px），按下 F1 时它“闪一下”。用 `SetWinEventHook` 抓 F1 全程（`FOREGROUND`/`SHOW`/`HIDE`/`REORDER`）后确认：**我们没激活任何窗口（`FOREGROUND` 0 次）、没有让任何第三方窗口显隐、任务栏也没有被重排（`REORDER` 0 次）**——窗口始终在原位，是任务栏那一帧没画出来才透出了它。**Windows 自带的 Win+Shift+S 在同样场景下也会闪**（日志里 `Windows.UI.Core.CoreWindow '屏幕截图'` 抢前台），所以这是系统级合成行为，别再当本仓库的 bug 追。

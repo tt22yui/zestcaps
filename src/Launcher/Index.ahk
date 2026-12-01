@@ -172,13 +172,14 @@ LauncherUwpCacheWrite(items) {
         for item in items
             content .= item.name "`t" item.appid "`n"
         ; 先写临时文件再改名：半截写坏时旧缓存仍然可用
+        ; ⚠️ 必须用 FileMove 的覆盖参数完成替换，**不能**先 FileDelete 旧缓存再改名：
+        ;   改名一旦失败（缓存正被别的进程读着 / 被杀软占用），旧缓存就已经没了，
+        ;   下次启动既没有缓存可读、又要重新拉 PowerShell —— 与上面这句承诺正好相反。
         tmp := LAUNCHER_UWP_CACHE ".new"
         if FileExist(tmp)
             FileDelete(tmp)
         FileAppend content, tmp, "UTF-8-RAW"   ; 无 BOM：首行必须是可解析的 #时间戳
-        if FileExist(LAUNCHER_UWP_CACHE)
-            FileDelete(LAUNCHER_UWP_CACHE)
-        FileMove tmp, LAUNCHER_UWP_CACHE
+        FileMove tmp, LAUNCHER_UWP_CACHE, 1
         return true
     } catch as err {
         DebugLog("启动器: 写 UWP 缓存失败 - " err.Message)

@@ -110,13 +110,21 @@ ClipParseRecord(line, &pinned, &outText) {
 
 ; ------------------------------------------------------------------
 ; 截断到指定长度（超长补省略号）
+; ⚠️ 截断点不得落在代理对中间：AHK 字符串是 UTF-16，BMP 外字符（emoji 等）占两个码元，
+;    逐码元截断会把高位代理单独留下，界面上显示成「�」（ClipPreviewByPx 已按同一口径处理，
+;    这里补齐：两条截断路径共用同一条「绝不留半个字符」的约定）。
+;    命中时把高位代理一并丢掉 —— 少一个半角位，比留半个乱码字符好。
 ; ------------------------------------------------------------------
 ClipTruncate(text, maxChars) {
     if maxChars <= 0
         return ""
     if StrLen(text) <= maxChars
         return text
-    return SubStr(text, 1, maxChars) "…"
+    out := SubStr(text, 1, maxChars)
+    head := Ord(SubStr(out, StrLen(out), 1))
+    if (head >= 0xD800 && head <= 0xDBFF)
+        out := SubStr(out, 1, StrLen(out) - 1)
+    return out "…"
 }
 
 ; ------------------------------------------------------------------

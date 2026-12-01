@@ -237,10 +237,15 @@ _UpdaterDlCleanupTmp() {
 }
 
 ; 回报更新阶段状态：优先回写界面（onStatus 回调），同时保留 TrayTip 便于托盘场景
+; icon：1=信息 / 3=警告 / 2=错误，映射到 TrayTip 认得的选项串。
+;   ⚠️ 别把数字直接当选项传（`TrayTip msg, "ZestCaps", 3`）：v2 的第三参是**选项字符串**，
+;      "3" 不是合法选项，气泡图标不显示；且 TrayTip 一旦抛错，会把调用方后面那句
+;      onDone(false) 一起跳过（设置页永久停在「下载中…」），所以整段必须包 try。
 UpdaterReportStatus(onStatus, msg, icon := 1) {
     if IsObject(onStatus)
         try onStatus.Call(msg)
-    TrayTip msg, "ZestCaps", icon
+    opt := (icon = 3) ? "Icon!" : (icon = 2 ? "IconX" : "Iconi")
+    try TrayTip msg, "ZestCaps", opt
 }
 
 ; 下载/校验看门狗（30s）

@@ -111,10 +111,14 @@ SaveSettings(GuiObj, c) {
         resetIdx := 1
     autoResetSecs := AUTO_RESET_SECONDS_OPTIONS[resetIdx]
     ; 回收站参数校验（清空时刻格式与范围 / 保留天数合法性）
+    ; 保留天数同样先做归一化（去空白 + 全角数字转半角，与上面剪贴板条数同一口径）：
+    ; 中文输入法下把「３０」打进框里很常见，不归一化会被报成「保留天数需为数字」，
+    ; 而用户看着明明填的是数字。校验与写回都用归一化后的这一份，避免两处各判一遍再漂移。
+    keepDaysText := NormalizeDigits(editKeepDays.Text)
     ; 包 try：保留天数与时刻来自可自由键入的控件，非数字时整数转换会抛异常；
     ; 不包的话异常会被全局兜底吞掉，用户点「保存并重启」将毫无反应也无提示
     try {
-        err := ValidateRecycleBin(editKeepDays.Text, ReadRBTime(editTimeHour, editTimeMin))
+        err := ValidateRecycleBin(keepDaysText, ReadRBTime(editTimeHour, editTimeMin))
     } catch as e {
         err := "保留天数 / 执行时刻需填写有效数字（" e.Message "）"
     }
@@ -134,7 +138,7 @@ SaveSettings(GuiObj, c) {
         ; 启动器开关写回（重启后由 Config.ahk 读取，Hotkeys.ahk 据此决定是否注册热键）
         IniWrite (LauncherOn ? 1 : 0), CONFIG_FILE, "Features", "LauncherEnabled"
         ; 回收站参数配置写回（重启后由 Config.ahk 读取，RecycleBin.ahk 生效）
-        IniWrite Integer(editKeepDays.Text), CONFIG_FILE, "RecycleBin", "KeepDays"
+        IniWrite Integer(keepDaysText), CONFIG_FILE, "RecycleBin", "KeepDays"
         IniWrite ReadRBTime(editTimeHour, editTimeMin), CONFIG_FILE, "RecycleBin", "Time"
         ; 自动复位空闲时长写回（重启后由 Config.ahk 读取并归一化到合法档位）
         IniWrite autoResetSecs, CONFIG_FILE, "AutoReset", "IdleSeconds"

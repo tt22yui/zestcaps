@@ -20,9 +20,12 @@ HOTKEY_RESERVED        := "CapsLock"   ; 固定热键，禁止配置为其他功
 
 ; ----- 从 config.ini 读取当前热键（无配置项时用默认值） -----
 ; 读 ClipList：老配置里的 PastePlain 键位就此失效（该功能已并入列表，行内「纯文本」按钮承接）
-ClipListKey    := IniRead(CONFIG_FILE, "Hotkeys", "ClipList", CLIP_LIST_KEY_DEFAULT)
-ScreenshotKey := IniRead(CONFIG_FILE, "Hotkeys", "Screenshot", SCREENSHOT_KEY_DEFAULT)
-LauncherKey   := IniRead(CONFIG_FILE, "Hotkeys", "Launcher", LAUNCHER_KEY_DEFAULT)
+; ⚠️ 一律走 IniReadText 兜底，不要裸 IniRead：本文件在 GlobalError 注册**之后**才加载，但
+;    裸 IniRead 在「文件存在却读不了」（被占用 / 权限）时仍会抛，而这段是顶层语句 ——
+;    一抛就是启动中断 + 模态框；换成封装后任何读异常都只回退到默认键。
+ClipListKey    := IniReadText(CONFIG_FILE, "Hotkeys", "ClipList", CLIP_LIST_KEY_DEFAULT)
+ScreenshotKey := IniReadText(CONFIG_FILE, "Hotkeys", "Screenshot", SCREENSHOT_KEY_DEFAULT)
+LauncherKey   := IniReadText(CONFIG_FILE, "Hotkeys", "Launcher", LAUNCHER_KEY_DEFAULT)
 ; 老配置里存的是旧默认 ^+Space（用户没自己改过）→ 跟随新默认改成 Alt+空格。
 ; 不迁移的话，改默认值对已存在的 config.ini 完全无效（IniRead 取到的永远是旧值）。
 ; 只认「值恰好等于旧默认」这一种情况，用户自定义过的键一律保留。

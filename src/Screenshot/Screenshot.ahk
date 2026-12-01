@@ -377,7 +377,12 @@ SelectRegionToCapture() {
                 } finally {
                     MaskOverlayDestroy(ovs.mask)
                     BorderStripsDestroy(ovs.borders)
-                    SuppressIndicator(false)   ; 兜底恢复指示器（RunScrollCapture 内部异常时也能恢复）
+                    ; ⚠️ 这里**不要**再 SuppressIndicator(false)：本次进 SelectRegionToCapture 只
+                    ;   acquire 了一次（第 281 行），释放统一由函数末尾的 finally 做；而
+                    ;   RunScrollCapture 自己也有一对成对的 acquire/release（ScrollCapture.ahk）。
+                    ;   早先在这里多松一次，引用计数就比实际少 1：并发打开剪贴板浮窗时，它自己那份
+                    ;   抑制会被这次多余的 release 抹掉（指示器浮回浮窗上面）；单开截图时则表现为
+                    ;   「滚动截图结束、编辑窗还在时指示器提前回来」。
                 }
                 if !scrollBmp {
                     DebugLog("Screenshot: 滚动截图取消/失败")

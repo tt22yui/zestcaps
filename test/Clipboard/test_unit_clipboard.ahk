@@ -160,6 +160,11 @@ class ClipboardUnitTest {
         Yunit.Assert(ClipTruncate("abcde", 5) = "abcde", "正好等于上限不应补省略号")
         Yunit.Assert(ClipTruncate("abc", 0) = "", "上限为 0 应返回空串")
         Yunit.Assert(ClipTruncate("abc", -1) = "", "负上限应返回空串")
+        ; 截断点落在 emoji 的代理对中间：必须整体丢掉半个字符，不能留孤立高位代理（会显示成「�」）
+        Yunit.Assert(ClipTruncate("abcde" Chr(0x1F600) "x", 6) = "abcde…"
+            , "截断点落在代理对中间时应丢掉半个字符")
+        Yunit.Assert(ClipTruncate("abcde" Chr(0x1F600), 7) = "abcde" Chr(0x1F600)
+            , "正好截到代理对末尾时应保留完整字符")
     }
 
     test_预览折叠控制字符() {

@@ -245,9 +245,14 @@ UpdaterTimeout() {
     UpdaterPollTimer := 0
     UpdaterReq := ""             ; 释放请求对象，停止后续回调
     DebugLog("更新: 检查请求超时（15s）")
-    handleUpdaterTimeoutCallback(UpdaterOnReady)
+    ; ⚠️ 先落「本轮已结束」再回调：回调方（设置页）可能在回调里立刻发起下一次检查
+    ;   （UpdaterStartRequest 会把 UpdaterReqDone 复位成 false 并登记新的 onResult）。
+    ;   若把这两句写在回调之后，就会把新一轮的状态再抹成「已结束、无回调」——
+    ;   表现为第二次点「检查更新」后按钮永远停在「检查中…」（回调再也不会来）。
+    onResult := UpdaterOnReady
     UpdaterReqDone := true
     UpdaterOnReady := ""
+    handleUpdaterTimeoutCallback(onResult)
 }
 
 ; 超时后回调调用（单独封装，避免在定时器回调里直接调用闭包/函数时的作用域歧义）

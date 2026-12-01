@@ -97,7 +97,9 @@ MaskOverlayFadeIn(ov) {
     try WinSetTransparent 0, ov.gui
     fade := { start: A_TickCount }
     fade.tick := () => _MaskFadeTick(ov, fade)
-    SetTimer fade.tick, 16
+    ; 15ms 而不是 16ms：SetTimer 的真实节拍 ≈15.6ms，写 16 会跨到下一拍变成 ≈23.4ms
+    ;（渐进本身就是按 elapsed 算的，时长不受影响，但帧数会少一半、观感发顿）。见 lessons-learned。
+    SetTimer fade.tick, 15
 }
 
 ; 淡入步进：按已用时间线性推进透明度，到达时长即定为目标值并停表（窗口已销毁时静默停止）
