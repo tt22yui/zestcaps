@@ -2,7 +2,7 @@
 
 > **简体中文 | [English](README.en.md)**
 
-> v0.5.8 — [AGPL-3.0](LICENSE)
+> v0.5.9 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -360,7 +360,7 @@ test\                    测试：Yunit 单测 / GUI 回归 / 加载冒烟 / 沙
 | 套件 | 入口 | 说明 |
 |------|------|------|
 | 单元测试 | `test\run_all_tests.ahk` | Yunit 纯逻辑单测（无窗口），逐个运行 `test\<模块>\test_unit_<模块>.ahk`，并在各目录下输出 `junit_unit_*.xml` |
-| GUI 回归 | `test\run_gui_tests.ahk` | 会创建真实窗口的交互回归（工具栏/选区/编辑窗/钉屏/设置窗/剪贴板浮窗/启动器/托盘），**需要可交互桌面**；CI 中该步非阻塞，**发布前须本地跑一次** |
+| GUI 回归 | `test\run_gui_tests.ahk` | 会创建真实窗口的交互回归（工具栏/选区/编辑窗/钉屏/设置窗/剪贴板浮窗/启动器/托盘），**需要可交互桌面**；CI 不跑，**发布前须本地跑一次** |
 | 加载冒烟 | `test\Load\test_*_load.ahk` | 执行各模块顶层代码，抓 `-validate` 抓不到的运行期加载错误（Gdip 初始化、托盘、热键注册等） |
 
 ```bat
@@ -395,7 +395,7 @@ AutoHotkey64.exe test\run_gui_tests.ahk
 
 运行 `build.bat` 可将脚本编译为独立的 `output\zestcaps_v<版本>.exe`（需已安装 AutoHotkey v2 及编译器 Ahk2Exe）。
 
-推送 `v*` 标签会触发 GitHub Actions 自动编译并发布 Release，前置门禁依次为：全链路语法校验（`#Warn All` 零输出）、Yunit 单测、运行期加载冒烟；tag 与 `APP_VERSION` 不一致会直接失败。GUI 回归在 CI 中非阻塞，见上一节。
+推送 `v*` 标签会触发 GitHub Actions 自动编译并发布 Release。**CI 只打包、不跑测试**：唯一的门禁是 `tag` 与 `APP_VERSION` 一致（不一致直接失败），所以发布前的语法校验、单测与 GUI 回归必须在本地跑完（见上一节）。
 
 ## 致谢
 

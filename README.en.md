@@ -2,7 +2,7 @@
 
 > **[简体中文](README.md) | English**
 
-> v0.5.8 — [AGPL-3.0](LICENSE)
+> v0.5.9 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -299,7 +299,7 @@ Tests live in `test\`; every suite signals success through its exit code (0 = pa
 | Suite | Entry | Notes |
 |-------|-------|-------|
 | Unit tests | `test\run_all_tests.ahk` | Yunit pure-logic tests (no windows); runs each `test\<module>\test_unit_<module>.ahk` and emits `junit_unit_*.xml` |
-| GUI regression | `test\run_gui_tests.ahk` | Interaction tests that create real windows (toolbar / selection / editor / pin / settings / clipboard window / launcher / tray) and **need an interactive desktop**; non-blocking in CI, so **run it locally before a release** |
+| GUI regression | `test\run_gui_tests.ahk` | Interaction tests that create real windows (toolbar / selection / editor / pin / settings / clipboard window / launcher / tray) and **need an interactive desktop**; not run in CI, so **run it locally before a release** |
 | Load smoke | `test\Load\test_*_load.ahk` | Executes each module's top-level code to catch runtime load errors that `-validate` cannot (Gdip startup, tray, hotkey registration) |
 
 ```bat
@@ -336,7 +336,7 @@ AutoHotkey64.exe test\run_gui_tests.ahk
 
 Run `build.bat` to compile the script into a standalone `output\zestcaps_v<version>.exe` (requires AutoHotkey v2 and the Ahk2Exe compiler).
 
-Pushing a `v*` tag triggers GitHub Actions to build and publish a Release. Gates, in order: full `#Include`-chain syntax validation (`#Warn All`, must be output-silent), Yunit unit tests, and runtime load smoke; a tag that disagrees with `APP_VERSION` fails the build. GUI regression is non-blocking in CI — see the previous section.
+Pushing a `v*` tag triggers GitHub Actions to build and publish a Release. **CI only packages — it runs no tests**: the single gate is that the tag matches `APP_VERSION` (mismatch fails the build), so syntax validation, unit tests and GUI regression must all be run locally before tagging (see the previous section).
 
 ## Acknowledgements
 

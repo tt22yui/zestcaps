@@ -56,7 +56,7 @@ description: "Executes a software release prep workflow: update the changelog, b
   - `0.3.2 → 0.3.3`、`1.0.0 → 1.0.1`（`semver` 规则，不足位自动补 `0`）。
 - **防冲突校验**：确认新版本对应的 tag `v<新版本>` 尚不存在（`git tag -l "v<新版本>"` 为空才继续）；若已存在，停下来询问用户（可能重复发布）。
 - **同步版本定义文件**：把版本号改为新版本，保证构建读取到新版本（产物命名、启动日志等自动跟随）。
-- **同步文档中的版本标识**：README 顶部的版本横幅（`README.md` 与 `README.en.md` 的 `> vX.Y.Z —`）一并改为新版本；顺带核对「文件结构」树与 `src/` 实际文件是否一致，新增模块补进去。这类手工维护的版本号最容易漂移（本项目曾落后 6 个版本），CI 已加一致性校验兜底。
+- **同步文档中的版本标识**：README 顶部的版本横幅（`README.md` 与 `README.en.md` 的 `> vX.Y.Z —`）一并改为新版本；顺带核对「文件结构」树与 `src/` 实际文件是否一致，新增模块补进去。这类手工维护的版本号最容易漂移（本项目曾落后 6 个版本），CI 会以 `::warning::` 提示兜底。
 
 ### 4. 发布前回归（硬性，未通过不得建 tag）
 
@@ -77,7 +77,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sa
 - 没启用 Windows 沙盒时退回**一次性模式**（去掉 `-KeepOpen`，脚本跑完自动关窗）；
   或直接在宿主桌面跑 `AutoHotkey64.exe test\run_gui_tests.ahk` + `test\run_all_tests.ahk`，
   但这是下策——会打断用户、污染其配置。
-- GUI 套件在 CI 中是 `continue-on-error`（CI 桌面环境不稳定），**本地这一步才是真正的门禁**，失败即中止。
+- CI 只负责打包发布、**不跑任何测试**，所以**本地这一步就是唯一的门禁**，失败即中止。
 - 聚合器只回显 `>>> FAIL: <用例>`，逐条断言在 `tmpfiles\_tmp_<用例>.txt`；必要时单跑该用例定位。
 - **长期存在的红不能"习惯性放行"**：若某个用例在多个版本上持续失败，要么本轮修掉，要么把结论写清楚
   并让用户拍板，不得自行当作已知失败跳过（发布门禁不接受"默认红"）。
@@ -106,8 +106,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sa
 
 ## 硬性约束
 
-- **建 tag 前必须完成第 4 步回归**：GUI 套件在 CI 里是 `continue-on-error`，跳过即等于完全放弃这道门禁。
-- **README 版本横幅须与 `APP_VERSION` 一致**（CI 有校验）：发布时一并更新，不允许只改代码不改文档。
+- **建 tag 前必须完成第 4 步回归**：CI 不跑任何测试，跳过即等于完全放弃这道门禁。
+- **README 版本横幅须与 `APP_VERSION` 一致**（CI 只提示、不拦）：发布时一并更新，不允许只改代码不改文档。
 - **不自动 `git push`**：除非用户在当前对话里明确要求推送，否则只提交、建本地 tag。
 - **「提交」不等于「推送」**：用户说「提交 / commit / 提交吧」只表示本地 `git commit`，不得据此推断为推送授权；只有明确出现「推送 / push / 推到远程 / 发到远程」等表述，才执行 `git push`。
 - 日志日期使用「今天」实际日期；若跨天，以执行当天为准。

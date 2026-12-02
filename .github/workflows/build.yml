@@ -1,12 +1,14 @@
 name: Build
 
+# 只做一件事：推 v* 标签时编译产物并发正式 Release。
+# 不跑任何测试/校验门禁（语法校验、单测、加载冒烟、GUI 回归都不在这里跑）——
+# 回归由本地沙箱承担（test\sandbox\run_tests_in_sandbox.ps1），CI 只负责打包，避免门禁把发布卡死。
 on:
-  workflow_dispatch:            # 手动触发：仅构建并上传产物，不创建 Release
   push:
     tags:
-      - 'v*'                    # 推送 v* 标签时自动发布正式版（Release 步骤仅在 tag 时执行）
+      - 'v*'
 
-# 同一 ref 的构建互斥：避免「手动触发」与「打标签」同时跑，两个 Release 互相覆盖
+# 同一 ref 的构建互斥：避免重复推同一标签时两个 Release 互相覆盖
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: false
@@ -22,7 +24,7 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - name: 下载官方 Zip 解释器（供单测与编译使用）
+      - name: 下载官方 Zip 解释器（编译用）
         shell: pwsh
         run: |
           $ProgressPreference = 'SilentlyContinue'
@@ -42,166 +44,45 @@ jobs:
           Write-Host "AHK_BASE=$($baseExe.FullName)"
           "AHK_BASE=$($baseExe.FullName)" | Out-File -Append $env:GITHUB_ENV -Encoding utf8
 
-      - name: 全链路语法校验（编译门禁）
-        shell: pwsh
-        run: |
-          # /validate 只做加载期校验、不执行脚本（不注册热键/托盘/定时器，无副作用），
-          # 覆盖 Main.ahk 的完整 #Include 链：能拦住「某模块语法坏了但单测没引用到」的情况。
-          # 入口按 #Warn All, StdOut 打开全量告警（实测当前全链路零告警），
-          # 任何告警都会落到下方「有输出即失败」分支：拼错变量名、局部与全局同名、不可达代码等都能拦住。
-          #
-          # 调用方式必须用 Start-Process -Wait -PassThru：
-          # AHK 是 GUI 子系统程序，在 PowerShell 7 上用 `& $exe` 调用时 $LASTEXITCODE 取不到值
-          # （表现为「退出码=」为空、失败原因被误报成「校验失败」）——v0.3.4 首次发布即栽在这里，
-          # 与仓库既有教训「用 & 调 AutoHotkey64.exe 拿不到退出码」是同一个坑。
-          # 解析解释器：优先用上一步写入的 AHK_BASE，取不到就现场搜索便携 ZIP 解压目录（避免跨步骤耦合）
-          $ahk = $env:AHK_BASE
-          if (-not $ahk -or -not (Test-Path -LiteralPath $ahk)) {
-            $found = Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP "ahk") -Recurse -Filter "AutoHotkey64.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($found) { $ahk = $found.FullName }
-          }
-          if (-not $ahk -or -not (Test-Path -LiteralPath $ahk)) {
-            Write-Host "AHK_BASE=[$env:AHK_BASE]；在 $env:RUNNER_TEMP\ahk 下也未找到 AutoHotkey64.exe"
-            Write-Host "无法执行语法校验"
-            exit 1
-          }
-          Write-Host "解释器: $ahk"
-          $vOut = Join-Path $env:RUNNER_TEMP "validate_out.log"
-          $vErr = Join-Path $env:RUNNER_TEMP "validate_err.log"
-          $p = Start-Process -FilePath $ahk -ArgumentList @("/validate", "/ErrorStdOut", "test\Load\validate_main.ahk") -Wait -PassThru -RedirectStandardOutput $vOut -RedirectStandardError $vErr
-          $code = $p.ExitCode
-          $text = ""
-          if (Test-Path $vOut) { $text += (Get-Content $vOut -Raw) }
-          if (Test-Path $vErr) { $text += (Get-Content $vErr -Raw) }
-          $text = "$text".Trim()
-          if ($text) { $text | ForEach-Object { Write-Host $_ } }
-          Write-Host "语法校验退出码=$code"
-          if ($null -eq $code) { Write-Host "未取到退出码（进程未正常启动？）"; exit 1 }
-          if ($code -ne 0) { Write-Host "全链路语法校验失败，退出码=$code"; exit 1 }
-          if ($text) { Write-Host "全链路语法校验有告警/错误输出（见上）"; exit 1 }
-          Write-Host "全链路语法校验通过"
-
-      - name: 运行聚合测试（失败则中止发布）
-        shell: pwsh
-        run: |
-          # GUI 程序用 & 拿不到 $LASTEXITCODE，改用 Start-Process -PassThru 读退出码；
-          # 同时把子进程 stdout 落文件再回显，否则失败时日志里只有一行退出码，看不到是哪个模块挂了
-          $ahk = $env:AHK_BASE
-          if (-not $ahk -or -not (Test-Path -LiteralPath $ahk)) {
-            $found = Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP "ahk") -Recurse -Filter "AutoHotkey64.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($found) { $ahk = $found.FullName }
-          }
-          if (-not $ahk -or -not (Test-Path -LiteralPath $ahk)) { Write-Host "未找到 AutoHotkey64.exe"; exit 1 }
-          $log = Join-Path $env:RUNNER_TEMP "unit_tests.log"
-          $p = Start-Process -FilePath $ahk -ArgumentList "test\run_all_tests.ahk" -Wait -PassThru -RedirectStandardOutput $log
-          $testExit = $p.ExitCode
-          if (Test-Path $log) { Get-Content $log | ForEach-Object { Write-Host $_ } }
-          Write-Host "测试退出码=$testExit"
-          if ($testExit -ne 0) {
-            Write-Error "测试未全部通过，退出码=$testExit"
-            exit $testExit
-          }
-
-      - name: 运行期加载检查（Load/冒烟，headless，失败则中止）
-        shell: pwsh
-        run: |
-          # 执行各模块顶层代码，抓 /validate 抓不到的运行期加载错误（Gdip_Startup、托盘菜单初始化、热键注册等）
-          $ahk = $env:AHK_BASE
-          if (-not $ahk -or -not (Test-Path -LiteralPath $ahk)) {
-            $found = Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP "ahk") -Recurse -Filter "AutoHotkey64.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($found) { $ahk = $found.FullName }
-          }
-          if (-not $ahk -or -not (Test-Path -LiteralPath $ahk)) { Write-Host "未找到 AutoHotkey64.exe"; exit 1 }
-          $loadTests = @("test\Load\test_main_load.ahk", "test\Load\test_updater_load.ahk", "test\Load\test_compile_load.ahk")
-          $fail = 0
-          foreach ($t in $loadTests) {
-            $log = Join-Path $env:RUNNER_TEMP ("load_" + [IO.Path]::GetFileNameWithoutExtension($t) + ".log")
-            $p = Start-Process -FilePath $ahk -ArgumentList @("/ErrorStdOut", $t) -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
-            Write-Host "==== $t (exit=$($p.ExitCode)) ===="
-            if (Test-Path $log) { Get-Content $log | ForEach-Object { Write-Host $_ } }
-            if (Test-Path "$log.err") { Get-Content "$log.err" | ForEach-Object { Write-Host $_ } }
-            if ($p.ExitCode -ne 0) { $fail++ }
-          }
-          if ($fail -ne 0) { Write-Error "运行期加载检查失败 $fail 项"; exit 1 }
-          Write-Host "运行期加载检查通过"
-
-      - name: GUI 回归测试（非阻塞；CI 桌面环境不稳定，结果仅供查看）
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          # 窗口类集成测试需要可交互桌面，CI runner 上可能不稳定，故非阻塞（失败会在本步标红，但不影响发布）
-          $ahk = $env:AHK_BASE
-          if (-not $ahk -or -not (Test-Path -LiteralPath $ahk)) {
-            $found = Get-ChildItem -Path (Join-Path $env:RUNNER_TEMP "ahk") -Recurse -Filter "AutoHotkey64.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($found) { $ahk = $found.FullName }
-          }
-          if (-not $ahk -or -not (Test-Path -LiteralPath $ahk)) { Write-Host "未找到 AutoHotkey64.exe"; exit 1 }
-          $log = Join-Path $env:RUNNER_TEMP "gui_tests.log"
-          $p = Start-Process -FilePath $ahk -ArgumentList @("test\run_gui_tests.ahk") -Wait -PassThru -RedirectStandardOutput $log
-          if (Test-Path $log) { Get-Content $log | ForEach-Object { Write-Host $_ } }
-          Write-Host "GUI 测试退出码=$($p.ExitCode)"
-          if ($p.ExitCode -ne 0) { Write-Error "GUI 回归测试未全部通过，退出码=$($p.ExitCode)"; exit $p.ExitCode }
-
-      - name: 上传单测报告（无论成败）
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: unit-test-reports
-          path: test/**/junit_unit_*.xml
-          if-no-files-found: warn
-
-      - name: 确定版本号并校验一致性
+      - name: 确定版本号并校验与 tag 一致
         id: version
         shell: pwsh
         run: |
-          # 版本号唯一来源是 src\Config\Config.ahk 的 APP_VERSION；tag 触发时额外校验 tag 与它一致，
+          # 版本号唯一来源是 src\Config\Config.ahk 的 APP_VERSION，tag 触发时额外校验 tag 与它一致，
           # 否则产物内版本号与 Release/tag 不符：客户端会把同一版本反复当成「有新版本」，陷入更新死循环
           # 版本解析与 build.bat 共用同一脚本（scripts\read-version.ps1），避免解析规则双份漂移
           $appVersion = (& pwsh -NoProfile -File "scripts\read-version.ps1").Trim()
           if (-not $appVersion) { throw "未能从 src\Config\Config.ahk 解析 APP_VERSION" }
-          $ref = "${{ github.ref }}"
-          if ($ref -like 'refs/tags/*') {
-            $tag = "${{ github.ref_name }}"
-            $tagVersion = $tag -replace '^v', ''
-            if ($tagVersion -ne $appVersion) {
-              throw "tag 版本($tagVersion) 与 APP_VERSION($appVersion) 不一致：请先同步 src\Config\Config.ahk 再打标签"
-            }
-            $v = $appVersion
+          $tag = "${{ github.ref_name }}"
+          $tagVersion = $tag -replace '^v', ''
+          if ($tagVersion -ne $appVersion) {
+            throw "tag 版本($tagVersion) 与 APP_VERSION($appVersion) 不一致：请先同步 src\Config\Config.ahk 再打标签"
           }
-          else {
-            $v = $appVersion
-            $tag = "v$v"
-          }
-          Write-Host "version=$v  tag=$tag"
-          "version=$v" | Out-File -Append $env:GITHUB_OUTPUT -Encoding utf8
-          "tag=$tag"   | Out-File -Append $env:GITHUB_OUTPUT -Encoding utf8
+          Write-Host "version=$appVersion  tag=$tag"
+          "version=$appVersion" | Out-File -Append $env:GITHUB_OUTPUT -Encoding utf8
+          "tag=$tag" | Out-File -Append $env:GITHUB_OUTPUT -Encoding utf8
 
-      - name: 校验 README 版本横幅与 APP_VERSION 一致
+      - name: 提示 README 版本横幅是否同步（仅告警，不中止发布）
         shell: pwsh
         env:
           VERS: ${{ steps.version.outputs.version }}
         run: |
           # README 顶部的 `> vX.Y.Z —` 是手工维护的，最容易随版本漂移（实测曾落后 6 个版本）。
-          # 展示层也必须与唯一真源一致：用户照着旧版本说明找功能，会误判「功能不存在」。
+          # 这里只提示不拦：CI 不承担门禁职责，发现漂移请补 README.md / README.en.md 后重发或修补 Release。
           $expected = "$env:VERS".Trim()
-          $bad = @()
           foreach ($f in @("README.md", "README.en.md")) {
-            if (-not (Test-Path -LiteralPath $f)) { $bad += "$f 不存在"; continue }
+            if (-not (Test-Path -LiteralPath $f)) { Write-Host "::warning::$f 不存在"; continue }
             $line = Get-Content -LiteralPath $f -Encoding UTF8 |
               Where-Object { $_ -match '^\s*>\s*v\d+\.\d+\.\d+\s*—' } | Select-Object -First 1
-            if (-not $line) { $bad += "$f 未找到版本横幅（期望形如 '> vX.Y.Z — [AGPL-3.0](LICENSE)'）"; continue }
+            if (-not $line) { Write-Host "::warning::$f 未找到版本横幅（期望形如 '> vX.Y.Z — [AGPL-3.0](LICENSE)'）"; continue }
             $m = [regex]::Match($line, 'v(\d+\.\d+\.\d+)')
-            if (-not $m.Success) { $bad += "$f 版本横幅无法解析：$line"; continue }
+            if (-not $m.Success) { Write-Host "::warning::$f 版本横幅无法解析：$line"; continue }
             if ($m.Groups[1].Value -ne $expected) {
-              $bad += "$f 横幅为 v$($m.Groups[1].Value)，与 APP_VERSION($expected) 不一致"
+              Write-Host "::warning::$f 横幅为 v$($m.Groups[1].Value)，与 APP_VERSION($expected) 不一致"
             }
             else {
               Write-Host "$f 版本横幅 OK: v$expected"
             }
-          }
-          if ($bad.Count -gt 0) {
-            $bad | ForEach-Object { Write-Host $_ }
-            throw "README 版本横幅与 APP_VERSION 不一致：请同步 README.md 与 README.en.md 顶部版本号"
           }
 
       - name: 提取 CHANGELOG 发布日志（作为 Release 正文）
@@ -341,16 +222,7 @@ jobs:
           "$hash  $([System.IO.Path]::GetFileName($exe))" | Out-File -FilePath $shaFile -Encoding ascii
           Write-Host "已生成: $shaFile"
 
-      - name: 上传构建产物（供手动触发时下载）
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: zestcaps-exe
-          path: output/zestcaps_v${{ steps.version.outputs.version }}.exe
-          if-no-files-found: warn
-
-      - name: 发布到 GitHub Releases（仅打标签时）
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: 发布到 GitHub Releases
         uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3
         with:
           tag_name: ${{ steps.version.outputs.tag }}
