@@ -2,9 +2,9 @@
 ; Updater —— GitHub Releases 自动更新（仅编译 exe 生效）
 ; 原理：异步请求 GitHub Releases API 获取最新版本号与下载地址，
 ;       用 VerCompare 与本地 APP_VERSION 比较；发现新版本后登记为"待下载"，
-;       由设置窗口「更新」页的「下载并更新 vX.Y.Z」按钮下载新 exe 并校验 SHA256，
+;       由设置窗口「关于」页的「下载并更新 vX.Y.Z」按钮下载新 exe 并校验 SHA256，
 ;       再用 cmd 延迟替换同名 exe 并启动新实例。
-; 入口：设置窗口「更新」页签（见 Settings\Window.ahk）；
+; 入口：设置窗口「关于」页（见 Settings\Window.ahk）；
 ;       启动时自动检查（编译版恒定执行，见 InitStartupUpdateCheck）——
 ;       发现新版本只让托盘图标亮红点 + 托盘悬停提示带版本号，**不弹窗**
 ; 关键点：

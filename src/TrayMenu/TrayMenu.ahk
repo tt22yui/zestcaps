@@ -22,14 +22,14 @@ InitTrayMenu() {
     A_TrayMenu.Add(MENU_TITLE, (*) => 0)
     A_TrayMenu.Disable(MENU_TITLE)
     A_TrayMenu.Add()
-    ; 有新版本：一条直达「设置 → 更新」的入口（比让用户自己找更省一步）
+    ; 有新版本：一条直达「设置 → 关于」的入口（更新按钮在关于页，比让用户自己找更省一步）
     ; 用 try 兜一层：本文件在 Main.ahk 里排在 Updater 之后，但单测/include 少带 Updater 时
     ; 裸调未定义函数会抛运行时错误、把调用方（加载测试）挂成超时；这里退化为「无更新」即可
     hasPending := false
     try hasPending := HasPendingUpdate()
     if hasPending {
         ver := PendingUpdateField("version")
-        A_TrayMenu.Add("有新版本 v" ver " — 点击更新", (*) => OpenSettingsPage("更新"))
+        A_TrayMenu.Add("有新版本 v" ver " — 点击更新", (*) => OpenSettingsPage("关于"))
         A_TrayMenu.Add()
     }
     ; 设置窗口入口（lambda 写法，避免函数体内裸函数名被解析为未赋值局部变量）

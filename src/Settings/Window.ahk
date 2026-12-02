@@ -14,7 +14,7 @@
 ; SettingsPage 包装对象在 Add 时统一右移 SETTINGS_PAGE_DX，避免逐行改坐标。
 ; ==================================================================
 
-SETTINGS_PAGE_NAMES := ["通用", "指示器", "剪贴板", "截图", "回收站", "启动器", "更新", "关于"]
+SETTINGS_PAGE_NAMES := ["通用", "指示器", "剪贴板", "截图", "回收站", "启动器", "关于"]
 SETTINGS_PAGE_DX := 118        ; 页内坐标整体右移量（留出左侧 120px 导航栏）
 global SETTINGS_CTRLS := ""    ; 最近一次打开窗口的控件集合（供 GUI 回归测试直接操作，正式流程不读）
 
@@ -78,7 +78,7 @@ OpenSettingsPage(name) {
 
 ; 打开设置窗口（托盘菜单调用；窗口已存在时仅前置显示）
 ; page：要直接打开的页码（1 起，对应 SETTINGS_PAGE_NAMES）；0 = 用上次/第一页。
-;   供托盘「有新版本」入口直达「更新」页（OpenSettingsPage），其余调用点不传即可。
+; 供托盘「有新版本」入口直达「关于」页（OpenSettingsPage），其余调用点不传即可。
 OpenSettings(page := 0) {
     global MENU_TITLE
     global APP_VERSION
@@ -110,7 +110,7 @@ OpenSettings(page := 0) {
     ctrls.pages := []
     for build in [_SettingsBuildGeneral, _SettingsBuildIndicator, _SettingsBuildClipboard
         , _SettingsBuildScreenshot, _SettingsBuildRecycleBin, _SettingsBuildLauncher
-        , _SettingsBuildUpdate, _SettingsBuildAbout] {
+        , _SettingsBuildAbout] {
         ; ⚠️ 循环变量别叫 page：AHK v2 的 for 变量会泄漏到函数作用域，会把上面同名参数 page 覆盖掉
         ;（症状：打开设置窗口直接抛 "Expected a Number but got a SettingsPage."，窗口根本出不来）
         pg := SettingsPage(settingsGui, SETTINGS_PAGE_DX)
@@ -324,52 +324,42 @@ _SettingsBuildRecycleBin(gui, c) {
     c.editTimeMin.Text  := Format("{:02}", c.uddTimeMin.Value)
 }
 
-; ---- 更新页：版本状态 + 下载/检查（0.6.0 起从「关于」独立出来）----
-; 布局：上「版本与状态」（当前版本 / 状态行 / 主按钮 / 进度条），下「自动检查」（不可关，只说明）
-; 为什么把复选框换成一行说明：自动检查已改成恒定执行，红点负责通知；
-;   留一个关不掉的开关只会制造「我关了它为什么还检查」的困惑。
-_SettingsBuildUpdate(gui, c) {
-    global APP_VERSION
-    gui.Add("GroupBox", "x28 y40 w332 h116", "版本与状态")
-    gui.Add("Text", "x44 y58 w64 h18", "当前版本")
-    gui.Add("Text", "x110 y58 w220 h18", "v" APP_VERSION)
-    ; 状态行初始文案：有待下载更新时直接给出结论，否则提示可以手动检查
-    status := A_IsCompiled ? "点击「检查更新」查看 GitHub 是否发布新版本" : "自动更新仅编译版可用（源码运行不检查网络）"
-    if A_IsCompiled && HasPendingUpdate()
-        status := "发现新版本 v" PendingUpdateField("version") "，点按钮即可下载"
-    c.updStatus := gui.Add("Text", "x44 y82 w300 h18", status)
-    ; 按钮宽度按最长的「下载并更新 vX.Y.Z」留足，避免中文标签被截断
-    c.btnUpdate := gui.Add("Button", "x44 y106 w170 h26", "检查更新")
-    c.updProg := gui.Add("Progress", "x44 y140 w300 h8", 0)
-    c.updProg.Visible := false                       ; 默认隐藏，点击后才显示脉冲
-    ; 登记为「按状态显隐」：_SettingsShowPage 切页时会把页内控件全部置可见，
-    ; 不登记的话每次进更新页都会多出一条空的 300×8 进度条
-    gui.Hidden.Push(c.updProg)
-
-    gui.Add("GroupBox", "x28 y166 w332 h86", "自动检查")
-    ; 拆成三行短句：原生 Text 不自动换行，长了会被裁掉（不是省略号，是直接看不见后半句）
-    gui.Add("Text", "x44 y182 w300 h18", "启动时自动检查（仅编译版）。")
-    gui.Add("Text", "x44 y202 w300 h18", "发现新版本只给托盘图标加红点，不弹窗。")
-    gui.Add("Text", "x44 y222 w300 h18", "更新完成后自动替换并重启。")
-
-    c.btnUpdate.OnEvent("Click", (*) => HandleUpdateClick(c.btnUpdate, c.updProg, c.updStatus))
-    ; 已有待下载更新时（例如启动检查刚发现新版本）直接显示下载入口，不用再点一次检查
-    RefreshUpdateButton(c.btnUpdate)
-    c.updProg.Visible := false                       ; 建页时的脉冲占位恢复隐藏
-}
-
-; ---- 关于页：只剩版本与许可（自动更新整块已搬到「更新」页）----
+; ---- 关于页：版本信息 + 检查/下载更新 ----
+; 更新入口不再单独占一页（0.6.0 独立、现并回本页）：整页只有四行内容，
+; 版本号旁边放按钮，状态与自动检查说明压在框外，一屏看完不做二次跳转。
 _SettingsBuildAbout(gui, c) {
     global APP_VERSION
-    gui.Add("GroupBox", "x28 y40 w332 h116", "版本信息")
+    ; 状态行初始文案：有待下载更新时直接给出结论，否则提示可以手动检查
+    status := A_IsCompiled ? "点击下方按钮检查 GitHub 上的最新版本" : "自动更新仅编译版可用（源码运行不检查网络）"
+    if A_IsCompiled && HasPendingUpdate()
+        status := "发现新版本 v" PendingUpdateField("version") "，点按钮即可下载"
+
+    gui.Add("GroupBox", "x28 y40 w332 h136", "版本信息")
     gui.Add("Text", "x44 y62 w56 h20", "版本")
     gui.Add("Text", "x104 y62 w240 h20", "v" APP_VERSION)
     gui.Add("Text", "x44 y88 w56 h20", "许可")
     gui.Add("Text", "x104 y88 w240 h20", "AGPL-3.0 · AutoHotkey v2")
     gui.Add("Text", "x44 y114 w56 h20", "项目")
     gui.Add("Text", "x104 y114 w240 h20", "github.com/tt22yui/zestcaps")
-    ; 从老版本过来的用户会习惯性来这一页找更新，指一下路
-    gui.Add("Text", "x44 y176 w300 h18", "自动更新已独立为「更新」页。")
+    ; 按钮宽度按最长的「下载并更新 vX.Y.Z」留足，避免中文标签被截断
+    c.btnUpdate := gui.Add("Button", "x104 y140 w150 h26", "检查更新")
+    ; 进度条与按钮同一基线：只在检查时脉冲，不另占一行纵向空间
+    c.updProg := gui.Add("Progress", "x264 y149 w80 h8", 0)
+    c.updProg.Visible := false                       ; 默认隐藏，点击后才显示脉冲
+    ; 登记为「按状态显隐」：_SettingsShowPage 切页时会把页内控件全部置可见，
+    ; 不登记的话每次进关于页都会多出一条空的进度条
+    gui.Hidden.Push(c.updProg)
+
+    c.updStatus := gui.Add("Text", "x44 y186 w300 h18", status)
+    ; 自动检查说明：8pt 灰字一行（原生 Text 不换行，文案已压到一行放得下）
+    gui.SetFont("s8 c60646C")
+    gui.Add("Text", "x44 y212 w300 h18", "启动时自动检查，有新版本托盘亮红点，更新后自动重启。")
+    gui.SetFont("s9 cDefault")
+
+    c.btnUpdate.OnEvent("Click", (*) => HandleUpdateClick(c.btnUpdate, c.updProg, c.updStatus))
+    ; 已有待下载更新时（例如启动检查刚发现新版本）直接显示下载入口，不用再点一次检查
+    RefreshUpdateButton(c.btnUpdate)
+    c.updProg.Visible := false                       ; 建页时的脉冲占位恢复隐藏
 }
 
 ; 指示器开关联动：关闭指示器时禁用「空闲自动复位到英文」相关控件（中/英状态检测不再运行）

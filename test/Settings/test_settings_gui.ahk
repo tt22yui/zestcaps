@@ -120,7 +120,7 @@ if IsObject(navCtrl)
 ; 「进度条默认隐藏」的意图，每次进关于页都多出一条 300×8 的空进度条
 if IsObject(SETTINGS_CTRLS) {
     setCtrls := SETTINGS_CTRLS
-    _SettingsShowPage(setCtrls, 8)                        ; 关于页（更新页插在它前面，挤到第 8）
+    _SettingsShowPage(setCtrls, 7)                        ; 关于页（最后一页）
     Sleep 60
     Check(!setCtrls.updProg.Visible, "切到「关于」页后更新进度条应仍隐藏")
     Check(!setCtrls.hkPaste.Visible, "停在「关于」页时剪贴板页的键位框应隐藏")
@@ -149,8 +149,8 @@ if IsObject(launcherToggleCtrl) {
 }
 
 ; ---- 快捷键：跟着功能页走，录制框显示可读写法，不再是原始 AHK 串 ----
-Check(SETTINGS_PAGE_NAMES.Length = 8, "导航应有 8 项（新增独立的「更新」页，仍无单独的「快捷键」页），实际 " SETTINGS_PAGE_NAMES.Length)
-Check(SETTINGS_PAGE_NAMES[7] = "更新", "第 7 页应为「更新」（自动更新从关于页独立），实际 [" SETTINGS_PAGE_NAMES[7] "]")
+Check(SETTINGS_PAGE_NAMES.Length = 7, "导航应有 7 项（「更新」页已并入「关于」，且无单独的「快捷键」页），实际 " SETTINGS_PAGE_NAMES.Length)
+Check(SETTINGS_PAGE_NAMES[7] = "关于", "第 7 页应为「关于」（更新按钮在其内），实际 [" SETTINGS_PAGE_NAMES[7] "]")
 Check(IsObject(SETTINGS_CTRLS), "OpenSettings 暴露控件集合（供测试直接操作）")
 if IsObject(SETTINGS_CTRLS) {
     c := SETTINGS_CTRLS
@@ -213,7 +213,7 @@ if IsObject(SETTINGS_CTRLS) {
 ; 注意：本文件顶层变量都是脚本级全局（与 src 内所有模块同处一个作用域），
 ; 命名必须避开 src 里的局部变量名（如 btn），否则触发 #Warn 的 LocalSameAsGlobal 告警
 updBtnCtrl := FindCtrlByText(winHwnd, "检查更新")
-Check(IsObject(updBtnCtrl), "「更新」页存在「检查更新」按钮")
+Check(IsObject(updBtnCtrl), "「关于」页存在「检查更新」按钮")
 
 if IsObject(updBtnCtrl) {
     ; ---- 发现新版本 → 按钮就地变下载入口（本次修复的核心行为）----
