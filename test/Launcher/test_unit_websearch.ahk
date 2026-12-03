@@ -79,11 +79,10 @@ class WebSearchUnitTest {
         Yunit.Assert(engines.Length = 2, "应有两个引擎")
         Yunit.Assert(engines[1]["id"] = "bing", "第一个应为 bing")
         Yunit.Assert(engines[2]["id"] = "google", "第二个应为 google")
-        ; icon 只是个数据字段（本文件是纯函数，不联网）：WebIcon.ahk 拿它拼 -Targets 交给 PowerShell
-        Yunit.Assert(engines[1]["icon"] = "https://www.bing.com/favicon.ico"
-            , "Bing 应带官网 favicon 地址，实际 [" engines[1].Get("icon", "<缺字段>") "]")
-        Yunit.Assert(engines[2]["icon"] = "https://www.google.com/favicon.ico"
-            , "Google 应带官网 favicon 地址，实际 [" engines[2].Get("icon", "<缺字段>") "]")
+        ; 引擎表只留「怎么搜」的数据：磁贴图标由 EngineIcons.ahk 的内嵌官方 logo 负责，
+        ; 表里不该再出现 icon / 下载地址这类网络字段（纯函数模块不碰网络与磁盘）
+        Yunit.Assert(!engines[1].Has("icon"), "引擎表不该再带 icon 字段（图标走内嵌 logo）")
+        Yunit.Assert(!engines[2].Has("icon"), "引擎表不该再带 icon 字段（图标走内嵌 logo）")
         Yunit.Assert(LauncherWebSearchUrl(engines[1], "微") = "https://www.bing.com/search?q=%E5%BE%AE"
             , "Bing URL 拼接失败：" LauncherWebSearchUrl(engines[1], "微"))
         Yunit.Assert(LauncherWebSearchUrl(engines[2], "a b") = "https://www.google.com/search?q=a%20b"

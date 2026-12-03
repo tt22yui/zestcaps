@@ -8,17 +8,14 @@
 ; 依赖：无（可单独 include 做单测）
 ; ==================================================================
 
-; 引擎表（顺序即展示顺序；short/color 供绘制层画图标，icon 供后台缓存官网 favicon）
-;   icon 只是一个**数据字段**：本文件是纯函数、不联网也不碰磁盘，真正的下载由
-;   WebIcon.ahk 在后台跑（它拿这里的 id + icon 拼 -Targets 交给 PowerShell）。
+; 引擎表（顺序即展示顺序；short/color 供占位块兜底，磁贴图标走 EngineIcons.ahk 的内嵌 logo）
+;   ⚠️ 加新引擎时三处要一起改：本表的 id / LauncherEngineIconKnown（内嵌图标）/ README 说明。
 LauncherWebEngines() {
     return [
         Map("id", "bing", "name", "Bing", "short", "b", "color", "0C8484"
-            , "host", "bing.com", "url", "https://www.bing.com/search?q="
-            , "icon", "https://www.bing.com/favicon.ico"),
+            , "host", "bing.com", "url", "https://www.bing.com/search?q="),
         Map("id", "google", "name", "Google", "short", "G", "color", "4285F4"
-            , "host", "google.com", "url", "https://www.google.com/search?q="
-            , "icon", "https://www.google.com/favicon.ico")
+            , "host", "google.com", "url", "https://www.google.com/search?q=")
     ]
 }
 

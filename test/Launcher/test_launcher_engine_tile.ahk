@@ -7,8 +7,8 @@
 ;        不存在的 sec["padW"]，在这里必抛 "Item has no value"（用户报「引擎右键没反应」的根因）。
 ;        两个引擎磁贴在末尾并排，故**两格各点一次**都要命中 engine 项。
 ;        同时钉「引擎不该支持用管理员打开」（LauncherCanRunAsAdmin=false）。
-;     b) 图标降级 → 生效 → 再降级：<LAUNCHER_WEBICON_DIR>\bing.ico 在/不在两种状态下
-;        LauncherIconBitmap 必须分别是 非0 / 0，且窗口重绘不崩（负缓存必须靠 CacheRelease 清）。
+;     b) 引擎图标：内嵌官方 logo 必须能解出位图（LauncherEngineIconBitmap 非 0、尺寸正好），
+;        未知 id 返回 0 且窗口重绘不崩 —— 图标不再读文件、不再联网。
 ;     c) C 分支几何：1 行 = 250（被 minH 夹）、2 行 = 344；注入 LauncherMaxHOverride=331
 ;        （模拟 1366×768@150%）后**两个**引擎磁贴**都还在**（末两格 type=engine），
 ;        这正是合并的理由。
@@ -37,8 +37,6 @@ LAUNCHER_USAGE_FILE := A_Temp "\_tmp_launcher_usage_tile.ini"
 LAUNCHER_UWP_CACHE := A_Temp "\_tmp_launcher_uwp_tile.txt"
 LauncherUwpAutoRefresh := false
 LauncherIndexAutoRefresh := false
-LAUNCHER_WEBICON_DIR := A_Temp "\_tmp_launcher_icons_tile"   ; 引擎图标的隔离缓存目录
-LauncherWebIconAutoRefresh := false                         ; 绝不联网、绝不拉 PowerShell
 if FileExist(LAUNCHER_USAGE_FILE)
     try FileDelete(LAUNCHER_USAGE_FILE)
 LAUNCHER_PREFS_FILE := A_Temp "\_tmp_launcher_prefs_tile.ini"
@@ -254,10 +252,10 @@ for etIdx, etCol in etCols {
     EtCheck(IsObject(etItem) && etItem["kind"] = "web"
         , "引擎项 kind 应保持 web（启动通道不变），实际 [" (IsObject(etItem) ? etItem["kind"] : "") "]")
     ; 第 1 个引擎格是默认引擎（Bing），第 2 个是另一家（Google）
-    etIconName := (etIdx = 1) ? "bing.ico" : "google.ico"
-    EtCheck(IsObject(etItem) && etItem["path"] = LAUNCHER_WEBICON_DIR "\" etIconName
-        , "第 " etCol " 列引擎项 path 应指向隔离缓存里的 " etIconName "，实际 ["
-        . (IsObject(etItem) ? etItem["path"] : "") "]")
+    etIconId := (etIdx = 1) ? "bing" : "google"
+    EtCheck(IsObject(etItem) && etItem["id"] = etIconId
+        , "第 " etCol " 列引擎项 id 应是 " etIconId "（绘制层据此取内嵌 logo），实际 ["
+        . (IsObject(etItem) ? etItem["id"] : "") "]")
     EtCheck(!LauncherCanRunAsAdmin(etItem), "引擎项不应支持「用管理员打开」")
 }
 
@@ -276,60 +274,36 @@ EtCheck(LauncherHoverR = etGeo["gi"] && LauncherHoverC = etCol
     . LauncherHoverR "," LauncherHoverC)
 
 ; ==================================================================
-; b) 引擎图标：缺失 → 0（色块降级）；放到缓存 → 非 0；删掉再释放 → 回到 0，全程不崩
+; b) 引擎图标：内嵌官方 logo 解码（不读文件、不联网），缓存与未知 id 降级
 ; ==================================================================
-EtStep("引擎图标降级与生效")
-etIconSrc := A_ScriptDir "\..\..\resources\capslock.ico"
-etIconDir := LAUNCHER_WEBICON_DIR
-etIconFile := etIconDir "\bing.ico"
-EtCheck(FileExist(etIconSrc) != "", "仓库内应有可复制的 .ico 夹具，实际 [" etIconSrc "]")
-; 清干净起点（逐个删具体文件，不用通配）
-if FileExist(etIconFile)
-    try FileDelete(etIconFile)
-if !DirExist(etIconDir)
-    try DirCreate(etIconDir)
-
+EtStep("引擎图标解码")
 etEngines := LauncherItemsFromEngines("图标样例")
 EtCheck(etEngines.Length = 2, "两个引擎各应出 1 项（默认引擎在前），实际 " etEngines.Length)
-etEngine := etEngines[1]                                ; 默认引擎 Bing（图标夹具就是它的 .ico）
+etEngine := etEngines[1]                                ; 默认引擎 Bing
 EtCheck(etEngine["name"] = "Bing", "第 1 项应是默认引擎 Bing，实际 [" etEngine["name"] "]")
-EtCheck(etEngine["path"] = etIconFile, "引擎项 path 应指向隔离目录里的 bing.ico，实际 [" etEngine["path"] "]")
+EtCheck(etEngine["id"] = "bing", "引擎项应带 id=bing（绘制层据此取内嵌 logo），实际 [" etEngine["id"] "]")
+EtCheck(!etEngine.Has("path"), "引擎项不该再带 path（图标已经内嵌，不再读文件）")
 
-; ① 缓存文件不存在：必须返回 0（绘制层退回品牌色块 + 首字母），且不许抛错
-EtCheck(LauncherIconBitmap(etEngine, 50) = 0, "favicon 缺失时应返回 0（降级）")
-; ② 放进缓存文件 + 释放负缓存 → 必须取到非 0 位图（这正是下载完成回调做的那一步）
-;   ⚠️ 别拿 FileCopy 的返回值当判据：AHK v2 的 FileCopy **没有返回值**（实测返回空串，
-;      永远为假），照 `if !FileCopy(...)` 写会把「复制成功」判成失败。判据只能是目标文件存在。
-etCopyErr := ""
-try FileCopy(etIconSrc, etIconFile, 1)
-catch as etErr3
-    etCopyErr := etErr3.Message
-if (etCopyErr = "" && !FileExist(etIconFile))
-    etCopyErr := "复制后目标文件不存在：" etIconFile
-EtCheck(etCopyErr = "", "复制 .ico 夹具到缓存目录应成功，实际 [" etCopyErr "]")
-LauncherIconCacheRelease()
-etIconBmp := LauncherIconBitmap(etEngine, 50)
-EtCheck(etIconBmp != 0, "缓存文件到位且释放负缓存后应取到图标位图（否则引擎永远只剩色块）")
-if etIconBmp {
-    etIconW := 0
-    etIconH := 0
-    Gdip_GetImageDimensions(etIconBmp, &etIconW, &etIconH)
-    EtCheck(etIconW = 50 && etIconH = 50, "图标位图应正好 50×50，实际 " etIconW "×" etIconH)
-    EtCheck(LauncherIconBitmap(etEngine, 50) = etIconBmp, "同尺寸第二次应命中缓存（不重复提取）")
+EtLogoBmp := LauncherEngineIconBitmap("bing", 50)
+EtCheck(EtLogoBmp != 0, "Bing 的内嵌 logo 应能解出 50px 位图（解不出就只剩色块）")
+if EtLogoBmp {
+    etLogoW := 0
+    etLogoH := 0
+    Gdip_GetImageDimensions(EtLogoBmp, &etLogoW, &etLogoH)
+    EtCheck(etLogoW = 50 && etLogoH = 50, "logo 位图应正好 50×50，实际 " etLogoW "×" etLogoH)
+    EtCheck(LauncherEngineIconBitmap("bing", 50) = EtLogoBmp, "同尺寸第二次应命中缓存（同一个位图指针）")
 }
-; 带上图标重绘一帧：整条绘制链路（含引擎走真图标）不许崩
+EtCheck(LauncherEngineIconBitmap("google", 50) != 0, "Google 的内嵌 logo 应能解出 50px 位图")
+EtCheck(LauncherEngineIconBitmap("nope", 50) = 0, "不认识的 id 应返回 0（绘制层退回品牌色块）")
+; 整批释放后必须能重新解出来（窗口关一次再开的那条路径）
+LauncherIconCacheRelease()
+EtCheck(LauncherEngineIconBitmap("bing", 50) != 0, "释放缓存后应能重新解出 logo 位图")
+; 带 logo 重绘一帧：整条绘制链路不许崩
 LauncherRefresh()
 Sleep 120
 EtCheck(IsObject(LauncherGui) && WinExist("ahk_id " LauncherGui.Hwnd), "带引擎图标重绘后窗口仍在")
+
 EtCheck(LauncherCanvasHbm != 0, "带引擎图标重绘后画布应真的输出过一帧")
-; ③ 删掉缓存文件 + 释放 → 必须回到 0（且不崩）
-if FileExist(etIconFile)
-    try FileDelete(etIconFile)
-LauncherIconCacheRelease()
-EtCheck(LauncherIconBitmap(etEngine, 50) = 0, "删掉缓存文件并释放缓存后应回到 0（降级为色块）")
-LauncherRefresh()
-Sleep 120
-EtCheck(IsObject(LauncherGui) && WinExist("ahk_id " LauncherGui.Hwnd), "图标降级后重绘窗口仍在（不崩）")
 
 ; ==================================================================
 ; d) 回归面：首页「常用」无引擎 / B 分支 / A 分支 / 文件模式
@@ -378,12 +352,6 @@ catch as etErr4
 EtCheck(etCaught = "", "关窗不应抛异常，实际 [" etCaught "]")
 
 ; 清理隔离产物：逐个删具体文件（禁止通配批量删）
-if FileExist(etIconFile)
-    try FileDelete(etIconFile)
-if FileExist(LAUNCHER_WEBICON_DIR "\.done")
-    try FileDelete(LAUNCHER_WEBICON_DIR "\.done")
-if DirExist(LAUNCHER_WEBICON_DIR)
-    try DirDelete(LAUNCHER_WEBICON_DIR)
 if FileExist(LAUNCHER_USAGE_FILE)
     try FileDelete(LAUNCHER_USAGE_FILE)
 if FileExist(LAUNCHER_PREFS_FILE)

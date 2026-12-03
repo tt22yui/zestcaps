@@ -37,8 +37,6 @@ DEBUG_LOG_ENABLED := false                 ; 屏蔽日志写入，避免污染�
 ; 测试隔离：不扫盘、不写缓存、不联网（Launcher.ahk 的顶层 SetTimer 会在 5s 后调到这里）
 LauncherUwpAutoRefresh := false
 LauncherIndexAutoRefresh := false
-LauncherWebIconAutoRefresh := false          ; 引擎图标：单测绝不联网、绝不拉 PowerShell
-LAUNCHER_WEBICON_DIR := A_Temp "\_tmp_launcher_icons_unit"   ; 也不许碰用户真实的 Data\launcher_icons
 
 ; 测试用的 usage 文件：指到临时目录，绝不碰用户真实的 Data\launcher_usage.ini
 LAUNCHER_USAGE_FILE := A_Temp "\_tmp_launcher_usage_unit.ini"
@@ -919,17 +917,15 @@ class LauncherUnitTest {
         Yunit.Assert(LauncherItemType(0) = "", "空项应返回空串")
     }
 
-    ; ---- 引擎项字段契约：kind 保持 web、type 是 engine、path 指向 favicon 缓存 ----
+    ; ---- 引擎项字段契约：kind 保持 web、type 是 engine、id 指向内嵌官方 logo ----
     ;   两个引擎**各出一项**（并排显示，用户拍板的方案 3），且顺序 = 「默认引擎排最左」：
     ;   第一项恒为 LauncherEngineActive()，其余按引擎表顺序 —— Alt+1/2 的序号就是从这里来的。
     test_引擎项字段() {
-        global LauncherActiveEngineId, LAUNCHER_WEBICON_DIR, LAUNCHER_PREFS_FILE
+        global LauncherActiveEngineId, LAUNCHER_PREFS_FILE
         savedEngine := LauncherActiveEngineId
-        savedDir := LAUNCHER_WEBICON_DIR
         savedPrefs := LAUNCHER_PREFS_FILE
         tempPrefs := A_Temp "\_tmp_launcher_prefs_engine_unit.ini"
         try {
-            LAUNCHER_WEBICON_DIR := A_Temp "\_tmp_launcher_icons_unit"
             LAUNCHER_PREFS_FILE := tempPrefs
             if FileExist(tempPrefs)
                 FileDelete tempPrefs
@@ -944,10 +940,10 @@ class LauncherUnitTest {
             engItem := engines[1]
             Yunit.Assert(engItem["kind"] = "web", "引擎项 kind 应保持 web（启动/提权/常用口径不变），实际 [" engItem["kind"] "]")
             Yunit.Assert(engItem["type"] = "engine", "引擎项 type 应为 engine，实际 [" engItem["type"] "]")
-            Yunit.Assert(engItem["path"] = LAUNCHER_WEBICON_DIR "\bing.ico"
-                , "path 应指向 favicon 缓存，实际 [" engItem["path"] "]")
-            Yunit.Assert(engines[2]["path"] = LAUNCHER_WEBICON_DIR "\google.ico"
-                , "第二项的 path 应指向 google.ico，实际 [" engines[2]["path"] "]")
+            ; 图标不走文件：引擎项只带 id，绘制层用它取内嵌官方 logo（EngineIcons.ahk）
+            Yunit.Assert(engItem["id"] = "bing", "第一项 id 应为 bing，实际 [" engItem["id"] "]")
+            Yunit.Assert(engines[2]["id"] = "google", "第二项 id 应为 google，实际 [" engines[2]["id"] "]")
+            Yunit.Assert(!engItem.Has("path"), "引擎项不该再带 path（图标已内嵌，不读文件）")
             ; 键帽字段已退休：UI 上不再画 Alt+N 键帽（两个磁贴都在眼前，Alt+N 对应第 N 格）
             Yunit.Assert(engItem["alt"] = "", "引擎项不该再带键帽（alt 应为空），实际 [" engItem["alt"] "]")
             Yunit.Assert(engines[2]["alt"] = "", "第二项也不该带键帽，实际 [" engines[2]["alt"] "]")
@@ -957,9 +953,14 @@ class LauncherUnitTest {
                 , "第一项 url 应指向 Bing 搜索接口，实际 " engItem["url"])
             Yunit.Assert(InStr(engines[2]["url"], "google.com/search?q=") > 0
                 , "第二项 url 应指向 Google 搜索接口，实际 " engines[2]["url"])
-            ; 缓存文件不存在时必须降级（0），不能抛错，也不能因为「kind=web」就走 UWP / 解析分支
+            ; 通用图标管线对引擎项没有意义（没有 path），必须安全地返回 0；
+            ; 真正的引擎图标走 LauncherEngineIconBitmap，两个 id 都要能解出位图
             Yunit.Assert(LauncherIconBitmap(engItem, 40) = 0
-                , "favicon 还没下载时应返回 0（绘制层退回品牌色块 + 首字母）")
+                , "引擎项没有 path，通用图标管线应返回 0（不抛错）")
+            Yunit.Assert(LauncherEngineIconBitmap("bing", 40) != 0, "Bing 的内嵌 logo 应能解出位图")
+            Yunit.Assert(LauncherEngineIconBitmap("google", 40) != 0, "Google 的内嵌 logo 应能解出位图")
+            Yunit.Assert(LauncherEngineIconBitmap("nope", 40) = 0
+                , "不认识的引擎 id 应返回 0（绘制层退回色块）")
 
             ; ② 换默认引擎 → 顺序跟着换：Google 排第一（Alt+1 就打中它）
             LauncherWebEngineSave("google", tempPrefs)
@@ -981,7 +982,6 @@ class LauncherUnitTest {
         } finally {
             ; 复位：会话缓存 + 隔离的偏好文件都不留给后面的用例
             LauncherActiveEngineId := savedEngine
-            LAUNCHER_WEBICON_DIR := savedDir
             LAUNCHER_PREFS_FILE := savedPrefs
             if FileExist(tempPrefs)
                 try FileDelete tempPrefs

@@ -290,6 +290,21 @@ LauncherDrawGlobe(g, x, y, size, argb, scale) {
     Gdip_DeletePen(pen)
 }
 
+; ------------------------------------------------------------------
+; 引擎品牌图标：内嵌官方 logo（数据与解码见 EngineIcons.ahk）
+;   以前这里是手工拟合的矢量形状 —— 大体能对上，但 Bing 的渐变、Google 的弧线粗细
+;   总有出入；现在直接内嵌官方 SVG 渲染出的 PNG，磁贴上与官网图标一致。
+;   返回 false = 不认识的 id / 解码失败，调用方退回「品牌色块 + 首字母」。
+; ------------------------------------------------------------------
+LauncherDrawEngineLogo(g, id, x, y, size) {
+    px := Round(size)
+    bmp := LauncherEngineIconBitmap(id, px)
+    if !bmp
+        return false
+    Gdip_DrawImage(g, bmp, Round(x), Round(y), px, px)
+    return true
+}
+
 ; 行内/单元图标：优先真图标（按目标像素尺寸取图 + 高质量下采样，见 Launcher.ahk 的
 ; LauncherIconBitmap），取不到才退回「色块 + 首字」。
 ; ⚠️ x / y / px 全部是**物理像素**：取图与落位同一口径，源图与目标尺寸一一对应；
@@ -298,6 +313,10 @@ LauncherDrawGlobe(g, x, y, size, argb, scale) {
 ; 落位取整：整数坐标才是 1:1 贴图，小数偏移会让 GDI+ 又插一次值（等于白缩放）。
 LauncherDrawRowIcon(g, item, px, x, y, argbBg, argbFg, placeholder, scale, radius := 0, fontRole := "cellsub", chars := 1) {
     px := Round(px)
+    ; 引擎磁贴走内置矢量品牌图标（不读文件、不联网）；不认识的 id 才往下走通用路径
+    if (px > 0 && LauncherItemType(item) = "engine"
+        && LauncherDrawEngineLogo(g, LauncherItemProp(item, "id"), x, y, px))
+        return
     if (px > 0) {
         bmp := LauncherIconBitmap(item, px)
         if bmp {

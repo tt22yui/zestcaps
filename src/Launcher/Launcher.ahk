@@ -11,8 +11,9 @@
 ;   引擎（Bing / Google）**两个磁贴并排显示**，点哪个就用哪个搜：默认引擎排最左，其余按引擎表
 ;   顺序；`Alt+1 / Alt+2` 的下标 = 屏幕上从左到右的第 N 格（见 LauncherEnginesOrdered）。
 ;   引擎与 app 用**同一套磁贴**渲染（72 背板 + 40 图标 + 两行名称），区别只在数据的
-;   type 字段（app | engine | url | cmd，见 LauncherItemType）；图标取官网 favicon，
-;   由 WebIcon.ahk 后台缓存到 Data\launcher_icons\，取不到才退回「品牌色块 + 首字母」
+;   type 字段（app | engine | url | cmd，见 LauncherItemType）；引擎图标由绘制层
+;   **内置矢量绘制**（Bing b / Google G，见 Paint.ahk 的 LauncherDrawEngineLogo），
+;   不读文件也不联网，任何 DPI 下都是锐边
 ; 交互：热键开关；输入即过滤；←→↑↓ 二维导航；右键菜单（打开/用管理员打开/打开目录/打开目标）；
 ;       Esc / 失焦 / 空闲自动关闭
 ; 热键由 src\Hotkeys\Hotkeys.ahk 统一注册（默认 Alt+空格，设置窗口可改）
@@ -26,7 +27,7 @@
 ;     圆角 Win11 走 DWM、Win10 走区域裁剪
 ;   - DPI：本窗口单独走「线程级 PMv2 + Gui -DPIScale」，所有 Gui 坐标 / 尺寸都是物理像素
 ;     （见 LauncherPx / LauncherAnchorPoint 的注释；其它模块仍保持进程的 System aware 不变）
-; 依赖：Config.ahk、DebugLog.ahk、WebSearch.ahk（网址判定/引擎）、WebIcon.ahk（引擎图标缓存）、
+; 依赖：Config.ahk、DebugLog.ahk、WebSearch.ahk（网址判定/引擎）、
 ;       Pinyin(.ahk/Data)、Match.ahk、Index.ahk、Usage.ahk、
 ;       Common\Theme.ahk、Common\Monitor.ahk、Common\UiKit.ahk、Layout.ahk（几何）、Paint.ahk（绘制）
 ; ==================================================================
@@ -37,8 +38,8 @@
 #Include "..\Common\Anim.ahk"   ; 补间/缓动：开窗淡入（与剪贴板浮窗、截图工具栏同一来源）
 #Include "Layout.ahk"      ; 几何纯函数（绘制与命中测试共用）
 #Include "Paint.ahk"       ; Gdip 绘制层（可在离屏位图上跑）
+#Include "EngineIcons.ahk" ; 引擎磁贴的官方 logo（内嵌 PNG，无网络 / 无外部文件）
 #Include "WebSearch.ahk"   ; 网址判定 / 归一化 / UTF-8 编码 / 引擎表（纯函数）
-#Include "WebIcon.ahk"     ; 引擎图标后台缓存（走 PowerShell 拉官网 favicon；不放进纯函数模块）
 #Include "Pinyin.ahk"      ; 必须先于 PinyinData.ahk：数据文件用顶层调用往它里面追加音节
 #Include "PinyinData.ahk"
 #Include "Match.ahk"
@@ -1002,6 +1003,7 @@ LauncherIconCacheRelease() {
         if bmp
             try Gdip_DisposeImage(bmp)
     LauncherIconBitmaps := Map()
+    LauncherEngineIconRelease()      ; 引擎磁贴的内嵌 logo 位图一并释放（EngineIcons.ahk）
 }
 
 ; 取显示项/索引项的字段：显示项是 Map，索引项是对象字面量，两种都要认
@@ -1160,19 +1162,15 @@ LauncherEnginesOrdered() {
 ; 出**全部**引擎各一项：两个磁贴并排显示，点哪个就用哪个搜（默认引擎在最左）
 ;   引擎项 = kind 仍为 "web"（「不进常用」「不给提权/定位」「Run 走 url」全部保持原状）
 ;            + type 为 "engine"（绘制按 app 同款磁贴、右键第一项写「搜索」）
-;            + path 指向缓存 favicon（LauncherIconDesc 从 Map 里读 path，图标管线不用改）
+;            + id 给绘制层选内嵌 logo（LauncherDrawEngineLogo，见 EngineIcons.ahk）
 ;            + alt 留空：界面上不再有键帽，键帽语义改由「Alt+N 对应从左到右第 N 格」接管
 ;              （两家的磁贴都在眼前，把其中一家收进键帽只会让人少看见一个入口）
 LauncherItemsFromEngines(keyword) {
-    ; 顺带拉一次后台下载：不缺图标 / 本会话已试过时立刻返回，成本只有几次 FileExist
-    try LauncherWebIconEnsure()
-    catch as err
-        DebugLog("启动器: 检查引擎图标缓存失败 - " err.Message)
     items := []
     for e in LauncherEnginesOrdered() {
         item := LauncherDisplayItem(e["name"], "「" keyword "」· " e["host"], "web"
             , e["color"], e["short"], "", LauncherWebSearchUrl(e, keyword), keyword, "engine")
-        item["path"] := LauncherWebIconFile(e["id"])   ; 官网 favicon 的本地缓存路径（可能还没下载）
+        item["id"] := e["id"]          ; 绘制层据此取内嵌的官方 logo
         items.Push(item)
     }
     return items

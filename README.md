@@ -166,8 +166,8 @@ macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大�
   搜索结果的加权同样按次数算（每多一次 +3，上限 30），只在匹配档位相同时用来把常用的顶到前面。
   桌面快捷方式不置顶：桌面上常混着安装包与资料，全铺上来是噪音，它们通过「常用」自然浮现
 - **图标与深色**：每个应用带自身图标（图标取自快捷方式目标；取不到就画「首字色块」）；
-  **引擎磁贴用官网的 favicon**（首次用到时后台下载一次 Bing / Google 的 `favicon.ico`，缓存在
-  `Data\launcher_icons\`，之后离线可用；抓不到就退回「品牌色块 + 首字母」，所以 Bing / Google 的辨识色不会丢）；
+  **引擎磁贴用内嵌的官方 logo**（Bing / Google 的官方矢量素材在构建期渲染成 PNG 内嵌进脚本，
+  不联网、不依赖外部文件，任何 DPI 下都按目标像素重采样），解不出时才退回「品牌色块 + 首字母」；
   界面跟随系统深浅色，深色下窗口、网格、引擎磁贴统一上暗色；窗口圆角在 Win11 由 DWM 抗锯齿、
   Win10 用窗口区域裁剪（边缘有整像素阶梯，绘制层沿最外圈补了一道描边压住）
 - **底部状态行**：左侧显示选中项的来源徽章 + 路径（直达显示完整 URL、引擎显示「用 X 搜索：关键词」），
@@ -247,7 +247,7 @@ src\
 │   ├── Layout.ahk      分段几何（段→行→单元；绘制与点击命中共用，可单测）
 │   ├── Paint.ahk       Gdip 绘制层（磁贴网格 / 命令列表 / 直达卡片 / 状态栏）
 │   ├── WebSearch.ahk   网址判定与归一化 / UTF-8 百分号编码 / Bing 与 Google 引擎表（纯函数）
-│   ├── WebIcon.ahk     引擎图标缓存（后台拉官网 favicon → Data\launcher_icons，完成即刷界面）
+│   ├── EngineIcons.ahk 引擎磁贴的官方 logo（内嵌 base64 PNG，运行时解码，不联网）
 │   ├── Pinyin.ahk      拼音支持（汉字→音节查表、全拼/首字母派生；惰性建表，纯逻辑可单测）
 │   ├── PinyinData.ahk  拼音数据（GB2312 常用字 6763 个，按音节分组；由 scripts\gen-pinyin-data.ps1 生成）
 │   ├── Match.ahk       名称打分与取前 N（纯函数；文本档 + 拼音档 + 常用加权 / 常用排序）
@@ -312,7 +312,6 @@ src\
 build.bat                编译脚本（输出 output\zestcaps_v<版本>.exe）
 scripts\read-version.ps1 版本号解析（build.bat 与 CI 共用，避免解析规则漂移）
 scripts\list-start-apps.ps1 应用清单（Get-StartApps → 「名称<TAB>AppID」，启动器 UWP 缓存用）
-scripts\fetch-engine-icons.ps1 引擎图标下载（官网 favicon → Data\launcher_icons\<引擎id>.ico）
 scripts\gen-pinyin-data.ps1 生成拼音表（pinyin-data → src\Launcher\PinyinData.ahk，可重复跑）
 test\                    测试：Yunit 单测 / GUI 回归 / 加载冒烟 / 沙箱运行器（见「测试」一节）
 ```

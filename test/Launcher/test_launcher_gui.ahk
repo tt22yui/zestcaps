@@ -41,9 +41,6 @@ LAUNCHER_USAGE_FILE := A_Temp "\_tmp_launcher_usage_gui.ini"
 LAUNCHER_UWP_CACHE := A_Temp "\_tmp_launcher_uwp_gui.txt"
 LauncherUwpAutoRefresh := false
 LauncherIndexAutoRefresh := false
-; 引擎图标：目录指到临时目录 + 关掉自动下载 —— 测试既不许联网，也不许碰用户真实 Data\launcher_icons
-LAUNCHER_WEBICON_DIR := A_Temp "\_tmp_launcher_icons_gui"
-LauncherWebIconAutoRefresh := false
 if FileExist(LAUNCHER_USAGE_FILE)
     try FileDelete(LAUNCHER_USAGE_FILE)
 LAUNCHER_PREFS_FILE := A_Temp "\_tmp_launcher_prefs_gui.ini"   ; 引擎偏好也隔离，别改用户真实选择
@@ -360,11 +357,14 @@ Check(InStr(lgFirstEngine["url"], "bing.com/search?q=") > 0, "第一格的 Bing 
 Check(InStr(lgLastItem["url"], "google.com/search?q=") > 0, "第二格的 Google URL 应指向搜索接口")
 Check(InStr(lgLastItem["url"], "%E8%AE%B0%E4%BA%8B") > 0
     , "关键词应按 UTF-8 编码进 URL，实际 " lgLastItem["url"])
-; 图标管线从 Map 的 path 取图（LauncherIconDesc）：必须指向隔离目录，绝不许落到用户真实 Data
-Check(lgFirstEngine["path"] = LAUNCHER_WEBICON_DIR "\bing.ico"
-    , "第一格引擎 path 应指向隔离目录的 bing.ico，实际 [" lgFirstEngine["path"] "]")
-Check(lgLastItem["path"] = LAUNCHER_WEBICON_DIR "\google.ico"
-    , "第二格引擎 path 应指向隔离目录的 google.ico，实际 [" lgLastItem["path"] "]")
+; 引擎磁贴图标：走内嵌官方 logo（EngineIcons.ahk），既不读文件也不联网。
+;   钉两件事：① 引擎项带 id（绘制层据此选图）；② 两个 id 都能解出位图 —— 解不出就只会剩色块。
+Check(lgFirstEngine["id"] = "bing", "第一格引擎项应带 id=bing，实际 [" lgFirstEngine["id"] "]")
+Check(lgLastItem["id"] = "google", "第二格引擎项应带 id=google，实际 [" lgLastItem["id"] "]")
+Check(LauncherEngineIconBitmap("bing", 40) != 0, "Bing 的内嵌 logo 应能解出 40px 位图")
+Check(LauncherEngineIconBitmap("google", 40) != 0, "Google 的内嵌 logo 应能解出 40px 位图")
+Check(LauncherEngineIconBitmap("bing", 40) = LauncherEngineIconBitmap("bing", 40)
+    , "同尺寸第二次应命中缓存（同一个位图指针）")
 Check(LauncherItemType(Map("name", "x", "kind", "web")) = "engine", "未显式给 type 时 web 应派生为 engine")
 Check(LauncherItemType(Map("name", "x", "kind", "cmd")) = "cmd", "cmd kind 应派生为 cmd")
 Check(LauncherItemType(Map("name", "x", "kind", "url")) = "url", "url kind 应派生为 url")
