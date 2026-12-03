@@ -1,6 +1,6 @@
 ---
 name: "release"
-description: "Executes a software release prep workflow: update the changelog, bump the patch version by one, sync the version shown in the READMEs, run the local unit + GUI regression suites, commit to git, and create a local v* tag, without pushing by default. Invoke when the user asks to release, tag a version, bump a version number, or update the release log."
+description: "Executes a software release prep workflow: update the changelog, bump the patch version by one, sync the version shown in the READMEs, commit to git, and create a local v* tag, without pushing by default. Does not run test suites (that is the developer's call, outside the release flow). Invoke when the user asks to release, tag a version, bump a version number, or update the release log."
 ---
 
 # Release 发布技能
@@ -58,33 +58,7 @@ description: "Executes a software release prep workflow: update the changelog, b
 - **同步版本定义文件**：把版本号改为新版本，保证构建读取到新版本（产物命名、启动日志等自动跟随）。
 - **同步文档中的版本标识**：README 顶部的版本横幅（`README.md` 与 `README.en.md` 的 `> vX.Y.Z —`）一并改为新版本；顺带核对「文件结构」树与 `src/` 实际文件是否一致，新增模块补进去。这类手工维护的版本号最容易漂移（本项目曾落后 6 个版本），CI 会以 `::warning::` 提示兜底。
 
-### 4. 发布前回归（硬性，未通过不得建 tag）
-
-**默认在 Windows Sandbox 里跑**（覆盖层/全局热键/托盘类 GUI 用例会抢鼠标、弹窗口、改写真实 `config.ini`，
-不应占用户的桌面；这也是 `debug-workflow.md` 的既定要求）：
-
-```powershell
-# 开发期常驻：首次起沙箱并跑一轮，之后每轮只付代码同步的几秒，收尾务必 -Stop
-powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1 -KeepOpen
-powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1 -Stop
-```
-
-- 跑的是**两套**：GUI 回归 + 单元测试；两个退出码都要看（`GUI_EXIT` / `UNIT_EXIT`），任一非 0 即中止。
-- 结果落在 `%TEMP%\zestcaps_sandbox\runs\<时间戳>\`：`RESULT.txt`（含 `SRC_HASH_MATCH`）、
-  `gui_tests.log`、`unit_tests.log`、`tmpfiles\`（逐条 PASS/FAIL）、`junit\`。
-- **先看 `SRC_HASH_MATCH`**：为 `no` 说明 guest 跑的不是当前工作区（同步期间改过文件），结果作废重跑，
-  绝不能在哈希不一致的情况下出绿。
-- 没启用 Windows 沙盒时退回**一次性模式**（去掉 `-KeepOpen`，脚本跑完自动关窗）；
-  或直接在宿主桌面跑 `AutoHotkey64.exe test\run_gui_tests.ahk` + `test\run_all_tests.ahk`，
-  但这是下策——会打断用户、污染其配置。
-- CI 只负责打包发布、**不跑任何测试**，所以**本地这一步就是唯一的门禁**，失败即中止。
-- 聚合器只回显 `>>> FAIL: <用例>`，逐条断言在 `tmpfiles\_tmp_<用例>.txt`；必要时单跑该用例定位。
-- **长期存在的红不能"习惯性放行"**：若某个用例在多个版本上持续失败，要么本轮修掉，要么把结论写清楚
-  并让用户拍板，不得自行当作已知失败跳过（发布门禁不接受"默认红"）。
-- 回归过程中若改动了用户可感知的行为，回到第 2 步补记发布日志。
-- 向用户汇报时给出两个套件的实际通过数/失败数（如「GUI 19/20、单测 15/15，失败项 X」），不要只说「跑过了」。
-
-### 5. git 提交（本地）
+### 4. git 提交（本地）
 
 - 暂存本次改动（发布日志 + 版本号变更等相关文件）。
 - 提交前必须先执行 `bash scripts/check-privacy.sh`，拿到 `OK`（exit 0）才允许 `git commit`；命中即中止并按 `.trae/skills/privacy-guard/SKILL.md` 处理。
@@ -94,7 +68,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sa
   git commit -m "chore(release): 发布 v<新版本>"
   ```
 
-### 6. 建本地 tag（不 push）
+### 5. 建本地 tag（不 push）
 
 - 在本地创建 tag，**不得 push**：
 
@@ -106,7 +80,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sa
 
 ## 硬性约束
 
-- **建 tag 前必须完成第 4 步回归**：CI 不跑任何测试，跳过即等于完全放弃这道门禁。
+- **测试不在发布流程内**：是否跑回归由开发者自行决定（要跑就按 `debug-workflow.md` 走 Windows Sandbox），
+  发布技能只做日志、版本号、提交、tag 四件事；不得因为「没跑测试」而拒绝发布，也不得自行把沙箱跑起来占桌面。
 - **README 版本横幅须与 `APP_VERSION` 一致**（CI 只提示、不拦）：发布时一并更新，不允许只改代码不改文档。
 - **不自动 `git push`**：除非用户在当前对话里明确要求推送，否则只提交、建本地 tag。
 - **「提交」不等于「推送」**：用户说「提交 / commit / 提交吧」只表示本地 `git commit`，不得据此推断为推送授权；只有明确出现「推送 / push / 推到远程 / 发到远程」等表述，才执行 `git push`。

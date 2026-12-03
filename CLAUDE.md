@@ -17,7 +17,7 @@
 
 - **GUI / 窗口 / 热键 / 截图类验证走 Windows Sandbox**（`test\sandbox\run_tests_in_sandbox.ps1`；常驻用 `-KeepOpen`，收尾 `-Stop`），不在用户桌面注入键鼠、不杀用户进程。
 - **不自动 `git push`**；「提交」只等于本地 `git commit`。
-- **发布类任务加载 [release 技能](.trae/skills/release/SKILL.md)** 并按步骤执行，沙箱回归不过不得建 tag。
+- **发布类任务加载 [release 技能](.trae/skills/release/SKILL.md)** 并按步骤执行；发布流程**不跑测试**，回归测试的时机由人决定。
 
 ## 按需打开
 
