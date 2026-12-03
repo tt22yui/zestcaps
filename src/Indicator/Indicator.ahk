@@ -21,6 +21,7 @@ CoordMode "Mouse", "Screen"
 ; +E0x20(WS_EX_TRANSPARENT) 鼠标穿透  +E0x08000000(WS_EX_NOACTIVATE) 不抢焦点
 ; 加载期窗口调用可能失败：整体兜底为「停用指示器」而非中断启动（否则 OnError 吞异常后
 ; Main.ahk 后续的热键/托盘初始化被跳过，界面却毫无提示）
+global IndicatorGuiOk := false   ; 指示器窗口是否建成功（设置页开启时据此判断能否启用）
 try {
     IndGUI := Gui("+AlwaysOnTop -Caption +ToolWindow +E0x20 +E0x08000000 +Border")
     IndGUI.SetFont(IND_FONT_SIZE " " IND_FONT_WEIGHT, IND_FONT_NAME)
@@ -28,6 +29,7 @@ try {
     IndText := IndGUI.Add("Text", "cWhite x0 y0 w" IND_WIDTH " h" IND_HEIGHT " Center 0x200", IND_TEXT_CN)
     IndGUI.Show("w" IND_WIDTH " h" IND_HEIGHT " NoActivate")
     IndGUI.Hide()
+    IndicatorGuiOk := true
 } catch as indErr {
     IndicatorEnabled := false
     DebugLog("指示器: GUI 初始化失败，已停用指示器 - " indErr.Message)
@@ -65,10 +67,27 @@ IndicatorSetTimePeriod(on) {
     }
 }
 
-if IndicatorEnabled {
-    SetTimer _UpdateIndicator, IND_UPDATE_INTERVAL
-    _UpdateIndicator()
+; 运行期启停（设置页即时生效用）：开 = 启动跟随定时器；关 = 停表并立即隐藏
+; 返回空串 = 成功；非空 = 无法启用（GUI 初始化失败时才会发生）
+IndicatorSetEnabled(on) {
+    global IndicatorEnabled, IndicatorGuiOk, IND_UPDATE_INTERVAL
+    if on {
+        if !IndicatorGuiOk
+            return "输入状态指示器初始化失败，无法启用"
+        IndicatorEnabled := true
+        SetTimer _UpdateIndicator, IND_UPDATE_INTERVAL
+        _UpdateIndicator()
+        return ""
+    }
+    IndicatorEnabled := false
+    SetTimer _UpdateIndicator, 0
+    _IndicatorHideNow()
+    IndicatorSetTimePeriod(false)
+    return ""
 }
+
+if IndicatorEnabled
+    IndicatorSetEnabled(true)
 
 ; 设置「抓帧期抑制」：滚动截图等抓屏场景调用，成对 on(true)/off(false)，可多阶段重叠。
 ; 抑制期间强制隐藏指示器并阻止显示，计数归零后按当前光标/状态重新判定；

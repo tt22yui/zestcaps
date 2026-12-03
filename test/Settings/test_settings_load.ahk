@@ -12,9 +12,9 @@ try FileDelete(testFile)
 
 failed := false
 
-; 验证关键函数均已定义（OpenSettings / SaveSettings / CloseSettings）
+; 验证关键函数均已定义（OpenSettings / SettingsApplyItem / SettingsRestoreDefaults / CloseSettings）
 try {
-    ok := IsSet(OpenSettings) && IsSet(SaveSettings) && IsSet(CloseSettings)
+    ok := IsSet(OpenSettings) && IsSet(SettingsApplyItem) && IsSet(SettingsRestoreDefaults) && IsSet(CloseSettings)
     FileAppend (ok ? "OK: Settings 模块加载成功，函数齐全`n" : "FAIL: 函数缺失`n"), testFile
     if !ok
         failed := true

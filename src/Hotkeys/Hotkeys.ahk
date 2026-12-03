@@ -1,7 +1,7 @@
 ; ==================================================================
 ; 快捷键配置模块 —— 除 CapsLock 固定热键外，其余热键均可自定义
 ; 配置存 config.ini 的 [Hotkeys] 段（AHK 原生热键串，如 ^v / F1 / ^+f）
-; 设置窗口「快捷键」页点击键位直接录制（见 Settings\HotkeyBox.ahk）→ 存原生串 → 写回 ini → 重启生效
+; 设置窗口点击键位直接录制（见 Settings\HotkeyBox.ahk）→ 存原生串 → 写回 ini → **立即重注册**（无需重启）
 ; 界面上显示的是可读写法（Ctrl + Shift + V），由本文件的 HotkeyLabel 转换，落盘格式不变
 ; 当前可配置热键：
 ;   ClipListKey    —— 剪贴板列表（默认 ^+v = Ctrl+Shift+V）
@@ -40,39 +40,99 @@ if !IsValidHotkey(LauncherKey)
     LauncherKey := LAUNCHER_KEY_DEFAULT
 
 ; ==================================================================
-; 动态注册所有可配置热键（Main.ahk 底部调用；CapsLock 固定热键不在此）
-; Options 显式传 "On"：AHK v2 中若热键此前被禁用（Off），仅替换回调会保持禁用，
-; 传 ON 才能保证注册后处于启用状态（官方文档：include the word ON in Options）
+; 当前已注册的可配置热键（name → AHK 原生串；"" = 未注册）
+; 为什么必须自己记：AHK v2 没有「注销热键」的 API，只能 Hotkey(旧键, "Off") 释放；
+; 而对一个从未注册过的键执行 Off 会抛 "Nonexistent hotkey."（实测），
+; 不知道「自己注册过什么」就没法安全地切换。
+; 设置页即时生效、功能开关释放热键都经 HotkeyApply 走这一张表。
+; ==================================================================
+global HOTKEY_REGISTERED := Map("ClipList", "", "Screenshot", "", "Launcher", "")
+
+; 功能名 → 热键回调（热键名称参数必须能接收，用变参闭包包裹 0 参函数）
+HotkeyHandlerFor(name) {
+    if (name = "ClipList")
+        return (*) => ClipboardListToggle()
+    if (name = "Screenshot")
+        return (*) => SelectRegionToCapture()
+    return (*) => LauncherToggle()
+}
+
+; ==================================================================
+; 应用一个可配置热键（启动注册 / 设置页即时重注册 / 功能开关共用一个入口）
+;   name：ClipList / Screenshot / Launcher
+;   key ：要生效的 AHK 原生串
+;   enabled：false = 释放该键（不注册，恢复系统原生行为）
+; 返回：空串 = 成功；否则为可展示的错误文案（已回滚到旧键）
+; ==================================================================
+HotkeyApply(name, key, enabled) {
+    global HOTKEY_REGISTERED
+    cur := HOTKEY_REGISTERED.Has(name) ? HOTKEY_REGISTERED[name] : ""
+    if !enabled {
+        HotkeyRelease(name)
+        return ""
+    }
+    if (key = "")
+        return "快捷键为空"
+    ; 同一个键重复应用：可能此前被外部关过，补一次 On 保证处于启用态
+    if (cur = key) {
+        try Hotkey(key, HotkeyHandlerFor(name), "On")
+        catch as err
+            return "快捷键 " HotkeyLabel(key) " 注册失败（" err.Message "）"
+        return ""
+    }
+    if (cur != "")
+        HotkeyRelease(name)
+    try {
+        Hotkey(key, HotkeyHandlerFor(name), "On")
+        HOTKEY_REGISTERED[name] := key
+        return ""
+    } catch as err {
+        ; 新键被占用时把旧键装回去，避免「改一次失败 → 原来能用的键也没了」
+        if (cur != "") {
+            try {
+                Hotkey(cur, HotkeyHandlerFor(name), "On")
+                HOTKEY_REGISTERED[name] := cur
+            } catch as rollbackErr
+                DebugLog("快捷键回滚失败: " cur " → " rollbackErr.Message)
+        }
+        DebugLog("快捷键注册失败: " key " → " err.Message)
+        return "快捷键 " HotkeyLabel(key) " 注册失败，可能被其他程序占用"
+    }
+}
+
+; 释放某个功能的当前热键（不注册即恢复系统/应用原生行为）
+HotkeyRelease(name) {
+    global HOTKEY_REGISTERED
+    cur := HOTKEY_REGISTERED.Has(name) ? HOTKEY_REGISTERED[name] : ""
+    if (cur = "")
+        return
+    try Hotkey(cur, "Off")
+    catch as err
+        DebugLog("快捷键释放失败: " cur " → " err.Message)
+    HOTKEY_REGISTERED[name] := ""
+}
+
+; ==================================================================
+; 按配置注册所有可配置热键（启动时调用；CapsLock 固定热键不在此）
 ; 注册失败（如被系统/其他程序占用）仅记日志，不中断启动
 ; ==================================================================
 RegisterCustomHotkeys() {
-    global ClipboardListEnabled, ScreenshotEnabled, LauncherEnabled, LauncherKey
-    ; AHK v2 约定：Hotkey 回调必须能接收热键名参数，0 参数函数（如 ClipboardListToggle /
-    ; SelectRegionToCapture）需用变参闭包 `(*) => 函数()` 包裹，否则抛
-    ; "Invalid callback function" 导致注册静默失败
-    ; 剪贴板列表功能关闭时不注册热键：不注册即恢复系统/应用原生行为，
-    ; 注册着等于把该键吞掉（同截图功能关闭时的处理）
-    if ClipboardListEnabled {
-        try Hotkey(ClipListKey, (*) => ClipboardListToggle(), "On")
-        catch as clipErr
-            DebugLog("快捷键注册失败: " ClipListKey " → " clipErr.Message)
-    } else
+    global ClipListKey, ScreenshotKey, LauncherKey
+    global ClipboardListEnabled, ScreenshotEnabled, LauncherEnabled
+    err := HotkeyApply("ClipList", ClipListKey, ClipboardListEnabled)
+    if (err != "")
+        DebugLog("剪贴板列表: " err)
+    else if !ClipboardListEnabled
         DebugLog("剪贴板列表功能已关闭，跳过注册快捷键 " ClipListKey)
-    ; 截图功能关闭时不注册热键：SelectRegionToCapture 会直接 return（不透传），
-    ; 注册着等于把该键吞掉（F1 在游戏/帮助里按不动）；不注册即恢复系统/应用原生行为
-    if ScreenshotEnabled {
-        try Hotkey(ScreenshotKey, (*) => SelectRegionToCapture(), "On")
-        catch as err
-            DebugLog("快捷键注册失败: " ScreenshotKey " → " err.Message)
-    } else
+    err := HotkeyApply("Screenshot", ScreenshotKey, ScreenshotEnabled)
+    if (err != "")
+        DebugLog("区域截图: " err)
+    else if !ScreenshotEnabled
         DebugLog("截图功能已关闭，跳过注册快捷键 " ScreenshotKey)
-    ; 启动器由设置页「启用应用启动器」控制：关闭时不注册该键（不注册即恢复系统/应用原生行为，
-    ; 注册着等于把该键吞掉，与剪贴板/截图同策略）；被占用时只记日志、不中断启动
-    if LauncherEnabled {
-        try Hotkey(LauncherKey, (*) => LauncherToggle(), "On")
-        catch as launchErr
-            DebugLog("快捷键注册失败: " LauncherKey " → 应用启动器 - " launchErr.Message)
-    } else
+    err := HotkeyApply("Launcher", LauncherKey, LauncherEnabled)
+    if (err != "")
+        DebugLog("应用启动器: " err)
+    else if !LauncherEnabled
         DebugLog("启动器已关闭，跳过注册 " LauncherKey)
 }
 

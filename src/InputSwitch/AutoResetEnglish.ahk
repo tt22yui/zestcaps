@@ -12,12 +12,31 @@
 global AutoResetEnglishEnabled, IndicatorEnabled, AutoResetIdleSeconds, AUTO_RESET_POLL_MS
 global autoResetArmed := true   ; 是否处于「本段空闲尚未复位」的可复位 epoch
 
-; 指示器关闭时中/英状态检测不运行（IME_isChinese 不更新），故此时本功能不启用
-if (AutoResetEnglishEnabled && IndicatorEnabled) {
-    InstallKeybdHook   ; A_TimeIdleKeyboard 依赖键盘钩子，否则退化为「任意输入空闲」
-    SetTimer AutoResetEnglishTick, AUTO_RESET_POLL_MS
-    DebugLog("自动复位: 已启用，空闲阈值 " AutoResetIdleSeconds " 秒")
+; 运行期启停（设置页即时生效 / 指示器开关联动共用）
+; 开且指示器也开才真正挂定时器：指示器关闭时中/英状态检测不运行（IME_isChinese 不更新）
+AutoResetEnglishSetEnabled(on) {
+    global AutoResetEnglishEnabled, IndicatorEnabled, AUTO_RESET_POLL_MS, autoResetArmed
+    AutoResetEnglishEnabled := on
+    if (on && IndicatorEnabled) {
+        InstallKeybdHook   ; A_TimeIdleKeyboard 依赖键盘钩子，否则退化为「任意输入空闲」
+        autoResetArmed := true
+        SetTimer AutoResetEnglishTick, AUTO_RESET_POLL_MS
+        DebugLog("自动复位: 已启用，空闲阈值 " AutoResetIdleSeconds " 秒")
+        return
+    }
+    SetTimer AutoResetEnglishTick, 0
+    if on   ; 开关开着但因指示器关闭而未挂表时才值得记一条
+        DebugLog("自动复位: 指示器未启用，暂不挂空闲检测")
 }
+
+; 按当前两个开关重新同步定时器（指示器开关变化后调用，避免定时器空转）
+AutoResetEnglishSync() {
+    global AutoResetEnglishEnabled
+    AutoResetEnglishSetEnabled(AutoResetEnglishEnabled)
+}
+
+; 启动时按配置挂定时器（原顶层 if 的等价逻辑）
+AutoResetEnglishSetEnabled(AutoResetEnglishEnabled)
 
 ; 空闲检测周期回调：按 epoch 决定是否复位（同一段空闲只复位一次）
 AutoResetEnglishTick() {

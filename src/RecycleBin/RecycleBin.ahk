@@ -41,6 +41,32 @@ InitRecycleBinTimer() {
     ScheduleNextRecycle()
 }
 
+; ------------------------------------------------------------------
+; 运行期启停（设置页即时生效用）
+;   开启：只排下一次每日定时，**不做启动补清**——用户刚把开关打开，不应立刻删文件；
+;         漏跑补清仍归启动流程（InitRecycleBinTimer）管。
+;   关闭：两个定时器都停（补清的一次性定时器也要停，否则 2 秒后还会跑一轮）。
+; ------------------------------------------------------------------
+RecycleBinSetEnabled(on) {
+    global RecycleBinEnabled, RBTime
+    RecycleBinEnabled := on
+    SetTimer(RecycleBinFire, 0)
+    SetTimer(RecycleBinDispatchCatchUp, 0)
+    if on {
+        ScheduleNextRecycle()
+        DebugLog("回收站: 已启用，下次执行 " RBTime)
+    } else
+        DebugLog("回收站: 已停用")
+}
+
+; 执行时刻/保留天数变化后重排下一次定时（关闭状态下只停表，不排程）
+RecycleBinReschedule() {
+    global RecycleBinEnabled
+    SetTimer(RecycleBinFire, 0)
+    if RecycleBinEnabled
+        ScheduleNextRecycle()
+}
+
 ; ----- 启动补跑 -----
 ; 背景：每日定时只在脚本运行期间生效；关机 / 休眠 / 未启动会整段漏过执行时刻，
 ;   而一次性定时器不会自动补跑（漏过就等第二天），导致清理长期不执行。

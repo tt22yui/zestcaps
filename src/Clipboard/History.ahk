@@ -40,14 +40,48 @@ InitClipboardHistory() {
     ; 读回的记录可能多于当前上限（换过配置 / 置顶项不计入上限），此处统一裁剪一次
     ClipNormalize()
     OnClipboardChange(ClipOnClipboardChange)
-    OnExit ClipHistoryOnExit
+    ClipHistoryHookExit()
     DebugLog("剪贴板: 历史监听已启动，当前 " ClipItems.Length " 条，非置顶上限 " ClipListLimit)
+}
+
+; 退出落盘只注册一次：设置页来回开关会反复调用启用入口，重复 OnExit 会让同一函数挂多份
+global ClipHistoryExitHooked := false
+ClipHistoryHookExit() {
+    global ClipHistoryExitHooked
+    if ClipHistoryExitHooked
+        return
+    OnExit ClipHistoryOnExit
+    ClipHistoryExitHooked := true
 }
 
 ; 退出前强制落盘（先注销监听，避免退出流程中再被回调）
 ClipHistoryOnExit(*) {
     try OnClipboardChange(ClipOnClipboardChange, 0)
     ClipStoreFlush()
+}
+
+; ------------------------------------------------------------------
+; 运行期启停（设置页即时生效用）
+;   开：载入落盘历史 + 注册剪贴板监听（浮窗本身仍由热键打开）
+;   关：注销监听 + 立即落盘 + 关掉已打开的浮窗（不关会留下一个不再更新的旧列表）
+; ------------------------------------------------------------------
+ClipboardSetEnabled(on) {
+    global ClipboardListEnabled, ClipItems
+    if (on = ClipboardListEnabled)
+        return
+    ClipboardListEnabled := on
+    if on {
+        ClipStoreLoad(&ClipItems)
+        ClipNormalize()
+        OnClipboardChange(ClipOnClipboardChange)
+        ClipHistoryHookExit()
+        DebugLog("剪贴板: 历史监听已启用，当前 " ClipItems.Length " 条")
+        return
+    }
+    try OnClipboardChange(ClipOnClipboardChange, 0)
+    ClipStoreFlush()
+    try ClipListClose()
+    DebugLog("剪贴板: 历史监听已关闭")
 }
 
 ; ------------------------------------------------------------------

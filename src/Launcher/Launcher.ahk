@@ -143,6 +143,15 @@ LauncherToggle() {
         LauncherOpen()
 }
 
+; 运行期启停（设置页即时生效用）：关闭时把已经打开的浮窗一并收掉，
+; 否则用户关掉功能后窗口还留在屏幕上，看起来像没生效
+LauncherSetEnabled(on) {
+    global LauncherEnabled, LauncherGui
+    LauncherEnabled := on
+    if (!on && LauncherGui)
+        LauncherClose()
+}
+
 ; ------------------------------------------------------------------
 ; 打开 / 关闭
 ; ------------------------------------------------------------------

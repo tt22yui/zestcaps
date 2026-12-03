@@ -56,6 +56,16 @@ class SettingsUnitTest {
         Yunit.Assert(BuildClockTime("24", "00") = "24:00", "范围检查不在此函数（由 ValidateRecycleBin 负责）")
     }
 
+    test_时刻校验() {
+        ; 设置页改「执行时刻」与手改 ini 共用同一套范围判断（22:00 ~ 24:00 这类边界）
+        Yunit.Assert(ValidateClockTime("00:00") = "", "00:00 合法")
+        Yunit.Assert(ValidateClockTime("23:59") = "", "23:59 合法")
+        Yunit.Assert(ValidateClockTime("24:00") != "", "24:00 应被拦")
+        Yunit.Assert(ValidateClockTime("09:60") != "", "分钟超范围应被拦")
+        Yunit.Assert(ValidateClockTime("") != "", "空值应被拦")
+        Yunit.Assert(ValidateClockTime("abc") != "", "非数字应被拦")
+    }
+
     test_回收站参数校验() {
         Yunit.Assert(ValidateRecycleBin("30", "09:00") = "", "合法参数应通过")
         Yunit.Assert(ValidateRecycleBin("30", "23:59") = "", "边界值应通过")
@@ -77,6 +87,40 @@ class SettingsUnitTest {
         Yunit.Assert(SETTINGS_PAGE_NAMES.Length = 7, "导航应有 7 页，实际: " SETTINGS_PAGE_NAMES.Length)
         ; 不存在的页名回退第 1 页（不抛错）
         Yunit.Assert(SettingsPageIndexByName("不存在的页") = 1, "未知页名应回退第 1 页")
+    }
+
+    test_默认值表() {
+        ; 「恢复默认设置」依赖这张表；默认值写错会把用户的开关/快捷键重置到错误状态
+        d := SettingsDefaultValues()
+        Yunit.Assert(d["Indicator"] = 0, "指示器默认关闭（首次运行原则）")
+        Yunit.Assert(d["Clipboard"] = 0, "剪贴板历史默认关闭")
+        Yunit.Assert(d["Screenshot"] = 0, "截图默认关闭")
+        Yunit.Assert(d["Launcher"] = 1, "启动器是唯一默认开启的功能")
+        Yunit.Assert(d["ClipLimit"] = CLIP_LIMIT_DEFAULT, "保留条数应取 Config 默认值")
+        Yunit.Assert(d["AutoResetSeconds"] = AUTO_RESET_DEFAULT_SECONDS, "空闲时长应取 Config 默认档")
+        Yunit.Assert(d["RBKeepDays"] = RB_DEFAULT_KEEP_DAYS, "回收站保留天数应取 Config 默认值")
+        Yunit.Assert(d["ClipListKey"] = CLIP_LIST_KEY_DEFAULT, "剪贴板默认键")
+        Yunit.Assert(d["ScreenshotKey"] = SCREENSHOT_KEY_DEFAULT, "截图默认键")
+        Yunit.Assert(d["LauncherKey"] = LAUNCHER_KEY_DEFAULT, "启动器默认键")
+    }
+
+    test_快捷键冲突只比启用中的功能() {
+        ; 关闭的功能不注册热键，也不该拦住别的功能用同一个键
+        ; （历史坑：关掉启动器后把截图改成它的旧键会被误报冲突）
+        global ClipboardListEnabled, ScreenshotEnabled, LauncherEnabled
+        global ClipListKey, ScreenshotKey, LauncherKey
+        oldClipOn := ClipboardListEnabled, oldShotOn := ScreenshotEnabled, oldLaunchOn := LauncherEnabled
+        oldClipKey := ClipListKey, oldShotKey := ScreenshotKey, oldLaunchKey := LauncherKey
+        ClipboardListEnabled := true, ScreenshotEnabled := false, LauncherEnabled := false
+        ClipListKey := "^+v", ScreenshotKey := "F1", LauncherKey := "!Space"
+        Yunit.Assert(SettingsHotkeyConflict("Screenshot", "^+v") != "", "与启用中的剪贴板撞键应报冲突")
+        Yunit.Assert(SettingsHotkeyConflict("ClipList", "^+v") = "", "和自己是同一个键，不应报冲突")
+        Yunit.Assert(SettingsHotkeyConflict("Screenshot", "F1") = "", "剪贴板没占用 F1，不应报冲突")
+        ; 关闭剪贴板后，同一个键应放行
+        ClipboardListEnabled := false
+        Yunit.Assert(SettingsHotkeyConflict("Screenshot", "^+v") = "", "剪贴板关闭后不应再拿它的键判重")
+        ClipboardListEnabled := oldClipOn, ScreenshotEnabled := oldShotOn, LauncherEnabled := oldLaunchOn
+        ClipListKey := oldClipKey, ScreenshotKey := oldShotKey, LauncherKey := oldLaunchKey
     }
 
     test_整数配置读取() {

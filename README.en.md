@@ -197,7 +197,7 @@ src\
 │   └── Hotkeys.ahk     Configurable hotkeys (read/register/validate, stored in [Hotkeys])
 ├── Settings\
 │   ├── Settings.ahk    Settings window entry (includes the submodules below; restart/close helpers)
-│   ├── Window.ahk      Window skeleton (left nav + eight pages) and page builders
+│   ├── Window.ahk      Window skeleton (left nav + seven pages) and page builders
 │   ├── HotkeyBox.ahk   Hotkey recorder (click to record, Esc cancels, own hotkeys suspended while recording)
 │   ├── Save.ahk        Save + validation, time/seconds parsing
 │   └── Update.ahk      "Check for Updates / Download and update" button flow
@@ -263,14 +263,14 @@ test\                   Tests: Yunit unit tests / GUI regression / load smoke / 
 ## Configuration
 
 - `config.ini`: feature toggles and configurable hotkeys
-  - Initial feature toggle states, written back automatically when saving in the settings window (note the sections: `IndicatorEnabled` lives in `[Indicator]`, the rest in `[Features]`, while recycle bin and clipboard params have their own sections):
+  - Initial feature toggle states, written back immediately from the settings window (no save or restart) (note the sections: `IndicatorEnabled` lives in `[Indicator]`, the rest in `[Features]`, while recycle bin and clipboard params have their own sections):
     - `[Indicator]`: `IndicatorEnabled`
     - `[Features]`: `ClipboardListEnabled`, `ScreenshotEnabled`, `SplashEnabled`, `StartupEnabled`, `DesktopShortcutEnabled`, `RecycleBinEnabled`, `AutoResetEnglishEnabled`, `LauncherEnabled` (app launcher, **defaults to 1**; when off the hotkey is not registered)
     - `[LauncherApps]`: manual launcher entries, one `name=target` per line (target may be a program path, a full command line or a URL; lines starting with `;` / `#` are comments)
     - `[Clipboard]`: `Limit` (clipboard history item limit, 10–500, applies to regular history only), `KeepDays` (retention time, `0` = unlimited, cleans regular history only)
     - `[RecycleBin]`: `KeepDays` (retention days), `Time` (daily execution time `HH:mm`)
     - `[AutoReset]`: `IdleSeconds` (idle-reset seconds; only the 10/30/60-minute tiers 600/1800/3600 are accepted, and other values are normalized to the nearest tier)
-  - Configurable hotkeys (`[Hotkeys]` section: `ClipList`, `Screenshot`, `Launcher`, stored in AHK-native format such as `^v`, `F1`, `!Space`): click a key field on the feature's own page (Clipboard / Screenshot / Launcher) and press the combination to record it (Esc cancels, Backspace clears, reset to the default is one click away); effective after save & restart
+  - Configurable hotkeys (`[Hotkeys]` section: `ClipList`, `Screenshot`, `Launcher`, stored in AHK-native format such as `^v`, `F1`, `!Space`): click a key field on the feature's own page (Clipboard / Screenshot / Launcher) and press the combination to record it (Esc cancels, Backspace clears, reset to the default is one click away); effective immediately (no save or restart)
 - `src\Config\Config.ahk`: remaining hardcoded parameters
   - Menu text (`MENU_TITLE`, `MENU_SETTINGS`, `MENU_RESTART`, `MENU_EXIT`)
   - Indicator text/colors/size/offset/font (`IND_*`)
@@ -290,7 +290,7 @@ Restart the script after modifying.
 1. Install [AutoHotkey v2.0](https://www.autohotkey.com/) or later
 2. Clone or download this repository
 3. Double-click `Main.ahk` in the repository root to run
-4. Right-click the tray icon → "Settings...": use the left nav to switch between eight pages; each feature's toggle and its own hotkey share a page
+4. Right-click the tray icon → "Settings...": use the left nav to switch between seven pages; each feature's toggle and its own hotkey share a page
 
 ## Testing
 

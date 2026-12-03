@@ -206,7 +206,7 @@ macOS 式 CapsLock 输入法切换增强工具：短按切中英、长按切大�
 
 ```text
 Main.ahk              主入口：只有 #Include 与启动编排（热键/worker 分流在 src\App\）
-config.ini            功能开关与可配置快捷键（首次运行自动生成，设置窗口保存时写回）
+config.ini            功能开关与可配置快捷键（首次运行自动生成，设置窗口改动即时写回）
 src\
 ├── App\
 │   ├── Entry.ahk       后台 worker 分流（--recycle-clean，最先执行，命中即跑完退出）
@@ -259,9 +259,10 @@ src\
 │   └── Hotkeys.ahk     可配置快捷键（读取/注册/校验，存 [Hotkeys] 段）
 ├── Settings\
 │   ├── Settings.ahk    设置窗口入口（include 下列子模块；含重启/关闭小工具）
-│   ├── Window.ahk      窗口骨架（左侧导航 + 八个页面）与各页控件构建
+│   ├── Window.ahk      窗口骨架（左侧导航 + 七个页面）与各页控件构建
 │   ├── HotkeyBox.ahk   热键录制框（点击录制 / Esc 取消 / 录制期间挂起自身热键）
-│   ├── Save.ahk        保存配置、参数校验、时刻/秒数解析
+│   ├── Apply.ahk       即时应用（逐项写配置 + 切换运行时 + 恢复默认 + 输入防抖）
+│   ├── Save.ahk        参数校验、时刻解析（纯函数）
 │   └── Update.ahk      「检查更新 / 下载并更新」按钮交互
 ├── Updater\
 │   ├── Updater.ahk     GitHub 自动更新（仅编译版：检查/版本比对/更新流程）
@@ -325,7 +326,7 @@ test\                    测试：Yunit 单测 / GUI 回归 / 加载冒烟 / 沙
 ## 配置说明
 
 - `config.ini`：功能开关与可配置快捷键
-  - 功能开关初始状态，设置窗口保存时自动写回（注意分段：`IndicatorEnabled` 在 `[Indicator]` 段，其余开关在 `[Features]` 段，回收站与剪贴板参数各有独立段）：
+  - 功能开关初始状态，设置窗口改动即写回、无需重启（注意分段：`IndicatorEnabled` 在 `[Indicator]` 段，其余开关在 `[Features]` 段，回收站与剪贴板参数各有独立段）：
     - `[Indicator]` 段：`IndicatorEnabled`
     - `[Features]` 段：`ClipboardListEnabled`、`ScreenshotEnabled`、`SplashEnabled`、`StartupEnabled`、`DesktopShortcutEnabled`、`RecycleBinEnabled`、`AutoResetEnglishEnabled`、`LauncherEnabled`（应用启动器，**默认 1**，关闭后不注册热键）
     - `[LauncherApps]` 段：手写启动项，一行一个 `名称=目标`（目标可填程序路径、整条命令行或网址；`;` / `#` 开头的行视为注释）
@@ -333,7 +334,7 @@ test\                    测试：Yunit 单测 / GUI 回归 / 加载冒烟 / 沙
     - `[RecycleBin]` 段：`KeepDays`（保留天数）、`Time`（每日执行时刻 `HH:mm`）
     - `[AutoReset]` 段：`IdleSeconds`（空闲复位秒数，仅接受 10/30/60 分钟档位即 600/1800/3600，非档位取值归一到最接近的档位）
   - 可配置快捷键（`[Hotkeys]` 段：`ClipList`、`Screenshot`、`Launcher`，存 AHK 原生格式如 `^v`、`F1`、`!Space`）：
-    在对应功能页（剪贴板 / 截图 / 启动器）点击键位后按下组合键即可录制（Esc 取消、退格清除、可恢复默认），保存后重启生效
+    在对应功能页（剪贴板 / 截图 / 启动器）点击键位后按下组合键即可录制（Esc 取消、退格清除、可恢复默认），改动即时生效
 - `src\Config\Config.ahk`：其余参数硬编码
   - 菜单文字（`MENU_TITLE`、`MENU_SETTINGS`、`MENU_RESTART`、`MENU_EXIT`）
   - 指示器文字/颜色/尺寸/偏移/字体（`IND_*`）
@@ -346,14 +347,14 @@ test\                    测试：Yunit 单测 / GUI 回归 / 加载冒烟 / 沙
   - 滚动截图参数（`SCROLL_TICK_MS`、`SCROLL_IDLE_MS`、`SCROLL_TIMEOUT_MS`、`SCROLL_TIP_*` 等）
   - 文字识别参数（`OCR_ENGINE`、`OCR_MODULE_DIR`、`OCR_EXTERNAL_TIMEOUT_MS`、`OCR_EXTERNAL_MAX_SIDE_LEN`、`OCR_COMMON_MAX_DIM` 等）
 
-修改后需重启脚本生效。
+修改这些**硬编码参数**后需重启脚本生效；设置窗口里的开关与参数则是即时生效。
 
 ## 安装使用
 
 1. 安装 [AutoHotkey v2.0](https://www.autohotkey.com/) 或更高版本
 2. 克隆或下载本仓库
 3. 双击根目录的 `Main.ahk` 运行
-4. 托盘图标右键「设置...」：左侧导航切换八页，每个功能的开关与自己的快捷键在同一页
+4. 托盘图标右键「设置...」：左侧导航切换七页，每个功能的开关与自己的快捷键在同一页；改动即时生效，左下角可一键「恢复默认设置」
 
 ## 测试
 

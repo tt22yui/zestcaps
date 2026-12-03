@@ -107,6 +107,11 @@ OpenSettings()
 winHwnd := WinExist("设置 - " MENU_TITLE)
 Check(winHwnd != 0, "设置窗口已创建")
 
+; ---- 即时生效底栏：恢复默认设置 / 关闭；「保存并重启」必须消失 ----
+Check(IsObject(FindCtrlByText(winHwnd, "恢复默认设置")), "底栏存在「恢复默认设置」按钮")
+Check(IsObject(FindCtrlByText(winHwnd, "关闭")), "底栏存在「关闭」按钮")
+Check(!IsObject(FindCtrlByText(winHwnd, "保存并重启")), "不再有「保存并重启」按钮")
+
 ; ---- 左侧导航：存在且默认停在「通用」----
 navCtrl := ""
 for navHwnd in WinGetControlsHwnd("ahk_id " winHwnd) {

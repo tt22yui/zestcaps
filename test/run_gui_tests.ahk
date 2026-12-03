@@ -51,6 +51,7 @@ tests := [
     ; 设置窗口
     "Settings\test_settings_gui.ahk",
     "Settings\test_settings_recording.ahk",        ; 录制快捷键不触发已注册热键（含录完那一刻）
+    "Settings\test_settings_apply.ahk",            ; 即时生效：开关/数值/快捷键冲突（备份并还原 config.ini）
     ; 应用启动器浮窗（图标 / 主题底色 / 状态行 / Esc）
     "Launcher\test_launcher_gui.ahk",
     ; 启动器引擎磁贴（右键可达性 / 引擎图标降级与生效 / C 分支几何 / 回归面）
