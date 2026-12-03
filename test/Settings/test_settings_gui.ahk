@@ -27,6 +27,10 @@ DEBUG_LOG_ENABLED := false                 ; 屏蔽日志写入
 #Include "..\..\src\Clipboard\Clipboard.ahk"
 #Include "..\..\src\Screenshot\Screenshot.ahk"
 #Include "..\..\src\Lib\Gdip_All_v2.ahk"
+; 设置页「回收站」页要显示上次清理结果、并提供「立即清理」按钮 → 依赖 RecycleBin 模块
+; 加载前强制关闭开关：避免测试期间注册定时器 / 派发真实清理
+RecycleBinEnabled := false
+#Include "..\..\src\RecycleBin\RecycleBin.ahk"
 #Include "..\..\src\Settings\Settings.ahk"
 
 ; 看门狗：15 秒强制关闭窗口并退出（防止窗口残留/卡死打扰用户）
@@ -146,6 +150,23 @@ if IsObject(launcherToggleCtrl) {
     Check(launcherToggleCtrl.Type = "CheckBox", "「启用应用启动器」应为复选框（实际 " launcherToggleCtrl.Type "）")
     Check(launcherToggleCtrl.Value = LauncherEnabled
         , "「启用应用启动器」应回显当前配置 [" (LauncherEnabled ? 1 : 0) "]，实际 [" launcherToggleCtrl.Value "]")
+}
+
+; ---- 回收站页：结果区（下次执行 / 上次清理 / 立即清理）仍在，且不压到底部按钮 ----
+Check(IsObject(FindCtrlByText(winHwnd, "立即清理")), "回收站页存在「立即清理」按钮")
+if IsObject(SETTINGS_CTRLS) {
+    rbc := SETTINGS_CTRLS
+    Check(IsObject(rbc.rbNext) && InStr(rbc.rbNext.Value, "下次执行：") = 1
+        , "回收站页显示「下次执行」文案（实际 [" (IsObject(rbc.rbNext) ? rbc.rbNext.Value : "") "]）")
+    Check(IsObject(rbc.rbStatus) && InStr(rbc.rbStatus.Value, "上次清理") = 1
+        , "回收站页显示「上次清理」状态（实际 [" (IsObject(rbc.rbStatus) ? rbc.rbStatus.Value : "") "]）")
+    ; 源码模式点「立即清理」会退化为进程内清理卡住界面，故只在编译版可点
+    Check(rbc.btnRecycleNow.Enabled = A_IsCompiled, "「立即清理」可用性应跟随编译状态")
+    ; 结果区在 y190 之下，底部按钮从 y264 起：两者不能重叠
+    rbc.rbStatus.GetPos(&sx, &sy, &sw, &sh)
+    Check(sy + sh <= 264, "结果区底部 " (sy + sh) " 不应越过底部按钮 y=264")
+    rbc.btnRecycleNow.GetPos(&bx, &by, &bw, &bh)
+    Check(by + bh <= 264, "「立即清理」底部 " (by + bh) " 不应越过底部按钮 y=264")
 }
 
 ; ---- 快捷键：跟着功能页走，录制框显示可读写法，不再是原始 AHK 串 ----

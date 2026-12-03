@@ -322,6 +322,31 @@ _SettingsBuildRecycleBin(gui, c) {
     c.uddTimeMin.Value  := Integer(SubStr(RBTime, 4, 2))
     c.editTimeHour.Text := Format("{:02}", c.uddTimeHour.Value)
     c.editTimeMin.Text  := Format("{:02}", c.uddTimeMin.Value)
+
+    ; ---- 结果区：下次执行时刻 + 上次清理结果 + 立即清理 ----
+    ; 「立即清理」走后台 worker，参数一律读已保存的 config.ini（不读本页未保存的输入框）；
+    ; 源码模式下 worker 退化为进程内执行会卡住界面，因此该按钮只在编译版可用
+    c.rbNext := gui.Add("Text", "x140 y196 w220 h20", "下次执行：" RecycleBinNextRunText(RBTime, A_Now))
+    c.btnRecycleNow := gui.Add("Button", "x44 y194 w88 h24", "立即清理")
+    c.btnRecycleNow.Enabled := A_IsCompiled
+    c.btnRecycleNow.OnEvent("Click", (*) => _RecycleBinRunNow(c))
+    ; 两行 8pt 灰字：第一行上次结果，第二行说明立即清理取哪份参数（编译版 / 源码版不同）
+    hint := A_IsCompiled ? "立即清理按已保存的参数执行" : "源码模式不支持立即清理（请在编译版使用）"
+    gui.SetFont("s8 c60646C")
+    c.rbStatus := gui.Add("Text", "x44 y222 w306 h30", RecycleBinLastResultText() "`n" hint)
+    gui.SetFont("s9 cDefault")
+}
+
+; 「立即清理」按钮：派发一次后台清理，结果只更新状态行（不弹框）
+; 派发后禁用按钮：连点会让新 worker 按单实例把正在跑的那个顶掉，等于从头再来
+_RecycleBinRunNow(c) {
+    err := RecycleBinRunNow()
+    if (err != "") {
+        c.rbStatus.Value := err
+        return
+    }
+    c.rbStatus.Value := "已派发清理（后台运行）`n完成后重新打开本页可看到结果"
+    c.btnRecycleNow.Enabled := false
 }
 
 ; ---- 关于页：版本信息 + 检查/下载更新 ----

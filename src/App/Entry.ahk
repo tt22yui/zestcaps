@@ -24,6 +24,8 @@ if (A_Args.Length >= 2 && A_Args[1] = "--recycle-clean") {
     A_IconHidden := true
     ; worker 是无界面的后台进程：未捕获错误只写日志退出，绝不弹模态框
     OnError(RecycleWorkerFatal)
-    RecycleCleanWorkerEntry(A_Args[2])
+    ; 第三个参数 "manual" = 设置页「立即清理」触发：跳过「程序内开关是否开启」的判定，
+    ; 保留天数等参数仍读 config.ini（保持「以已保存的配置为准」这一条不变）
+    RecycleCleanWorkerEntry(A_Args[2], A_Args.Length >= 3 && A_Args[3] = "manual")
     ExitApp
 }

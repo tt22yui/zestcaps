@@ -2,6 +2,10 @@
 ; 单元测试：RecycleBin 模块 —— 清理判定与启动补跑纯函数
 ; 覆盖：RecycleBinShouldDelete（保留期比较 + 异常输入的安全兜底）
 ;       RecycleBinLastDue / RecycleBinShouldCatchUp（启动补跑判定）
+;       RecycleBinRunInFlight（派发守卫：worker 可能还在跑时不再派发）
+;       RecycleBinMetaPath / RecycleBinIsBinPath（$R→$I 映射与删除白名单）
+;       RecycleBinNextRunText / RecycleBinTimeText / RecycleBinFormatBytes（设置页文案）
+;       RecycleBinDeleteBatch（批删主路径，只在 %TEMP% 下自造自删，不碰真实回收站）
 ; 单跑：AutoHotkey64 test\RecycleBin\test_unit_recyclebin.ahk
 ; 聚合：AutoHotkey64 test\run_all_tests.ahk
 ; 判定：失败数 > 0 时退出码非 0；详细结果见 junit_unit_recyclebin.xml 与 stdout
@@ -107,6 +111,100 @@ class RecycleBinUnitTest {
         Yunit.Assert(!RecycleBinShouldCatchUp("20260929120000", "06:00", "20260929130000"), "本次窗口内已执行不应补跑")
         ; now=09-29 05:00 未到今日 06:00，昨天 06:00 已执行 → 无漏跑
         Yunit.Assert(!RecycleBinShouldCatchUp("20260928060000", "06:00", "20260929050000"), "未到点且昨天已执行不应补跑")
+    }
+
+    ; -------- 派发守卫：worker 可能还在跑时不要再派一次（会按单实例顶掉正在跑的进程）--------
+    test_刚派发过视为在跑() {
+        Yunit.Assert(RecycleBinRunInFlight("", "20260929100000", "20260929100100", 900), "刚派发过应视为在跑")
+        Yunit.Assert(RecycleBinRunInFlight("20260928060000", "20260929100000", "20260929100500", 900),
+            "上次成功是昨天、今天刚派发，应视为在跑")
+    }
+
+    test_非在跑状态() {
+        ; 派发时刻早于上次成功执行 → 旧记录，worker 早已结束
+        Yunit.Assert(!RecycleBinRunInFlight("20260929100100", "20260929100000", "20260929100200", 900),
+            "早于 LastRun 的派发不算在跑")
+        ; 超出守卫窗口 → 允许补清（进程死了要能重试）
+        Yunit.Assert(!RecycleBinRunInFlight("20260928060000", "20260929090000", "20260929100000", 900),
+            "超出窗口应允许补清")
+        for bad in ["", "   ", "abc", "2026-09-29 10:00:00", "2026092910000"]
+            Yunit.Assert(!RecycleBinRunInFlight("", bad, "20260929100000", 900), "非法派发记录 [" bad "] 不算在跑")
+    }
+
+    ; -------- $R → $I 元文件路径映射 --------
+    test_元文件路径映射() {
+        Yunit.Assert(RecycleBinMetaPath("C:\$Recycle.Bin\S-1-5-21-1\$RAB12CD.txt")
+            = "C:\$Recycle.Bin\S-1-5-21-1\$IAB12CD.txt", "普通项应映射到同名 $I")
+        ; 文件名里还带 $R 时只换前两位：历史上用 StrReplace 全量替换，算出的 $I 不存在 →
+        ; 该项永远读不到删除时间 → 永远清不掉
+        Yunit.Assert(RecycleBinMetaPath("C:\$Recycle.Bin\S-1\$Rfoo$Rbar.txt")
+            = "C:\$Recycle.Bin\S-1\$Ifoo$Rbar.txt", "文件名内部的 $R 必须原样保留")
+        Yunit.Assert(RecycleBinMetaPath("C:\$Recycle.Bin\S-1\$R") = "C:\$Recycle.Bin\S-1\$I",
+            "没有扩展名的项也应能映射")
+        Yunit.Assert(RecycleBinMetaPath("C:\Temp\notr.txt") = "", "非 $R 项返回空串")
+        Yunit.Assert(RecycleBinMetaPath("") = "", "空路径返回空串")
+    }
+
+    ; -------- 删除白名单：路径必须落在回收站目录内 --------
+    test_回收站路径白名单() {
+        Yunit.Assert(RecycleBinIsBinPath("C:\$Recycle.Bin\S-1-5-21-1\$RAB12CD.txt"), "标准路径应放行")
+        Yunit.Assert(RecycleBinIsBinPath("D:\$RECYCLE.BIN\S-1\$RAB"), "大小写不敏感")
+        Yunit.Assert(!RecycleBinIsBinPath("C:\Temp\$RAB12CD.txt"), "普通目录必须拒绝")
+        Yunit.Assert(!RecycleBinIsBinPath("D:\Backup\$Recycle.Bin.bak\a\$R1"), "相似目录名必须拒绝")
+        Yunit.Assert(!RecycleBinIsBinPath(""), "空路径必须拒绝")
+    }
+
+    ; -------- 设置页文案 --------
+    test_下次执行文案() {
+        Yunit.Assert(RecycleBinNextRunText("12:00", "20260929060000") = "今天 12:00", "未到点应显示今天")
+        Yunit.Assert(RecycleBinNextRunText("06:00", "20260929060000") = "明天 06:00", "正好到点应显示明天")
+        Yunit.Assert(RecycleBinNextRunText("06:00", "20260929060001") = "明天 06:00", "已过点应显示明天")
+    }
+
+    test_时间与体积文案() {
+        Yunit.Assert(RecycleBinTimeText("20261202120000") = "2026-12-02 12:00", "时间戳应格式化")
+        Yunit.Assert(RecycleBinTimeText("abc") = "abc", "非法时间戳原样返回")
+        Yunit.Assert(RecycleBinFormatBytes(0) = "0 B", "0 字节")
+        Yunit.Assert(RecycleBinFormatBytes(2048) = "2 KB", "KB 档")
+        Yunit.Assert(RecycleBinFormatBytes(3 * 1048576) = "3.0 MB", "MB 档")
+        Yunit.Assert(RecycleBinFormatBytes(2 * 1073741824) = "2.0 GB", "GB 档")
+    }
+
+    ; -------- 批删：只操作 %TEMP% 下自造的文件，不接触真实回收站 --------
+    ; 覆盖「一次 SHFileOperationW 删一批 $R/$I」这条主路径：项数、字节数、以及
+    ; $I 缺失时不能把整批带崩（缺 $I 只是不传它，$R 照删）
+    test_批量删除自造文件() {
+        dir := A_Temp "\_tmp_rb_batch_" A_TickCount
+        DirCreate dir
+        n := 500
+        rList := [], iList := []
+        size := 0
+        loop n {
+            rPath := dir "\$R" Format("{:05}", A_Index) ".txt"
+            iPath := dir "\$I" Format("{:05}", A_Index) ".txt"
+            FileAppend "hello", rPath
+            FileAppend "meta", iPath
+            if (A_Index = 1)
+                Yunit.Assert(FileExist(rPath), "应能造出 $R 测试文件")
+            rList.Push(rPath), iList.Push(iPath)
+            size += 5
+        }
+        ; 模拟「$I 已被别的工具先删掉」：批里缺一个元文件不应让整批失败
+        try FileDelete iList[1]
+        ; 混一个目录项进去：Shell 会自己递归删掉整棵树（回收站里的文件夹项就是这种形态）
+        subDir := dir "\$RDIR001"
+        DirCreate subDir
+        FileAppend "x", subDir "\inner.txt"
+        rList.Push(subDir), iList.Push("")
+
+        deleted := 0, bytes := 0
+        RecycleBinDeleteBatch(rList, iList, size, "", &deleted, &bytes)
+        Yunit.Assert(deleted = n + 1, "应删除全部 " (n + 1) " 项，实际 " deleted)
+        Yunit.Assert(bytes = size, "字节数应为 " size "，实际 " bytes)
+        Yunit.Assert(!FileExist(rList[1]) && !FileExist(rList[n]), "$R 应已全部删除")
+        Yunit.Assert(!DirExist(subDir), "目录项应被递归删除")
+
+        try DirDelete dir, true     ; 兜底清场（正常已删空）
     }
 }
 
