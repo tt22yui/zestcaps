@@ -25,6 +25,10 @@ DEBUG_LOG_ENABLED := false
 #Include "..\..\src\Clipboard\Clipboard.ahk"
 #Include "..\..\src\Screenshot\Screenshot.ahk"
 #Include "..\..\src\Lib\Gdip_All_v2.ahk"
+; 设置页「回收站」页会调 RecycleBin 模块的文案/派发函数（建页时就要求已定义）
+; 加载前强制关闭开关：避免测试期间注册定时器 / 派发真实清理
+RecycleBinEnabled := false
+#Include "..\..\src\RecycleBin\RecycleBin.ahk"
 #Include "..\..\src\Settings\Settings.ahk"
 
 SetTimer Watchdog, -15000
