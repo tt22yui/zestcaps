@@ -4,8 +4,8 @@
 ;     段有两种：grid（磁贴网格，6 列；应用结果与引擎磁贴共用）/ list（命令与网址，每项一行）
 ;   为什么单独一层：绘制（Gdip）与命中测试（鼠标点击）用的是同一批矩形，
 ;   两边各写一遍必然漂移；抽成纯函数后可以单测「某个点落在哪一行哪一列」。
-;   单位：逻辑像素。绘制前统一乘 scale（启动器的 LauncherScale，取**焦点屏幕**——
-;   前台窗口所在显示器，见 LauncherAnchorPoint + Common\Monitor.ahk 的 DpiScaleAt），
+;   单位：逻辑像素。绘制前统一乘 scale（启动器的 LauncherScale，取**光标所在屏幕**——
+;   鼠标位置所在的显示器，见 LauncherAnchorPoint + Common\Monitor.ahk 的 DpiScaleAt），
 ;   交给 Gui 的所有坐标 / 尺寸也由 LauncherPx 乘成物理像素（窗口带 -DPIScale），
 ;   鼠标命中测试则把物理坐标除以 scale 后再调用这里的函数。
 ; 依赖：无（常量 + 纯函数，可脱离 Launcher.ahk 单独 include 做单测）
@@ -22,7 +22,7 @@ LAUNCHER_SEC_HEAD_H := 26     ; 段标题高度
 LAUNCHER_SEC_GAP    := 6      ; 段与段之间的间距
 LAUNCHER_BOTTOM_PAD := 10     ; 内容与状态栏之间的留白
 LAUNCHER_EDGE_PAD   := 8      ; 窗口与工作区边缘的最小留白（落位与高度上限共用）
-; 落位纵向锚点（焦点屏幕工作区高度的百分比）。
+; 落位纵向锚点（光标所在屏幕工作区高度的百分比）。
 ; 0.30 = 「水平居中、纵向约三成高」：比 Alfred/Spotlight 的 0.18 略低一点，
 ; 但仍在视觉中线上方，给下方结果列表留出更多可用高度（矮屏上少截断几行）。
 LAUNCHER_ANCHOR_Y_PCT := 0.30

@@ -7,7 +7,7 @@
 ;   Index.ahk   —— LauncherApplyPinyin / LauncherUwpParse / LauncherUwpStampOf / LauncherUwpFresh
 ;   Usage.ahk   —— LauncherUsageParseValue / ParseSection / BoostFor / Stat / Record / Load
 ;   Launcher.ahk —— LauncherParse（关键字解析：blank/file/cmd/url/text）/ LauncherPlaceFit（落位与
-;                   可用高度上限）/ LauncherAnchorPointPure（落位锚点：前台窗口中心 / 光标兜底）/
+;                   可用高度上限）/ LauncherAnchorPointPure（落位锚点：光标位置 / 后备点）/
 ;                   LauncherFlow 的行过滤与上界夹取 /
 ;                   LauncherIconBitmap（图标位图：正好 px×px / 惰性缓存 / 取不到只降级）/
 ;                   LauncherLinkTargetOf + LauncherCanRevealTarget（右键「打开目标」的可用性）
@@ -283,18 +283,18 @@ class LauncherUnitTest {
         Yunit.Assert(p3["maxH"] = 502, "100% 下 maxH 应为 502（728−218−8），实际 " p3["maxH"])
     }
 
-    ; ---- 落位锚点（纯函数）：前台窗口可用就用它的中心，否则退回光标 ----
-    ; 多屏下「光标在 B 屏、正在看 A 屏」是常态，锚点取错就会把窗口开在另一块屏上，
-    ; 而这条逻辑在真机上没法稳定复现（要两块屏 + 不同的缩放），只能靠纯函数钉住。
+    ; ---- 落位锚点（纯函数）：光标有效就用光标，否则退回后备点 ----
+    ; 多屏下「鼠标在哪块屏就在哪块屏开」是落位的唯一依据；这条在真机上没法稳定复现
+    ; （要两块屏 + 不同的缩放），只能靠纯函数钉住。
     test_落位锚点() {
-        fg := LauncherAnchorPointPure(true, 2400, 700, 100, 200)
-        Yunit.Assert(fg["x"] = 2400 && fg["y"] = 700
-            , "前台窗口可用时应取窗口中心，实际 " fg["x"] "," fg["y"])
-        cur := LauncherAnchorPointPure(false, 2400, 700, 100, 200)
-        Yunit.Assert(cur["x"] = 100 && cur["y"] = 200
-            , "前台窗口不可用时应退回光标，实际 " cur["x"] "," cur["y"])
-        ; 前台坐标即使是负值（左侧副屏）也照用，不做额外夹取
-        left := LauncherAnchorPointPure(true, -1200, 540, 0, 0)
+        cur := LauncherAnchorPointPure(true, 2400, 700, 683, 384)
+        Yunit.Assert(cur["x"] = 2400 && cur["y"] = 700
+            , "光标有效时应取光标位置，实际 " cur["x"] "," cur["y"])
+        fb := LauncherAnchorPointPure(false, 2400, 700, 683, 384)
+        Yunit.Assert(fb["x"] = 683 && fb["y"] = 384
+            , "光标无效时应退回后备点，实际 " fb["x"] "," fb["y"])
+        ; 光标坐标即使是负值（左侧副屏）也照用，不做额外夹取
+        left := LauncherAnchorPointPure(true, -1200, 540, 683, 384)
         Yunit.Assert(left["x"] = -1200 && left["y"] = 540
             , "左侧副屏（负坐标）应原样使用，实际 " left["x"] "," left["y"])
     }

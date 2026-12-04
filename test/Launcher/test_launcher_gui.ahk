@@ -829,47 +829,38 @@ Check(DllCall("GetAwarenessFromDpiAwarenessContext"
 Check(LauncherDpiCtx = 0, "关窗后 LauncherDpiCtx 应已清零，实际 " LauncherDpiCtx)
 
 ; ------------------------------------------------------------------
-; 落位锚点（非纯函数那一半）：前台窗口是普通窗口时必须用它的中心，不能被误判成「没有前台窗口」
-;   为什么单独测：LauncherAnchorPointPure 只钉住「用哪一组坐标」，真正决定成败的是它前面那段
-;   「排除 0 / 最小化 / 桌面 / 任务栏 / -32000」的判据 —— 多排一类（比如把普通窗口也排掉）或
-;   少排一类，单测全绿而真机上窗口直接开到错误的屏幕/屏幕上。
-;   夹具：临时建一个普通 Gui 摆到已知矩形并激活，锚点应等于该窗口的中心。
+; 落位锚点（非纯函数那一半）：锚点必须等于**当前光标位置**
+;   为什么单独测：LauncherAnchorPointPure 只钉住「用哪一组坐标」，真正决定成败的是它前面那次
+;   GetCursorPos —— 线程 DPI 口径不同时物理/逻辑坐标会差一个缩放因子，那条错会让窗口整体偏移。
 ;   线程口径与生产一致（先切 PMv2 再取锚点）：生产里 LauncherOpen 正是这个顺序。
-; ⚠️ 沙箱里抢前台可能失败（焦点受限）：拿不到前台就跳过本小节，绝不把夹具问题记成回归。
+; ⚠️ 沙箱里 park_cursor 会把 guest 光标钉在固定点、SetCursorPos 也可能被拒：所以期望值取
+;   「取锚点前读回的光标」，只断言两条 —— 口径一致 + 落在某块屏上。光标位置本身由单测覆盖。
 ; ------------------------------------------------------------------
 Step("落位锚点断言")
-lgAnchorGui := Gui("+AlwaysOnTop -Caption +ToolWindow -DPIScale")
-lgAnchorGui.Show("x220 y180 w400 h300")
-lgAnchorHwnd := lgAnchorGui.Hwnd
-Loop 3 {
-    WinActivate("ahk_id " lgAnchorHwnd)
-    Sleep 120
-    if (DllCall("GetForegroundWindow", "ptr") = lgAnchorHwnd)
-        break
-}
-if (DllCall("GetForegroundWindow", "ptr") != lgAnchorHwnd) {
-    Check(true, "跳过：无法把临时窗口抢到前台（夹具未就绪，锚点小节不计入判定）")
+DllCall("SetCursorPos", "int", 640, "int", 400)
+Sleep 60
+lgPrevCtx := DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
+lgCurX := 0, lgCurY := 0
+if !CursorPos(&lgCurX, &lgCurY) {
+    Check(true, "跳过：无法读取光标位置（夹具未就绪，锚点小节不计入判定）")
 } else {
-    lgPrevCtx := DllCall("SetThreadDpiAwarenessContext", "ptr", -4, "ptr")
     lgAnX := 0, lgAnY := 0
     LauncherAnchorPoint(&lgAnX, &lgAnY)
-    DllCall("SetThreadDpiAwarenessContext", "ptr", lgPrevCtx, "ptr")
-    ; 期望值取「该窗口自己的矩形中心」而不是 Show 时给的 x/y：
-    ;   本用例可能跑在非 PMv2 线程口径下（窗口被系统按系统 DPI 虚拟化），
-    ;   拿 Show 的入参当期望值会变成在断言里重算一遍同一个公式。
-    lgAnRect := Buffer(16, 0)
-    DllCall("GetWindowRect", "ptr", lgAnchorHwnd, "ptr", lgAnRect)
-    lgExpX := (NumGet(lgAnRect, 0, "int") + NumGet(lgAnRect, 8, "int")) // 2
-    lgExpY := (NumGet(lgAnRect, 4, "int") + NumGet(lgAnRect, 12, "int")) // 2
-    Check(lgAnX = lgExpX && lgAnY = lgExpY
-        , "前台是普通窗口时锚点应为窗口中心 (" lgExpX "," lgExpY ")，实际 (" lgAnX "," lgAnY ")")
-    ; 锚点必须落在某块显示器的工作区内：中心算错（比如漏除 2 或用了 (r-l)）会跳出去
-    WorkAreaAt(lgAnX, lgAnY, &lgWA_L, &lgWA_T, &lgWA_R, &lgWA_B)
-    Check(lgAnX >= lgWA_L && lgAnX < lgWA_R && lgAnY >= lgWA_T && lgAnY < lgWA_B
-        , "锚点 (" lgAnX "," lgAnY ") 应落在其显示器工作区 ("
-        . lgWA_L "," lgWA_T " - " lgWA_R "," lgWA_B ") 内")
+    Check(lgAnX = lgCurX && lgAnY = lgCurY
+        , "锚点应为当前光标 (" lgCurX "," lgCurY ")，实际 (" lgAnX "," lgAnY ")")
+    ; 锚点必须落在某块显示器的全屏矩形内（取锚点算错、坐标口径混用都会跳出去）。
+    ; 这里不查工作区：沙箱任务栏位置不固定，(0,0) 可能落在工作区外，那属夹具噪声。
+    lgOnScreen := false
+    Loop MonitorGetCount() {
+        MonitorGet(A_Index, &lgML, &lgMT, &lgMR, &lgMB)
+        if (lgAnX >= lgML && lgAnX < lgMR && lgAnY >= lgMT && lgAnY < lgMB) {
+            lgOnScreen := true
+            break
+        }
+    }
+    Check(lgOnScreen, "锚点 (" lgAnX "," lgAnY ") 应落在某块显示器内")
 }
-lgAnchorGui.Destroy()
+DllCall("SetThreadDpiAwarenessContext", "ptr", lgPrevCtx, "ptr")
 
 if FileExist(lgResultFile)
     try FileAppend FileRead(lgResultFile), "*"

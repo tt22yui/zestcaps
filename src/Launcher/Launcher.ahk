@@ -23,7 +23,7 @@
 ;   - 中文名支持拼音：全拼（weixin → 微信）与首字母（wx → 微信）
 ;   - 空查询首页：单段「常用」网格（只收应用；按使用次数降序，门槛 = 用过 ≥2 次）
 ;   - 窗口内容全部 Gdip 自绘（Layout.ahk 几何 + Paint.ahk 绘制）；输入框是原生 Edit（IME 必需）
-;   - 窗口宽固定、高度随内容（少结果就矮），但不超过**焦点屏幕**的工作区（见 LauncherMaxH）；
+;   - 窗口宽固定、高度随内容（少结果就矮），但不超过**光标所在屏幕**的工作区（见 LauncherMaxH）；
 ;     圆角 Win11 走 DWM、Win10 走区域裁剪
 ;   - DPI：本窗口单独走「线程级 PMv2 + Gui -DPIScale」，所有 Gui 坐标 / 尺寸都是物理像素
 ;     （见 LauncherPx / LauncherAnchorPoint 的注释；其它模块仍保持进程的 System aware 不变）
@@ -93,7 +93,7 @@ LauncherCanvas   := 0     ; 画布控件（Picture，SS_BITMAP：整窗自绘内
 LauncherCanvasBitmap := 0 ; Gdip 位图（与画布同尺寸，物理像素）
 LauncherCanvasScale := 1  ; 建上面那张位图时用的缩放（LauncherApplySize 判断「要不要重建」用）
 LauncherCanvasHbm := 0    ; 最近一次交给画布的 HBITMAP（换新后删旧的）
-LauncherScale    := 1     ; 本次会话的 DPI 缩放（**焦点屏幕**那一档，见 LauncherAnchorPoint + DpiScaleAt）
+LauncherScale    := 1     ; 本次会话的 DPI 缩放（**光标所在屏幕**那一档，见 LauncherAnchorPoint + DpiScaleAt）
 LauncherDpiCtx   := 0     ; 切 PMv2 之前的线程 DPI 上下文（0 = 没切过；关窗时成对恢复，见 LauncherOpen）
 LauncherView     := Map() ; 当前视图模型（绘制与测试共用，见 LauncherBuildView）
 LauncherWinH     := 0     ; 当前窗口逻辑高度（随内容变）
@@ -207,8 +207,8 @@ LauncherOpen() {
         LauncherDpiCtx := 0
         DebugLog("启动器: 切换线程 DPI 上下文失败（退回系统感知，窗口会按系统 DPI 缩放）- " err.Message)
     }
-    ; DPI 口径必须与落位同一来源：先按**焦点屏幕**取锚点（前台窗口中心，取不到退回光标），
-    ; 再按锚点所在显示器取缩放。分开取（scale 按光标、工作区按焦点屏）就是两套口径 ——
+    ; DPI 口径必须与落位同一来源：先按**光标所在屏幕**取锚点（就是光标点），
+    ; 再按锚点所在显示器取缩放。分开取（scale 与工作区取自不同点）就是两套口径 ——
     ; 混缩放多屏上正是这条错会表现为「窗口跑到另一块屏」。
     ; 顺序要求：这里先定好 LauncherScale，后面的 LauncherPlace 直接用它。
     ax := 0, ay := 0
@@ -461,78 +461,48 @@ LauncherFontPt() {
 }
 
 ; ------------------------------------------------------------------
-; 落位锚点：优先「用户正在看的那块屏」= 前台窗口中心，取不到才退回光标
+; 落位锚点：光标所在屏幕
 ; ------------------------------------------------------------------
 
-; 纯函数（可单测）：fgUsable 为真用前台窗口中心 (fgX, fgY)，否则用光标点 (cursorX, cursorY)
-LauncherAnchorPointPure(fgUsable, fgX, fgY, cursorX, cursorY) {
-    if fgUsable
-        return Map("x", fgX, "y", fgY)
-    return Map("x", cursorX, "y", cursorY)
+; 纯函数（可单测）：光标点有效就用它，否则退回后备点 (fbX, fbY)
+LauncherAnchorPointPure(cursorValid, cursorX, cursorY, fbX, fbY) {
+    if cursorValid
+        return Map("x", cursorX, "y", cursorY)
+    return Map("x", fbX, "y", fbY)
 }
 
-; 取落位锚点（物理像素）：前台窗口中心；窗口不可用时退回光标位置。
-; 为什么不用光标：多屏下用户常常「在 A 屏看着程序、光标停在 B 屏」（甚至停在另一块屏的
-;   任务栏/自动隐藏区），启动器就开在了 B 屏；用前台窗口中心才等于「开在我正在看的屏」。
-; 排除这些「等于没有前台窗口」的情形：
-;   · 0 / 最小化（IsIconic）：没有可见区域，中心坐标无意义；
-;   · 桌面（Progman / WorkerW）与任务栏（Shell_TrayWnd / Shell_SecondaryTrayWnd）：
-;     它们的矩形可能铺满整屏或只占一条，中心点会给出「屏幕正中」或「任务栏正中」这种假锚点；
-;   · 宽高 ≤ 0 或坐标 ≤ -30000：最小化窗口 / 隐藏窗口的经典标记值（-32000）。
-; 全程 try：任何一步失败都退回光标，绝不让取锚点把开窗流程打断。
+; 取落位锚点（物理像素）：当前光标位置。
+; 为什么用光标、而不是前台窗口中心：热键唤出启动器时，用户的心智是「鼠标在哪块屏，就在哪块屏开」；
+;   多屏下前台窗口经常不在光标那块屏上（在 A 屏看文档、鼠标划到 B 屏操作），
+;   按前台窗口中心落位会把窗口开到用户没在看、鼠标也不在那里的屏幕上。
+; 兜底：GetCursorPos 失败（几乎不可达：无输入桌面 / 服务会话）时退回主屏中心，
+;   绝不因为取锚点把开窗流程打断。全程 try 包裹。
 LauncherAnchorPoint(&x, &y) {
     global LauncherAnchorSource
     cx := 0, cy := 0
-    CursorPos(&cx, &cy)                 ; 物理像素；取不到就保持 (0,0)（与旧行为一致）
-    fgUsable := false
-    fgX := 0, fgY := 0
-    LauncherAnchorSource := "cursor"
     try {
-        hwnd := DllCall("GetForegroundWindow", "ptr")
-        if !hwnd
-            LauncherAnchorSource := "cursor(无前台窗口)"
-        else if DllCall("IsIconic", "ptr", hwnd, "int")
-            LauncherAnchorSource := "cursor(前台最小化)"
-        else {
-            cls := WinGetClass("ahk_id " hwnd)
-            if (cls = "Progman" || cls = "WorkerW"
-                || cls = "Shell_TrayWnd" || cls = "Shell_SecondaryTrayWnd") {
-                LauncherAnchorSource := "cursor(前台=" cls ")"
-            } else {
-                rect := Buffer(16, 0)
-                if !DllCall("GetWindowRect", "ptr", hwnd, "ptr", rect) {
-                    LauncherAnchorSource := "cursor(GetWindowRect 失败)"
-                } else {
-                    l := NumGet(rect, 0, "int")
-                    t := NumGet(rect, 4, "int")
-                    r := NumGet(rect, 8, "int")
-                    b := NumGet(rect, 12, "int")
-                    if (r - l > 0 && b - t > 0 && l > -30000 && t > -30000) {
-                        fgX := (l + r) // 2
-                        fgY := (t + b) // 2
-                        fgUsable := true
-                        LauncherAnchorSource := "fg(" cls ")"
-                    } else {
-                        LauncherAnchorSource := "cursor(前台矩形无效)"
-                    }
-                }
-            }
+        if CursorPos(&cx, &cy) {
+            LauncherAnchorSource := "cursor"
+            x := cx, y := cy
+            return
         }
+        LauncherAnchorSource := "cursor(GetCursorPos 失败→主屏中心)"
     } catch as err {
-        fgUsable := false
-        LauncherAnchorSource := "cursor(异常:" err.Message ")"
+        LauncherAnchorSource := "cursor(异常→主屏中心:" err.Message ")"
     }
-    anchor := LauncherAnchorPointPure(fgUsable, fgX, fgY, cx, cy)
-    x := anchor["x"]
-    y := anchor["y"]
+    ; 主屏全屏矩形的中心（物理像素；主屏左上角不一定是 (0,0)，但中心取法不受影响）
+    ml := 0, mt := 0, mr := 0, mb := 0
+    try MonitorGet(1, &ml, &mt, &mr, &mb)
+    x := (ml + mr) // 2
+    y := (mt + mb) // 2
 }
 
-; 落位：焦点屏幕工作区的水平居中、纵向约 30% 处（LAUNCHER_ANCHOR_Y_PCT）。
+; 落位：光标所在屏幕工作区的水平居中、纵向约 30% 处（LAUNCHER_ANCHOR_Y_PCT）。
 ; ⚠️ 工作区来自 MonitorGetWorkArea，是**物理像素**；LauncherPlaceFit 返回的是**逻辑**坐标
 ;    （便于单测），落位 / 画布尺寸 / 鼠标命中换算统一用全局 LauncherScale —— 它由 LauncherOpen
 ;    按**同一个** LauncherAnchorPoint 先算好（见 DpiScaleAt）。
 ; ⚠️ 因此锚点必须由调用方传进来复用（ax/ay）：LauncherOpen 先用它算 LauncherScale，若这里再取一次，
-;    两次之间前台窗口一切换就会「scale 取自 A 屏、工作区取自 B 屏」—— 又变成双源，
+;    两次之间光标若恰好跨屏移动就会「scale 取自 A 屏、工作区取自 B 屏」—— 又变成双源，
 ;    与上面那条「按同一锚点取工作区」的约束正好相反。省略（测试等场景）时才自己取一次。
 ; 几何本身在 Layout.ahk 的 LauncherPlaceFit（纯函数，可单测）；
 ; 这里只负责「取锚点 → 取工作区 → 落位」这三步，并写本次会话的可用高度上限 LauncherMaxH
