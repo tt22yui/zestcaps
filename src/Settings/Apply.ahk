@@ -321,8 +321,9 @@ SettingsApplyHotkey(c, item) {
     }
     key := HotkeyBoxValue(box)
     if (key = "") {
+        ; 行内已没有「恢复默认」按钮：清空即视为无效输入，原键继续生效
         HotkeyBoxSet(box, cur)
-        return "「" label "」还没有快捷键，请录制或点「恢复默认」"
+        return "「" label "」不能为空，请直接录制一个组合键"
     }
     conflict := SettingsHotkeyConflict(item, key)
     if (conflict != "") {

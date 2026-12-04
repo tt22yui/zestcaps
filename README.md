@@ -333,7 +333,8 @@ test\                    测试：Yunit 单测 / GUI 回归 / 加载冒烟 / 沙
     - `[RecycleBin]` 段：`KeepDays`（保留天数）、`Time`（每日执行时刻 `HH:mm`）
     - `[AutoReset]` 段：`IdleSeconds`（空闲复位秒数，仅接受 10/30/60 分钟档位即 600/1800/3600，非档位取值归一到最接近的档位）
   - 可配置快捷键（`[Hotkeys]` 段：`ClipList`、`Screenshot`、`Launcher`，存 AHK 原生格式如 `^v`、`F1`、`!Space`）：
-    在对应功能页（剪贴板 / 截图 / 启动器）点击键位后按下组合键即可录制（Esc 取消、退格清除、可恢复默认），改动即时生效
+    在对应功能页（剪贴板 / 截图 / 启动器）点击键位后按下组合键即可录制（Esc 取消），改动即时生效；
+    快捷键不能留空，要回到出厂值请用左下角「恢复默认设置」
 - `src\Config\Config.ahk`：其余参数硬编码
   - 菜单文字（`MENU_TITLE`、`MENU_SETTINGS`、`MENU_RESTART`、`MENU_EXIT`）
   - 指示器文字/颜色/尺寸/偏移/字体（`IND_*`）

@@ -160,8 +160,7 @@ _SettingsBuildGeneral(gui, c) {
 
 ; ---- 启动器页：开关 + 快捷键 ----
 _SettingsBuildLauncher(gui, c) {
-    global LauncherEnabled, LauncherKey, LAUNCHER_KEY_DEFAULT
-    defaultKey := LAUNCHER_KEY_DEFAULT
+    global LauncherEnabled, LauncherKey
 
     ; 框内只有「开关 + 快捷键」两件事：原来下面还有两段用法说明（输入应用名 / 网址直达 /
     ; 搜索磁贴），2026-12 用户口径删掉，框高跟着收到和截图页一致的 112
@@ -171,11 +170,9 @@ _SettingsBuildLauncher(gui, c) {
 
     c.hkLauncherStatus := gui.Add("Text", "x44 y116 w306 h14")
     gui.Add("Text", "x44 y90 w64 h20", "快捷键")
-    c.hkLauncher := HotkeyBoxAdd(gui, "x110 y86 w150", LauncherKey
+    ; 行内不再放「恢复默认」按钮：恢复出厂值统一走左下角「恢复默认设置」
+    c.hkLauncher := HotkeyBoxAdd(gui, "x110 y86 w240", LauncherKey
         , (*) => _SettingsHotkeyChanged(c, c.hkLauncher, c.hkLauncherStatus, "Launcher"), c.hkLauncherStatus)
-    c.btnLauncherDefault := gui.Add("Button", "x266 y86 w72 h24", "恢复默认")
-    c.btnLauncherDefault.OnEvent("Click"
-        , (*) => _HotkeyReset(c, c.hkLauncher, defaultKey, c.hkLauncherStatus, "Launcher"))
     c.hkLauncher.Enabled := LauncherEnabled
     c.cbLauncher.OnEvent("Click", (*) => SettingsApplyItem(c, "Launcher"))
 }
@@ -206,9 +203,8 @@ _SettingsBuildIndicator(gui, c) {
 
 ; ---- 剪贴板页：开关 + 快捷键 + 保留条数 / 保留时间 ----
 _SettingsBuildClipboard(gui, c) {
-    global ClipboardListEnabled, ClipListKey, CLIP_LIST_KEY_DEFAULT
+    global ClipboardListEnabled, ClipListKey
     global CLIP_KEEP_DAYS_LABELS, ClipKeepDays
-    defaultKey := CLIP_LIST_KEY_DEFAULT
 
     gui.Add("GroupBox", "x28 y40 w332 h168", "剪贴板历史")
     c.cbPaste := gui.Add("CheckBox", "x44 y62 w306", "启用剪贴板历史列表")
@@ -217,11 +213,8 @@ _SettingsBuildClipboard(gui, c) {
     ; 快捷键：状态行放在框下面，录制中/冲突都在这里出提示
     c.hkPasteStatus := gui.Add("Text", "x44 y122 w306 h14")
     gui.Add("Text", "x44 y96 w64 h20", "快捷键")
-    c.hkPaste := HotkeyBoxAdd(gui, "x110 y92 w150", ClipListKey
+    c.hkPaste := HotkeyBoxAdd(gui, "x110 y92 w240", ClipListKey
         , (*) => _SettingsHotkeyChanged(c, c.hkPaste, c.hkPasteStatus, "ClipList"), c.hkPasteStatus)
-    c.btnPasteDefault := gui.Add("Button", "x266 y92 w72 h24", "恢复默认")
-    c.btnPasteDefault.OnEvent("Click"
-        , (*) => _HotkeyReset(c, c.hkPaste, defaultKey, c.hkPasteStatus, "ClipList"))
     c.hkPaste.Enabled := ClipboardListEnabled
     c.cbPaste.OnEvent("Click", (*) => SettingsApplyItem(c, "Clipboard"))
 
@@ -241,8 +234,7 @@ _SettingsBuildClipboard(gui, c) {
 
 ; ---- 截图页：区域截图（开关 + 快捷键）----
 _SettingsBuildScreenshot(gui, c) {
-    global ScreenshotEnabled, ScreenshotKey, SCREENSHOT_KEY_DEFAULT
-    defaultKey := SCREENSHOT_KEY_DEFAULT
+    global ScreenshotEnabled, ScreenshotKey
 
     gui.Add("GroupBox", "x28 y40 w332 h116", "区域截图")
     c.cbScreenshot := gui.Add("CheckBox", "x44 y62 w306", "启用区域截图")
@@ -250,11 +242,8 @@ _SettingsBuildScreenshot(gui, c) {
 
     c.hkShotStatus := gui.Add("Text", "x44 y122 w306 h14")
     gui.Add("Text", "x44 y96 w64 h20", "快捷键")
-    c.hkShot := HotkeyBoxAdd(gui, "x110 y92 w150", ScreenshotKey
+    c.hkShot := HotkeyBoxAdd(gui, "x110 y92 w240", ScreenshotKey
         , (*) => _SettingsHotkeyChanged(c, c.hkShot, c.hkShotStatus, "Screenshot"), c.hkShotStatus)
-    c.btnShotDefault := gui.Add("Button", "x266 y92 w72 h24", "恢复默认")
-    c.btnShotDefault.OnEvent("Click"
-        , (*) => _HotkeyReset(c, c.hkShot, defaultKey, c.hkShotStatus, "Screenshot"))
     c.hkShot.Enabled := ScreenshotEnabled
     c.cbScreenshot.OnEvent("Click", (*) => SettingsApplyItem(c, "Screenshot"))
     ; 冻结画面为 Config.ahk 内置配置，设置页不展示开关或说明文字
@@ -302,12 +291,6 @@ _HotkeyStatus(ctl, text, isError := false) {
         return
     ctl.Value := text
     try ctl.SetFont(isError ? "cC42B1C" : "c60646C")
-}
-
-; 复位一行为默认键：先写回框，再走一遍即时应用（默认键也可能被占用/冲突）
-_HotkeyReset(c, box, defaultValue, statusCtl, item) {
-    HotkeyBoxSet(box, defaultValue)
-    _SettingsHotkeyChanged(c, box, statusCtl, item)
 }
 
 ; 功能开关关闭 → 该行键位置灰（不注册热键，填了也不会生效）
