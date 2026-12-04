@@ -163,7 +163,9 @@ _SettingsBuildLauncher(gui, c) {
     global LauncherEnabled, LauncherKey, LAUNCHER_KEY_DEFAULT
     defaultKey := LAUNCHER_KEY_DEFAULT
 
-    gui.Add("GroupBox", "x28 y40 w332 h190", "应用启动器")
+    ; 框内只有「开关 + 快捷键」两件事：原来下面还有两段用法说明（输入应用名 / 网址直达 /
+    ; 搜索磁贴），2026-12 用户口径删掉，框高跟着收到和截图页一致的 112
+    gui.Add("GroupBox", "x28 y40 w332 h112", "应用启动器")
     c.cbLauncher := gui.Add("CheckBox", "x44 y62 w306", "启用应用启动器")
     c.cbLauncher.Value := LauncherEnabled
 
@@ -176,11 +178,6 @@ _SettingsBuildLauncher(gui, c) {
         , (*) => _HotkeyReset(c, c.hkLauncher, defaultKey, c.hkLauncherStatus, "Launcher"))
     c.hkLauncher.Enabled := LauncherEnabled
     c.cbLauncher.OnEvent("Click", (*) => SettingsApplyItem(c, "Launcher"))
-
-    gui.Add("Text", "x44 y140 w306 h18", "输入应用名运行；以 > 开头直接执行命令")
-    ; 小字说明：搜索/执行的三条输入法都在这里说清，用户不必去读文档
-    gui.Add("Text", "x44 y164 w306 h52", "网址直接回车打开；搜索引擎磁贴点哪个就用哪个搜；"
-        . "`n全部结果走同一份应用索引（任务栏 / 桌面 / 快速启动 / 开始菜单 + [LauncherApps]）")
 }
 
 ; ---- 指示器页 ----
@@ -319,11 +316,13 @@ _ToggleHotkeyBox(On, box) {
     box.Enabled := On
 }
 
-; ---- 回收站页：定时清空回收站（开关 + 保留天数 + 每日清空时刻）----
+; ---- 回收站页：定时清空回收站（开关 + 保留天数 + 每日清空时刻 + 立即清理）----
 ; 布局对齐其他页签：标签左缘 x44、输入框统一起点 x110，两行按同网格排列
+; 结果区（立即清理 + 下次执行）压在框内最后一行：框外不再有任何提示文字，
+; 页面上只剩「设定参数」与「立即执行」两件事（2026-12 用户口径：其他提示文案去掉）
 _SettingsBuildRecycleBin(gui, c) {
     global RecycleBinEnabled, RBKeepDays, RBTime
-    gui.Add("GroupBox", "x28 y40 w332 h150", "定时清空回收站")
+    gui.Add("GroupBox", "x28 y40 w332 h172", "定时清空回收站")
     c.rbCheck := gui.Add("CheckBox", "x44 y62 w306", "自动清理回收站")
     c.rbCheck.Value := RecycleBinEnabled
     ; 保留天数：可编辑下拉框（7/15/30 常用档位可点选，也允许直接键入任意 ≥1 的值）
@@ -347,18 +346,13 @@ _SettingsBuildRecycleBin(gui, c) {
     c.editTimeHour.Text := Format("{:02}", c.uddTimeHour.Value)
     c.editTimeMin.Text  := Format("{:02}", c.uddTimeMin.Value)
 
-    ; ---- 结果区：下次执行时刻 + 上次清理结果 + 立即清理 ----
+    ; ---- 结果区（框内最后一行）：立即清理 + 下次执行 ----
     ; 「立即清理」走后台 worker，参数一律读已保存的 config.ini（不读本页未保存的输入框）；
     ; 源码模式下 worker 退化为进程内执行会卡住界面，因此该按钮只在编译版可用
-    c.rbNext := gui.Add("Text", "x140 y196 w220 h20", "下次执行：" RecycleBinNextRunText(RBTime, A_Now))
-    c.btnRecycleNow := gui.Add("Button", "x44 y194 w88 h24", "立即清理")
+    c.btnRecycleNow := gui.Add("Button", "x44 y172 w88 h24", "立即清理")
     c.btnRecycleNow.Enabled := A_IsCompiled
     c.btnRecycleNow.OnEvent("Click", (*) => _RecycleBinRunNow(c))
-    ; 两行 8pt 灰字：第一行上次结果，第二行说明立即清理取哪份参数（编译版 / 源码版不同）
-    hint := A_IsCompiled ? "立即清理按当前已生效的参数执行" : "源码模式不支持立即清理（请在编译版使用）"
-    gui.SetFont("s8 c60646C")
-    c.rbStatus := gui.Add("Text", "x44 y222 w306 h30", RecycleBinLastResultText() "`n" hint)
-    gui.SetFont("s9 cDefault")
+    c.rbNext := gui.Add("Text", "x140 y174 w220 h20", "下次执行：" RecycleBinNextRunText(RBTime, A_Now))
 
     ; 即时生效：开关 = 启停每日定时；天数/时刻变化后重排下一次触发
     c.rbCheck.OnEvent("Click", (*) => SettingsApplyItem(c, "RecycleBin"))
@@ -370,29 +364,32 @@ _SettingsBuildRecycleBin(gui, c) {
     c.editTimeMin.OnEvent("LoseFocus", (*) => SettingsFlushItem(c, "RBTime"))
 }
 
-; 「立即清理」按钮：派发一次后台清理，结果只更新状态行（不弹框）
-; 派发后禁用按钮：连点会让新 worker 按单实例把正在跑的那个顶掉，等于从头再来
+; 「立即清理」按钮：派发一次后台清理（结果不弹框、本页也没有状态行）
+; 反馈只走两条既有通道：① 按钮文案变「已派发」并禁用 —— 连点会让新 worker 按单实例
+; 把正在跑的那个顶掉，等于从头再来；② 失败写底栏错误行（与其它设置项同一条通道）。
 _RecycleBinRunNow(c) {
     err := RecycleBinRunNow()
     if (err != "") {
-        c.rbStatus.Value := err
+        SettingsStatus(c, err)
         return
     }
-    c.rbStatus.Value := "已派发清理（后台运行）`n完成后重新打开本页可看到结果"
+    SettingsStatus(c, "")
+    c.btnRecycleNow.Text := "已派发"
     c.btnRecycleNow.Enabled := false
 }
 
 ; ---- 关于页：版本信息 + 检查/下载更新 ----
-; 更新入口不再单独占一页（0.6.0 独立、现并回本页）：整页只有四行内容，
-; 版本号旁边放按钮，状态与自动检查说明压在框外，一屏看完不做二次跳转。
+; 更新入口不再单独占一页（0.6.0 独立、现并回本页）：状态行与自动检查说明都收进框里，
+; 框外不再有任何文字（2026-12 用户口径）；说明只对编译版成立，源码版整句不建，框跟着变矮。
 _SettingsBuildAbout(gui, c) {
     global APP_VERSION
     ; 状态行初始文案：有待下载更新时直接给出结论，否则提示可以手动检查
-    status := A_IsCompiled ? "点击下方按钮检查 GitHub 上的最新版本" : "自动更新仅编译版可用（源码运行不检查网络）"
+    status := A_IsCompiled ? "点击上方按钮检查 GitHub 上的最新版本" : "自动更新仅编译版可用（源码运行不检查网络）"
     if A_IsCompiled && HasPendingUpdate()
         status := "发现新版本 v" PendingUpdateField("version") "，点按钮即可下载"
 
-    gui.Add("GroupBox", "x28 y40 w332 h136", "版本信息")
+    ; 框高按「有没有那句自动检查说明」算：编译版 188（含 8pt 灰字），源码版 168
+    gui.Add("GroupBox", "x28 y40 w332 h" (A_IsCompiled ? 188 : 168), "版本信息")
     gui.Add("Text", "x44 y62 w56 h20", "版本")
     gui.Add("Text", "x104 y62 w240 h20", "v" APP_VERSION)
     gui.Add("Text", "x44 y88 w56 h20", "许可")
@@ -408,11 +405,13 @@ _SettingsBuildAbout(gui, c) {
     ; 不登记的话每次进关于页都会多出一条空的进度条
     gui.Hidden.Push(c.updProg)
 
-    c.updStatus := gui.Add("Text", "x44 y186 w300 h18", status)
-    ; 自动检查说明：8pt 灰字一行（原生 Text 不换行，文案已压到一行放得下）
-    gui.SetFont("s8 c60646C")
-    gui.Add("Text", "x44 y212 w300 h18", "启动时自动检查，有新版本托盘亮红点，更新后自动重启。")
-    gui.SetFont("s9 cDefault")
+    c.updStatus := gui.Add("Text", "x44 y176 w300 h18", status)
+    ; 自动检查说明：8pt 灰字一行，源码版不显示（「非编译模式不显示」）
+    if A_IsCompiled {
+        gui.SetFont("s8 c60646C")
+        gui.Add("Text", "x44 y200 w300 h18", "启动时自动检查，有新版本托盘亮红点，更新后自动重启。")
+        gui.SetFont("s9 cDefault")
+    }
 
     c.btnUpdate.OnEvent("Click", (*) => HandleUpdateClick(c.btnUpdate, c.updProg, c.updStatus))
     ; 已有待下载更新时（例如启动检查刚发现新版本）直接显示下载入口，不用再点一次检查

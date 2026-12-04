@@ -22,7 +22,7 @@ SplashEnabled := false         ; 跳过闪屏窗口
 #Include "..\..\src\Clipboard\Clipboard.ahk"   ; 剪贴板模块（历史列表：Text/Store/History/ListUI）
 #Include "..\..\src\Screenshot\Screenshot.ahk"
 #Include "..\..\src\Launcher\Launcher.ahk"     ; 应用启动器（原型：索引 + 匹配 + 浮窗）
-#Include "..\..\src\RecycleBin\RecycleBin.ahk"  ; 定时清空回收站（设置页的「上次清理/立即清理」依赖它）
+#Include "..\..\src\RecycleBin\RecycleBin.ahk"  ; 定时清空回收站（设置页的「立即清理 / 下次执行」依赖它）
 #Include "..\..\src\Hotkeys\Hotkeys.ahk"       ; 自定义快捷键（注册/校验）
 #Include "..\..\src\Settings\Settings.ahk"
 #Include "..\..\src\Updater\Updater.ahk"        ; GitHub 自动更新（仅编译 exe 生效）

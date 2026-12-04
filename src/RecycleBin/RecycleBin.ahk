@@ -6,7 +6,8 @@
 ;   [Features]   RecycleBinEnabled  1=开 0=关
 ;   [RecycleBin] KeepDays 保留天数；Time 每日执行时刻(HH:mm)
 ;                LastRun   上次执行时刻（内部状态，yyyyMMddHHmmss；供启动补跑判断）
-;                LastCount 上次删除项数、LastBytes 上次释放字节（内部状态，供设置页回显）
+;                LastCount 上次删除项数、LastBytes 上次释放字节（内部状态，供日志与排障回看；
+;                设置页自 2026-12 起不再回显，只留「立即清理 + 下次执行」）
 ;                RunStart  上次派发清理进程的时刻（内部状态，防止重复派发腰斩正在跑的清理）
 ; 实现依赖 Config.ahk（RecycleBinEnabled/RBKeepDays/RBTime/CONFIG_FILE）
 ;  与 DebugLog.ahk（DebugLog）
@@ -391,21 +392,6 @@ RecycleBinFormatBytes(bytes) {
     if (bytes >= 1024)
         return Format("{:.0f} KB", bytes / 1024)
     return bytes " B"
-}
-
-; 设置页「上次清理」文案：读 config.ini 的 LastRun/LastCount/LastBytes
-; 无记录（首次运行 / 升级前版本没有这三个键）时给引导文案，不假装清理过
-RecycleBinLastResultText() {
-    global CONFIG_FILE
-    lastRun := IniReadText(CONFIG_FILE, "RecycleBin", "LastRun", "")
-    if !RegExMatch(lastRun, "^\d{14}$")
-        return "上次清理：尚无记录"
-    items := IniReadInt(CONFIG_FILE, "RecycleBin", "LastCount", 0)
-    bytes := IniReadInt(CONFIG_FILE, "RecycleBin", "LastBytes", 0)
-    text := "上次清理：" RecycleBinTimeText(lastRun) "，删除 " items " 项"
-    if (bytes > 0)
-        text .= "，释放 " RecycleBinFormatBytes(bytes)
-    return text
 }
 
 ; 设置页「立即清理」：派发一次后台清理（跳过程序内开关判定）。
