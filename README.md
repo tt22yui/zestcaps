@@ -2,7 +2,7 @@
 
 > **简体中文 | [English](README.en.md)**
 
-> v0.5.11 — [AGPL-3.0](LICENSE)
+> v0.5.12 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
