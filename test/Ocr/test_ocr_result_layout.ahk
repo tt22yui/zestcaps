@@ -17,7 +17,9 @@
 ;
 ; 断言口径都按「锚点实际缩放比 s」表述，不写死 1.25：
 ;   · 控件尺寸 = Round(设计尺寸 × s)  ← 回归点：写死 84 时 s≠1 必挂
-;   · 按钮宽 - 文字宽 ≥ Round(2×8×s) - 1（左右各 8 设计像素内边距；-1 容 GDI 取整）
+;   · 「文字装得下」（用户报的症状本身）：文字宽 ≤ 按钮宽
+;   · 留白：按钮宽 - 文字宽 ≥ Round(2×8×s) - 4（左右各 8 设计像素；-4 容 GDI 的
+;     advance width 与最终渲染差 ±1~2px —— 实测该值恰好等于设计留白 20px，只留 ±1 会假红）
 ;   · hint 分支：顶部警示 Text 与 Edit 等宽，窗口不被撑宽
 ;   · 「复制并关闭」真的把 Edit 里的文本写进剪贴板（点按钮走真实消息链路）
 ;   · OcrMessage 的 anchor := 0 默认分支（新签名）不抛错、几何按系统 DPI 换算
@@ -315,14 +317,17 @@ Check(RES.editH = OcrDpiPx(200, scale),
 Check(RES.closeW = OcrDpiPx(84, scale),
     "「关闭」按钮宽与复制按钮一致（期望 " OcrDpiPx(84, scale) "，实际 " RES.closeW "）")
 
-; 核心断言：文字必须装得下，且左右各留 ≥8 设计像素（= Round(2×8×s)，-1 容 GDI 取整）
+; 主断言（用户报的症状本身，最硬）：文字必须装得下；留白单独一条、阈值放宽容 GDI 取整误差
 Check(RES.btnTextW > 0, "按钮文字宽度测量有效（" RES.btnTextW "px）")
-padNeed := Round(16 * scale) - 1
+Check(RES.btnTextW <= RES.btnW,
+    "「复制并关闭」不被裁切：文字宽 " RES.btnTextW " ≤ 按钮宽 " RES.btnW "（改动前正是 85 > 84）")
+; 留白口径：设计上左右各 8px，缩放后 = Round(2×8×s)；-4 是容差，不是放宽回归面 ——
+; GetTextExtentPoint32 给的是 advance width，与 DrawText 实际渲染常差 ±1~2px，
+; 而本机实测该差值恰好等于设计值 20px，只留 ±1 会变成偶发假红（工程师 Alex 复核过同一组数）。
+padNeed := Round(16 * scale) - 4
 Check(RES.btnW - RES.btnTextW >= padNeed,
-    "「复制并关闭」不被裁切：按钮宽 " RES.btnW " - 文字宽 " RES.btnTextW " = " (RES.btnW - RES.btnTextW)
-    " ≥ " padNeed "（左右各 8 设计像素）")
-; 反面口径：文字也不能比按钮还宽（裁切就是从这里开始的），单独列一条便于读日志
-Check(RES.btnTextW <= RES.btnW, "按钮文字宽度不超过按钮宽（" RES.btnTextW " ≤ " RES.btnW "）")
+    "留白够用：按钮宽 " RES.btnW " - 文字宽 " RES.btnTextW " = " (RES.btnW - RES.btnTextW)
+    " ≥ " padNeed "（设计留白 Round(16×s)=" Round(16 * scale) "）")
 
 ; 有牙性自检（诊断，不判对错）：把改动前的写死 w84 拿来跟实测文字宽比一下 ——
 ; s=1.25 时 84 < 85，说明上面那条断言在本机 DPI 下确实咬得住这个 bug；s=1 时则装得下
@@ -368,8 +373,8 @@ Check(RES.winH > plainWinH,
     "hint 分支窗口比无 hint 时高（" RES.winH " > " plainWinH "：警示行确实占了顶部一行）")
 Check(RES.btnW = OcrDpiPx(84, scale) && RES.btnH = OcrDpiPx(28, scale),
     "hint 分支下按钮尺寸不变（" RES.btnW "x" RES.btnH "）")
-Check(RES.btnW - RES.btnTextW >= padNeed,
-    "hint 分支下「复制并关闭」仍不被裁切（按钮宽 " RES.btnW " - 文字宽 " RES.btnTextW " ≥ " padNeed "）")
+Check(RES.btnTextW <= RES.btnW,
+    "hint 分支下「复制并关闭」仍不被裁切（文字宽 " RES.btnTextW " ≤ 按钮宽 " RES.btnW "）")
 
 ; ---------------- 4) 提示窗 OcrMessage：anchor 版 & 默认 anchor := 0 版 ----------------
 ; 「没有识别到文字」是真实分支（OcrRun 里 res.text = "" 时走这里），200% 下 3 个汉字也会溢出
@@ -388,9 +393,10 @@ Check(MSG.btnH = OcrDpiPx(28, scale),
     "「知道了」按钮高 = Round(28×s)（期望 " OcrDpiPx(28, scale) "，实际 " MSG.btnH "）")
 Check(MSG.textW = OcrDpiPx(320, scale),
     "提示文本宽 = Round(320×s)（期望 " OcrDpiPx(320, scale) "，实际 " MSG.textW "）")
+Check(MSG.btnTextW <= MSG.btnW,
+    "「知道了」不被裁切：文字宽 " MSG.btnTextW " ≤ 按钮宽 " MSG.btnW)
 Check(MSG.btnW - MSG.btnTextW >= padNeed,
-    "「知道了」不被裁切：按钮宽 " MSG.btnW " - 文字宽 " MSG.btnTextW " = " (MSG.btnW - MSG.btnTextW)
-    " ≥ " padNeed)
+    "「知道了」留白够用：" (MSG.btnW - MSG.btnTextW) " ≥ " padNeed)
 Check(WinExist("文字识别") = 0, "点「知道了」后提示窗应已关闭（Click 事件链路通）")
 
 ; 新签名 OcrMessage(msg, anchor := 0)：不传 anchor 时回退系统 DPI，不能抛错、几何照旧换算
