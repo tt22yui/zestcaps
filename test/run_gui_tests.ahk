@@ -60,6 +60,8 @@ tests := [
     "Clipboard\test_clip_list_gui.ahk",
     ; 文字识别结果窗 / 提示窗（-DPIScale 下几何按锚点缩放；「复制并关闭」文字不得被裁切）
     "Ocr\test_ocr_result_layout.ahk",
+    ; 结果窗 / 提示窗的 Esc 关闭（编辑会话里 Esc 被全局热键吞掉；Esc 只关 OCR 窗、不动编辑会话）
+    "Ocr\test_ocr_esc_close.ahk",
     ; 加载 / 冒烟（执行各模块顶层代码，补上此前无人聚合的孤儿用例）
     "Load\test_main_load.ahk",
     "Load\test_updater_load.ahk",

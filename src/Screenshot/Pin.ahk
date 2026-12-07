@@ -83,11 +83,27 @@ PinGetSession(hwnd) {
 }
 
 ; 统一 Esc 分发（编辑 / 截图选区 / 钉屏 共享热键，按当前状态分流）：
+;   0) OCR 结果窗 / 提示窗在册：活动则关它，非活动则吞掉，绝不落到下面的分流
 ;   1) 截图选区阶段：取消选区
 ;   2) 编辑窗存在：取消编辑
 ;   3) 否则：关闭全部钉屏
 EditorEscDispatch(*) {
-    global EditorHwnd, ScreenshotEscCancel
+    global EditorHwnd, ScreenshotEscCancel, OcrEscClose
+    ; OCR 结果窗 / 提示窗在册：Esc 一律归它，不再往下分流。
+    ; 前因：全局 Esc 热键会把键吞掉，窗口自己的 Escape 事件收不到，所以必须在这里接管
+    ;   （这就是用户报的「在 OCR 结果窗按 Esc 没反应」，实际关掉的是整个编辑会话）。
+    ; 为什么「在册」就拦截、而不是先判断活动窗口：这两件事必须解耦。若只在活动时才接管、
+    ;   非活动就放手往下走，用户 Alt-Tab / 点别处再按 Esc 就会命中下面的 EditorEscClose ——
+    ;   编辑会话被关掉、OCR 窗却留在屏幕上，正是用户最初报的那个坏组合（只多了一步「先切走」）。
+    ;   所以：活动窗口才真的关窗，窗口在后台时**直接吞掉**这次 Esc（用户眼里的 Esc 是冲那个
+    ;   置顶 OCR 窗来的，不该隔空关掉它，更不该顺手拆掉整个编辑会话）。
+    ; IsSet 软调用：test\ 里只 #Include 部分模块时 Ocr.ahk 可能未载入，
+    ;   不硬依赖（与 Screenshot.ahk 的 IndicatorCaptureSuppressFn 同一约定）。
+    if IsSet(OcrEscClose) && IsObject(OcrEscClose) {
+        if WinActive("ahk_id " OcrEscClose.hwnd)
+            OcrEscClose.close.Call()
+        return
+    }
     if ScreenshotEscCancel {
         ScreenshotEscCancel.Call()   ; 截图选区：取消选区（Screenshot.ahk 设置）
         return

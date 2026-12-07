@@ -22,6 +22,24 @@
 #Include "..\Common\Monitor.ahk"
 
 ; ------------------------------------------------------------------
+; Esc 关闭回调（super-global，跨模块共享）
+;
+; 为什么需要它：结果窗 / 提示窗里本来就有 g.OnEvent("Escape", …)，但用户在编辑窗里点「识别文字」
+;   时，Screenshot\Pin.ahk 的 EscRegister() 已经把 Esc 注册成**全局热键**；热键钩子会把键吞掉，
+;   按键根本落不到窗口上，Gui 的 Escape 事件永不触发 —— 表现为「在 OCR 结果窗按 Esc 没反应」
+;   （实际发生的是整个编辑会话被 EditorEscDispatch 关掉，结果窗还挂在屏幕上）。
+;   于是反向登记：本模块把「当前该被 Esc 关掉的窗口」放进这个上下文对象，由 EditorEscDispatch
+;   最优先消费（见 src\Screenshot\Pin.ahk）。这样不必改动全局热键的注册状态。
+;
+; 为什么是「上下文对象」而不是直接调 Pin.ahk 的函数：Ocr.ahk 会被 test\Ocr\ 下的用例单独
+;   #Include（只带 Config/DebugLog/Gdip），硬依赖 Pin.ahk 会直接把测试加载打挂；
+;   Pin.ahk 侧用 IsSet 软调用 (OcrEscClose)，与 Screenshot.ahk 的 IndicatorCaptureSuppressFn 同一约定。
+;
+; 结构：{ hwnd, close }；hwnd 用于「只在窗口是活动窗口时接管」，close 是关窗回调；无人占用时为 0。
+; ------------------------------------------------------------------
+global OcrEscClose := 0
+
+; ------------------------------------------------------------------
 ; 识别并在结果窗里展示（阻塞到窗口关闭）
 ; pBmp：待识别位图；anchor：{l,t,r,b} 用来摆窗口
 ; ------------------------------------------------------------------
@@ -90,6 +108,7 @@ OcrDpiPx(n, scale) {
 ; hint：非空时在**顶部**加一行警示（「系统无中文语言包」这类），底部短句保持原样
 ; ------------------------------------------------------------------
 OcrShowResult(text, anchor, engine := "", hint := "") {
+    global OcrEscClose
     ; 全部几何走 px()：见文件上方「DPI 换算」段。字号 s10 不动（字体已被 AHK 放大）。
     s := OcrDpiScaleAt(anchor)
     px := OcrDpiPx.Bind(s)
@@ -108,6 +127,9 @@ OcrShowResult(text, anchor, engine := "", hint := "") {
     g.Add("Button", "x+" px(8) " w" px(84) " h" px(28), "关闭").OnEvent("Click", (*) => g.Destroy())
     g.Add("Text", "x+" px(12) " yp+" px(7) " c707070", "可先改错字，再复制")
     btnCopy.OnEvent("Click", (*) => (A_Clipboard := ed.Text, g.Destroy()))
+    ; 两条 Esc 通道都保留，分工见本文件顶部 OcrEscClose 的注释：
+    ;   全局 Esc 热键在册时由 EditorEscDispatch 走 OcrEscClose 关窗（本行的 Escape 事件收不到键）；
+    ;   热键没注册时（EscRegister 没跑过，或将来从别处直接调本函数）本行才是唯一通道。
     g.OnEvent("Escape", (*) => g.Destroy())
     g.OnEvent("Close", (*) => g.Destroy())
     ; 放在锚点下方；放不下翻到上方；再钳制到工作区。
@@ -126,7 +148,15 @@ OcrShowResult(text, anchor, engine := "", hint := "") {
     g.Show("x" x " y" y)
     ; 打开即全选？不：用户多半要先看，全选会让误触覆盖；改为聚焦编辑框
     try ed.Focus()
-    WinWaitClose("ahk_id " g.Hwnd)
+    ; 登记「Esc 该关掉我」：窗口已 Show，hwnd 与置顶状态都已就绪
+    OcrEscClose := { hwnd: g.Hwnd, close: (*) => g.Destroy() }
+    try {
+        WinWaitClose("ahk_id " g.Hwnd)
+    } finally {
+        ; 点复制 / 点关闭 / Esc / WM_CLOSE 各路退出路径都汇集到 WinWaitClose 之后，
+        ; 所以清空只放这一处；在单个回调里清会漏掉其它出口
+        OcrEscClose := 0
+    }
 }
 
 ; ------------------------------------------------------------------
@@ -153,6 +183,7 @@ OcrLangHasChinese(lang) {
 ; anchor：{l,t,r,b}，只用来取「锚点所在显示器」的缩放比（见本文件 DPI 换算段）
 ; ------------------------------------------------------------------
 OcrMessage(msg, anchor := 0) {
+    global OcrEscClose
     ; 与结果窗同一个病：-DPIScale 下 w320 文本 / w80 h28「知道了」是物理像素，
     ; 而字号被 AHK 按 DPI 放大 —— 200% 屏上按钮照样装不下三个汉字，故几何一起乘 scale。
     s := OcrDpiScaleAt(anchor)
@@ -164,9 +195,17 @@ OcrMessage(msg, anchor := 0) {
     g.Add("Text", "w" px(320), msg)
     btn := g.Add("Button", "x" px(120) " y+" px(14) " w" px(80) " h" px(28) " Default", "知道了")
     btn.OnEvent("Click", (*) => g.Destroy())
+    ; 两条通道保留，理由同结果窗（见文件顶部 OcrEscClose 注释）
     g.OnEvent("Escape", (*) => g.Destroy())
     g.Show("AutoSize")
-    WinWaitClose("ahk_id " g.Hwnd)
+    ; 提示窗同样可能开在编辑会话里（识别失败就是这样），必须同样登记，
+    ; 否则用户在这个「文字识别」小窗上按 Esc 依然是关掉整个编辑会话
+    OcrEscClose := { hwnd: g.Hwnd, close: (*) => g.Destroy() }
+    try {
+        WinWaitClose("ahk_id " g.Hwnd)
+    } finally {
+        OcrEscClose := 0     ; 所有退出路径（确定 / Esc / WM_CLOSE）都汇集在此
+    }
 }
 
 ; ------------------------------------------------------------------
