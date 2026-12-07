@@ -62,9 +62,15 @@ ExitApp YunitJUnit.Last.tests.fail ? 1 : 0
   - 全屏窗口/遮罩蒙版场景下看门狗为强制要求（防止全屏被蒙住导致用户无法操作）。
 - 需要**不打扰当前桌面**地跑 GUI 套件（`test/run_gui_tests.ahk`）时，可用 Windows Sandbox 隔离运行：
   `powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1`
-  （仓库只读映射进沙箱 `C:\src`、本机 AutoHotkey 只读映射 `C:\AHK`、结果回传到 `%TEMP%\zestcaps_sandbox`，跑完自动关窗；
+  （仓库只读映射进沙箱 `C:\src`、本机 AutoHotkey 只读映射 `C:\AHK`、结果回传到 `%TEMP%\zestcaps_sandbox`；
+  **默认复用**：已有本项目常驻沙箱就直接投递进去，没有就起一个，**跑完不关**（下一轮只付 2~3s 同步），
+  收尾 `-Stop`；要「跑完即关」的一次性隔离加 `-OneShot`；
   沙箱窗口**出现即被切到最小化**在后台跑（Windows Sandbox 无 headless 启动方式，`-NoMinimize` 可关掉最小化）；
   需专业版/企业版并启用「Windows 沙盒」功能；`.wsb` 由运行器按本机实际路径生成，不提交机器相关路径）。
+- **撞上已存在的沙箱时**：Windows Sandbox 同一刻只允许一个实例，且**没有**「往运行中的沙箱执行命令」的接口
+  （官方只支持一个 LogonCommand），宿主与 guest 的唯一通道是映射目录 + 常驻 agent。所以只有本项目 .wsb 起的、
+  `_agent.ready` 在册的沙箱能复用；其余情况（手动裸开 / 别的项目 / 上次崩一半）运行器**打印进程诊断后退出码 2**，
+  **绝不替用户杀掉**。确认可以关才用 `-Stop -Force`。
 - 沙箱还会跑一个**视觉时序探针** `probe_hud_flash.ahk`（`HUD_EXIT` = 它的退出码）：起 `Main.ahk` →
   按 F1 → 断言「起手阶段没有任何带文字的可见窗口」、拖框后徽标/提示条才出现、点复制后覆盖层全清。
   这类「屏幕上闪一下」的问题套件看不见，只能这样验；探针起 app 前会把 `park_cursor` 一起 `taskkill`（它要真光标）。
@@ -73,12 +79,13 @@ ExitApp YunitJUnit.Last.tests.fail ? 1 : 0
 - 沙箱内 `sandbox_bootstrap.cmd` 在 GUI 套件前**常驻**启动 `park_cursor.ahk`（定时把 guest 光标钉在左上角）：
   Windows Sandbox 会持续把宿主鼠标位置同步进 guest，一次性归零会中途失效；光标悬停在新建/重绘的窗口上会与
   窗口消息处理死锁（见 `test_pin_resize.ahk` 注释与 `lessons-learned.md` 对应条目）。
-- **开发期用常驻沙箱（`-KeepOpen`）省掉重复启动**：首次 `run_tests_in_sandbox.ps1 -KeepOpen` 起沙箱并跑一轮，
-  之后每次调用只投递请求、沙箱不关，收尾 `-Stop`。Windows Sandbox 没有「往运行中的沙箱执行命令」的接口
-  （官方只支持单个 LogonCommand），所以 guest 端跑 `guest_agent.cmd` 轮询映射目录 `C:\out` 当控制通道。
+- **常驻复用已是默认行为（不需要也不该再写 `-KeepOpen`）**：直接 `run_tests_in_sandbox.ps1` 即可 ——
+  已有本项目沙箱就在里面跑，没有就起一个，**跑完不关**；收尾 `-Stop`，一次性隔离用 `-OneShot`。
+  Windows Sandbox 没有「往运行中的沙箱执行命令」的接口（官方只支持单个 LogonCommand），
+  所以 guest 端跑 `guest_agent.cmd` 轮询映射目录 `C:\out` 当控制通道。
   三道护栏缺一不可，否则会「跑旧代码还报绿」：① 每轮 `robocopy /MIR C:\src C:\work` 重新同步；
   ② 每轮先 `taskkill` 残留 AutoHotkey + 清 `%TEMP%\_tmp_*.txt`；③ 宿主与 guest 各算一次 `tree_hash.ps1`
-  （src 树 SHA256），不一致直接判失败。CI 永远走一次性模式（无状态、可重放）。
+  （src 树 SHA256），不一致直接判失败。CI 走 `-OneShot`（无状态、可重放）。
 - 运行器默认在**整轮失败时自动重试一次**（GUI 套件里有已知偶发竞态；`-NoRetry` 关掉）。失败那轮的产物会被归档到
   outbox 同级的 `%TEMP%\zestcaps_sandbox_attempt1\`，便于与重试后的结果对比复盘。
 - 沙箱跑失败时排查：聚合器只回显 `>>> FAIL: <用例>` 一行，**逐条 `PASS/FAIL #n` 的细节在每个用例自己的结果文件里**。

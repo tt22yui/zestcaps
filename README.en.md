@@ -313,17 +313,22 @@ AutoHotkey64.exe test\run_gui_tests.ahk
   every standalone `.ahk` under `test\` (excluding `test\lib\`) and `tmp\` carries `#ErrorStdOut`. Without it, a
   load-time error (`#Include` missing, syntax error) pops a modal dialog before the script even runs.
 - **The GUI suite is best run inside Windows Sandbox** (requires the "Windows Sandbox" feature): it will not grab
-  your mouse, pop up windows, or touch your real `config.ini`. During development use the persistent mode to skip the
-  per-run startup cost:
+  your mouse, pop up windows, or touch your real `config.ini`. **Persistent reuse is the default**: if this project's
+  sandbox is already running the run is dispatched into it, otherwise one is started, and it is **left running after
+  the tests** — later runs only pay the 2–3s code sync:
 
   ```bat
-  REM first call: start the sandbox and run once; later calls only submit a request (~30s per run)
-  powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1 -KeepOpen
-  REM when done: close the persistent sandbox
+  REM run one round: reuse the running sandbox (start one if needed), keep it open afterwards
+  powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1
+  REM when done: close the persistent sandbox (sandboxes not started by this project are left alone)
   powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1 -Stop
   ```
 
-  Without `-KeepOpen` it runs in one-shot mode (window closes automatically), which suits CI or a single run.
+  Add `-OneShot` for a throwaway sandbox that closes when the run ends (CI, clean-room repro).
+  If a sandbox exists but was **not** started by this project (hand-started, another project, or a crashed run),
+  the script prints a process diagnosis and exits with code 2 instead of killing it — Windows Sandbox allows a single
+  instance and offers no way to execute commands inside a running one; the host↔guest channel is the mapped
+  `C:\out` folder plus the persistent agent. Use `-Stop -Force` once you are sure it can be closed.
   The repo is mapped read-only into the guest; results are copied back to
   `%TEMP%\zestcaps_sandbox\runs\<timestamp>\` (`RESULT.txt`, both logs, per-case `tmpfiles\`, `junit\`).
   `SRC_HASH_MATCH=no` in `RESULT.txt` means the guest did not run the current working tree (files changed during

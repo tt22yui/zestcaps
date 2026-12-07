@@ -375,16 +375,20 @@ AutoHotkey64.exe test\run_gui_tests.ahk
 
 - 单跑用例：直接运行对应的 `test_*.ahk`（stdout 有重定向时可见逐条 `PASS` / `FAIL`）。
 - **推荐在 Windows 沙箱里跑 GUI 套件**（需已启用「Windows 沙盒」功能）：不抢鼠标、不弹窗、不写你的真实
-  `config.ini`。开发期用常驻模式，省掉每轮的启动开销：
+  `config.ini`。**默认就是常驻复用**：已有本项目沙箱就直接在里面跑，没有就起一个，且**跑完不关**，
+  下一轮只付代码同步的 2~3s：
 
   ```bat
-  REM 首次：起沙箱并跑一轮；之后每次调用只投递请求（每轮约 30s）
-  powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1 -KeepOpen
-  REM 收尾：关闭常驻沙箱
+  REM 跑一轮：自动复用已有沙箱（没有就起一个），跑完保持开启
+  powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1
+  REM 收尾：关闭常驻沙箱（不认识本项目 agent 的沙箱不会被误关）
   powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1 -Stop
   ```
 
-  不加 `-KeepOpen` 时是一次性模式（跑完自动关窗），适合 CI 或偶尔跑一次。
+  要「跑完即关」的一次性隔离（CI、干净环境复现）加 `-OneShot`。
+  沙箱已存在但**不是本项目起的**（手动裸开 / 别的项目 / 上次崩一半）：脚本会打印进程诊断后退出码 2，
+  不会替你杀掉它 —— Windows Sandbox 只允许一个实例，且没有「往运行中沙箱执行命令」的接口，
+  宿主与 guest 的唯一通道是映射目录 `C:\out` + 常驻 agent。确认可以关再加 `-Stop -Force`。
   仓库只读映射进沙箱、本机 AutoHotkey 只读映射；结果回传到 `%TEMP%\zestcaps_sandbox\runs\<时间戳>\`
   （含 `RESULT.txt`、两套日志、逐条 `tmpfiles\`、`junit\`）。`RESULT.txt` 里的 `SRC_HASH_MATCH` 为 `no`
   表示沙箱跑的不是当前工作区（同步期间改过文件），结果作废重跑。

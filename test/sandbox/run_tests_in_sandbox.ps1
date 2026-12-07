@@ -3,13 +3,24 @@
     在 Windows Sandbox 中运行 ZestCaps 测试套件（与用户桌面/系统隔离，不打扰当前工作）。
 
 .DESCRIPTION
+    默认行为 = 常驻复用：沙箱已经在跑（本项目的常驻 agent 在册）就直接把这一轮投递进去，
+    没在跑就启动一个并在跑完后**保持开启**；下次调用因此只付代码同步的 2~3s，不再付 20~40s 冷启动。
+    要关闭常驻沙箱用 -Stop；要"跑完即关"的一次性隔离（CI / 干净环境复现）用 -OneShot。
+
     仓库以只读方式映射进沙箱（C:\src）、本机 AutoHotkey 只读映射（C:\AHK）、
-    宿主临时目录可写映射（C:\out）。沙箱登录后由 sandbox_bootstrap.cmd 自动执行：
-    复制仓库到可写 C:\work → 跑 run_gui_tests.ahk、run_all_tests.ahk 与 HUD 闪字探针（probe_hud_flash.ahk）→ 回传日志/junit/逐条结果 → 写 _DONE。
-    本脚本负责生成 .wsb、启动沙箱（并把窗口切到最小化在后台跑）、轮询完成标记、回显结果、关闭沙箱并返回退出码。
+    宿主临时目录可写映射（C:\out）。沙箱登录后由 guest_agent.cmd 常驻轮询 C:\out 里的请求，
+    每轮：复制仓库到可写 C:\work → 跑 run_gui_tests.ahk、run_all_tests.ahk 与 HUD 闪字探针
+    （probe_hud_flash.ahk）→ 回传日志/junit/逐条结果 → 写 runs\<id>\_done.txt。
+    本脚本负责生成 .wsb、启动沙箱（并把窗口切到最小化在后台跑）、投递请求、轮询完成标记、回显结果。
+
+    为什么不能"投递进任何已有的沙箱"：Windows Sandbox 同一时刻只允许一个实例，且**没有**
+    向运行中的沙箱执行命令的接口（官方只支持一个 LogonCommand）。宿主 <-> guest 的唯一控制通道
+    是映射目录 C:\out + 常驻 agent。所以只有本项目 .wsb 起的、agent 在册的沙箱才能复用；
+    已经存在但不是这种（你手动开的、别的项目的、或上次崩在一半的）一律**停下来说明并退出**，
+    绝不替用户杀别人的沙箱。
 
     GUI 套件里有几个已知的历史竞态（偶发看门狗超时），故默认在整轮失败时**自动重试一次**；
-    失败那轮的产物会被归档到 outbox 同级的 *_attempt1 目录，便于事后复盘。用 -NoRetry 关闭重试。
+    失败那轮的产物会被归档到本轮目录的 *_attempt1 目录，便于事后复盘。用 -NoRetry 关闭重试。
 
     为什么 .wsb 在运行时生成：Windows Sandbox 的 <HostFolder> 只能是本机绝对路径，
     无法参数化；把机器相关路径提交进仓库既易失效又没意义，故运行时按实际路径生成到 outbox。
@@ -24,7 +35,14 @@
     等待沙箱完成的超时秒数（默认 900，重试时每轮各自计时）。
 
 .PARAMETER KeepSandbox
-    完成后保留沙箱窗口（默认自动关闭）。
+    仅对 -OneShot 生效：跑完保留窗口（默认关闭）。
+
+.PARAMETER OneShot
+    一次性隔离：新起一个沙箱，跑完立即关闭，不复用、也不留下常驻沙箱。
+    用于 CI / 干净环境复现。要求当前没有沙箱在运行（Windows 只允许一个实例）。
+
+.PARAMETER Force
+    配合 -Stop：确认要关闭「不是本项目常驻沙箱」的沙箱进程时使用（默认拒绝，避免误伤）。
 
 .PARAMETER NoMinimize
     不把沙箱窗口切到最小化（默认出现即最小化，以免盖住用户桌面）。
@@ -32,8 +50,15 @@
 .PARAMETER NoRetry
     不在整轮失败时自动重试（默认重试一次）。
 
+.PARAMETER KeepOpen
+    已废弃（保留仅为兼容旧命令）：常驻复用现在是**默认行为**，加不加都一样。
+
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1
+
+.EXAMPLE
+    # 收尾：关闭常驻沙箱（不认识本项目 agent 的沙箱不会被误关）
+    powershell -NoProfile -ExecutionPolicy Bypass -File test\sandbox\run_tests_in_sandbox.ps1 -Stop
 
 .NOTES
     本文件含非 ASCII 注释，PowerShell 5.1 需以 UTF-8 BOM 保存才能正确解析，请勿另存为无 BOM。
@@ -46,11 +71,14 @@ param(
     [switch]$KeepSandbox,
     [switch]$NoMinimize,
     [switch]$NoRetry,
-    # -KeepOpen：常驻模式。首次调用启动一个"跑完不关"的沙箱（guest 端跑常驻 agent），
-    #   之后的调用只投递请求，省掉每轮 20~40s 的启动开销。默认行为不变（一次性，CI 用）。
+    # -OneShot：一次性隔离（CI / 干净环境复现）。跑完关窗、不留常驻沙箱。
+    #   默认（不加此开关）是「常驻复用 + 跑完不关」，见 .DESCRIPTION。
+    [switch]$OneShot,
+    # -KeepOpen：已废弃（常驻复用改为默认）。保留仅为兼容 README / 旧脚本里的命令。
     [switch]$KeepOpen,
-    # -Stop：关闭常驻沙箱（配合 -KeepOpen 使用）
-    [switch]$Stop
+    # -Stop：关闭常驻沙箱；-Force 才允许关闭"不是本项目常驻 agent 起的"沙箱
+    [switch]$Stop,
+    [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
@@ -260,10 +288,58 @@ function Get-SandboxProcs {
     @(Get-Process -Name WindowsSandbox, WindowsSandboxClient -ErrorAction SilentlyContinue)
 }
 
+# 打印已存在沙箱的诊断信息（只读，不结束任何进程）。
+# 为什么需要：Windows Sandbox 只允许一个实例，撞上时用户唯一想知道的就是「这是谁的、能不能用」。
+#   命令行里带不带 .wsb、带的是哪个 .wsb，是判断「本项目起的 / 别人起的 / 手动裸开的」最硬证据。
+function Show-SandboxProcInfo {
+    $procs = Get-SandboxProcs
+    if ($procs.Count -eq 0) {
+        Write-Host '当前没有 Windows 沙箱进程在运行。'
+        return
+    }
+    Write-Host '检测到已存在的 Windows 沙箱进程：'
+    foreach ($p in $procs) {
+        $started = ''
+        try { $started = $p.StartTime.ToString('HH:mm:ss') } catch { $started = '未知' }
+        $cmd = ''
+        try { $cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$($p.Id)").CommandLine } catch { }
+        if ([string]::IsNullOrEmpty($cmd)) { $cmd = '（取不到命令行）' }
+        Write-Host ("  PID {0,-8} 启动 {1}  {2}" -f $p.Id, $started, $cmd)
+    }
+}
+
+# 已存在的沙箱是不是「能投递任务」的那种：只有本项目 .wsb 起的、guest_agent 在册的才行。
+# 其它一切情况（手动裸开、别的项目、上次崩在一半）都没有控制通道 —— Windows Sandbox
+# 不提供往运行中沙箱执行命令的接口，宿主 <-> guest 只有映射目录 C:\out + agent 轮询这一条路。
+
+# 找到「本项目起的」沙箱进程（命令行里带着 outbox 下的 _run_persistent.wsb）。
+# 为什么不能只看 _agent.ready：那个文件会在沙箱被强杀后残留（陈旧标记），
+# 拿它当「属于本项目」会让 -Stop 误杀别人的沙箱 —— 实测过，裸开的沙箱就这么被误关过一次。
+function Get-OwnSandboxProc {
+    $needle = Join-Path $Outbox '_run_persistent.wsb'
+    foreach ($p in (Get-SandboxProcs)) {
+        try {
+            $cl = (Get-CimInstance Win32_Process -Filter "ProcessId=$($p.Id)").CommandLine
+            if ($cl -and $cl.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $p }
+        } catch { }
+    }
+    return $null
+}
+
+function Test-OwnSandboxProc { return ($null -ne (Get-OwnSandboxProc)) }
+
+# agent 是否真的在「这个」沙箱实例里活着。两条都要满足：
+#   ① 沙箱是本项目起的（命令行证明）；
+#   ② _agent.ready 的写入时间不早于该进程的启动时间 —— 强杀后残留的 ready 来自上一个沙箱实例，
+#      一定早于新进程启动时间。用这个先后关系代替 guest 心跳，guest 侧不需要新增任何文件或进程。
 function Test-AgentAlive {
-    if (-not (Test-Path (Join-Path $Outbox '_agent.ready'))) { return $false }
-    if ((Get-SandboxProcs).Count -eq 0) { return $false }
-    return $true
+    $own = Get-OwnSandboxProc
+    if (-not $own) { return $false }
+    $ready = Join-Path $Outbox '_agent.ready'
+    if (-not (Test-Path $ready)) { return $false }
+    $start = $null
+    try { $start = $own.StartTime } catch { return $false }
+    return ((Get-Item $ready).LastWriteTime -ge $start.AddSeconds(-5))
 }
 
 # 最小化沙箱窗口（与一次性模式同一套「找窗口 + SW_MINIMIZE」逻辑）
@@ -289,10 +365,51 @@ function Hide-SandboxWindow([int[]]$preIds) {
 }
 
 function Start-PersistentSandbox {
+    # 1) 已有本项目常驻 agent -> 直接在里面跑（这就是「发现沙箱已存在就复用」的主路径）
     if (Test-AgentAlive) {
-        Write-Host '[常驻] 已有沙箱在跑，直接复用（跳过启动开销）。'
+        Write-Host '[常驻] 已有沙箱在运行（本项目 agent 在册），直接投递进去，跳过冷启动。'
         return
     }
+    # 2) agent 标记还在但沙箱进程没了 = 上次崩溃/被强杀的残留，清掉重开，不要卡在这里
+    $ready = Join-Path $Outbox '_agent.ready'
+    if ((Test-Path $ready) -and (Get-SandboxProcs).Count -eq 0) {
+        Write-Host '[常驻] 发现失效的 agent 标记（沙箱已不在），清理残留后重新启动。'
+        foreach ($f in @('_agent.ready', '_request.txt', '_running.txt', '_stop.txt')) {
+            $p = Join-Path $Outbox $f
+            if (Test-Path $p) { Remove-Item $p -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    # 3) 有沙箱在跑：是本项目的就先等 agent 起来，等不到说明崩了 -> 重启它自己；
+    #    不是本项目的 -> 无法投递，且不替用户杀
+    if ((Get-SandboxProcs).Count -gt 0) {
+        if (Test-OwnSandboxProc) {
+            Write-Host '[常驻] 本项目的沙箱在跑但 agent 未就绪，最多等 15s（可能还在启动）...'
+            $graceUntil = (Get-Date).AddSeconds(15)
+            while (-not (Test-Path $ready) -and (Get-Date) -lt $graceUntil) { Start-Sleep -Milliseconds 500 }
+            if (-not (Test-Path $ready)) {
+                Write-Host '[常驻] agent 一直没起来（上次崩溃），重启本项目的沙箱。'
+                Stop-PersistentSandbox -Force | Out-Null
+            } else {
+                Write-Host '[常驻] agent 已就绪，直接投递进去。'
+                return
+            }
+        }
+    }
+    if ((Get-SandboxProcs).Count -gt 0) {
+        Show-SandboxProcInfo
+        Write-Host @'
+
+已有沙箱在运行，但它不是本项目的常驻沙箱（缺 _agent.ready），没法把测试投递进去：
+  · Windows Sandbox 同一时刻只允许一个实例，也不能往运行中的沙箱执行命令；
+    宿主 <-> guest 的唯一控制通道是映射目录 C:\out + 常驻 agent；
+  · 本脚本**不会**替你结束它 —— 可能是你手动开的，或别的项目正在用。
+下一步（二选一）：
+  1) 你手动关掉那个沙箱窗口，然后重跑本脚本；
+  2) 确认里头没有要留的东西后，用 -Stop -Force 由本脚本强制关闭。
+'@
+        exit 2
+    }
+    # 4) 干净启动一个常驻沙箱
     New-Item -ItemType Directory -Path $Outbox -Force | Out-Null
     foreach ($f in @('_agent.ready', '_request.txt', '_running.txt', '_stop.txt', '_DONE.txt', 'RESULT.txt', 'gui_tests.log', 'unit_tests.log')) {
         $p = Join-Path $Outbox $f
@@ -325,6 +442,13 @@ function Start-PersistentSandbox {
 # 投递一轮并等待结果；返回 @{Gui;Unit;Match;Dir;Id}
 function Invoke-PersistentRun([string]$label) {
     $id = (Get-Date).ToString('yyyyMMdd-HHmmss')
+    # 上一轮崩在 guest 里时 _running.txt 会残留：协议要求 _request 与 _running 不同时存在，
+    # 残留会让 agent 一直跳过新请求（表现为「投递了但永远没有结果」），所以先清掉
+    $stale = Join-Path $Outbox '_running.txt'
+    if (Test-Path $stale) {
+        Write-Warning "[$label] 发现上一轮遗留的 _running.txt（上次运行中途中断），清理后继续。"
+        Remove-Item $stale -Force -ErrorAction SilentlyContinue
+    }
     # 宿主侧哈希：guest 同步完必须与之一致，否则它跑的是旧代码
     $hash = (& $hashScript -Root (Join-Path $repoRoot 'src')).Trim()
     $req = Join-Path $Outbox '_request.txt'
@@ -334,10 +458,23 @@ function Invoke-PersistentRun([string]$label) {
     $runDir = Join-Path $Outbox "runs\$id"
     $done = Join-Path $runDir '_done.txt'
     $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $aliveChecked = Get-Date
     while (-not (Test-Path $done)) {
         if ((Get-Date) -gt $deadline) {
             Write-Warning "[$label] 等待超时（${TimeoutSec}s）：未见 $done。agent 可能已退出，试试 -Stop 后重来。"
             break
+        }
+        # 每 2s 看一眼沙箱还在不在：agent 被杀/窗口被关时立刻判失败，
+        # 不要干等满 TimeoutSec（15 分钟）才发现什么都没跑。
+        # 注意：这里只看**进程**在不在，不用「_request.txt 是否被取走」判断 agent 死活 ——
+        #   guest 那边是 ren 改名，宿主对映射目录的改名可见性有明显延迟（实测 15s 内看不到），
+        #   拿它判活会把健康沙箱误重启（白付 40s 冷启动），代价远大于收益。
+        if (((Get-Date) - $aliveChecked).TotalSeconds -ge 2) {
+            $aliveChecked = Get-Date
+            if ((Get-SandboxProcs).Count -eq 0) {
+                Write-Warning "[$label] 沙箱进程已消失（agent 退出或被关），本轮结果不可信。重跑即可（会自动起新沙箱）。"
+                break
+            }
         }
         Start-Sleep -Milliseconds 500
     }
@@ -371,9 +508,22 @@ function Show-PersistentResults([string]$runDir) {
     }
 }
 
-function Stop-PersistentSandbox {
+function Stop-PersistentSandbox([switch]$Force) {
     $ready = Join-Path $Outbox '_agent.ready'
-    if (Test-Path $ready) {
+    $procs = Get-SandboxProcs
+    # 「属于本项目」= agent 在册（ready + 进程都在）或进程命令行就带着本项目的 .wsb。
+    # 只看 _agent.ready 会被陈旧标记骗到（沙箱被强杀后文件还在），那就可能误杀别人的沙箱。
+    $ours = (Test-AgentAlive) -or (Test-OwnSandboxProc)
+    if ($procs.Count -gt 0 -and -not $ours -and -not $Force) {
+        Show-SandboxProcInfo
+        Write-Host @'
+没有发现本项目的常驻沙箱（agent 不在册，命令行里也没有本项目的 .wsb），但系统里有沙箱在运行。
+为了不误伤（可能是你手动开的、或别的项目正在用），本次**没有**结束任何进程。
+确认可以关的话，加 -Force 再执行一次：... -Stop -Force
+'@
+        return $false
+    }
+    if (Test-AgentAlive) {
         [System.IO.File]::WriteAllText((Join-Path $Outbox '_stop.txt'), "stop`r`n", [System.Text.Encoding]::ASCII)
         $deadline = (Get-Date).AddSeconds(15)
         while ((Test-Path $ready) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
@@ -392,20 +542,22 @@ function Stop-PersistentSandbox {
         if (Test-Path $p) { Remove-Item $p -Force -ErrorAction SilentlyContinue }
     }
     Write-Host '常驻沙箱已关闭。'
+    return $true
 }
 
 # 主流程：跑一轮；整轮失败且允许重试时，归档本轮产物后再跑一轮
 $gui = $null; $unit = $null
 
-# -Stop：只关常驻沙箱，不跑测试
+# -Stop：只关常驻沙箱，不跑测试。-Force 才允许关闭"不是本项目 agent 起的"沙箱
 if ($Stop) {
     if (-not (Test-Path $Outbox)) { Write-Host "outbox 不存在（$Outbox），没有可关的沙箱。"; exit 0 }
-    Stop-PersistentSandbox
-    exit 0
+    if (Stop-PersistentSandbox -Force:$Force) { exit 0 } else { exit 2 }
 }
 
-# -KeepOpen：常驻模式（启动或复用沙箱 -> 投递请求 -> 等结果），沙箱跑完不关
-if ($KeepOpen) {
+# 默认：常驻复用（有沙箱就直接投递，没有就起一个；跑完不关）。
+# -OneShot 走文件末尾的一次性分支，这里直接跳过。
+if (-not $OneShot) {
+    if ($KeepOpen) { Write-Host '（-KeepOpen 已废弃：常驻复用现在是默认行为，加不加都一样）' }
     Start-PersistentSandbox
     $maxAttempts = if ($NoRetry) { 1 } else { 2 }
     $retried = $false
@@ -439,9 +591,25 @@ if ($KeepOpen) {
 
     Show-PersistentResults $lastDir
     if ($retried) { Write-Host "`n（注：前面那轮失败为已知偶发竞态，已自动重试；下面是重试后的结果）" }
-    Write-Host "`nGUI_EXIT=$gui  UNIT_EXIT=$unit   （沙箱仍开着，收尾用 -Stop）"
+    Write-Host "`nGUI_EXIT=$gui  UNIT_EXIT=$unit   （沙箱保持开启，下次调用直接复用；收尾用 -Stop）"
     if ($null -eq $gui -or $gui -ne 0 -or $unit -ne 0) { exit 1 } else { exit 0 }
 }
+
+# ------------------------------------------------------------------
+# 一次性隔离（-OneShot）：新起沙箱 -> 跑一轮 -> 关窗。CI / 干净环境复现用。
+# 前提：当前没有沙箱在跑（Windows 只允许一个实例），否则停下来说明，不替用户杀。
+# ------------------------------------------------------------------
+if ((Get-SandboxProcs).Count -gt 0) {
+    Show-SandboxProcInfo
+    Write-Host @'
+
+[一次性] 已有沙箱在运行：Windows Sandbox 只允许一个实例，且无法把任务投递进别人的沙箱。
+  要复用常驻沙箱：去掉 -OneShot 直接跑（会在已有沙箱里执行，跑完不关）；
+  确认可以关掉它：先用 -Stop（本项目的）或 -Stop -Force（强关）再跑 -OneShot。
+'@
+    exit 2
+}
+Write-Host '[一次性] 本次跑完会关闭沙箱（不复用）。开发期想要复用请去掉 -OneShot。'
 $maxAttempts = if ($NoRetry) { 1 } else { 2 }
 $retried = $false
 $attempt = 0
