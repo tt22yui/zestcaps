@@ -83,14 +83,16 @@ IND_BG_A      := "E07B2A"   ; CapsLock 大写时背景颜色（语义橙·现代
 CAPS_HOLD_MS                := 300   ; 长按阈值（毫秒）：按住满这么久就切大写，不等松手
 CAPS_MIN_TAP_MS             := 25    ; 低于此时长的「按下-松开」视为远程软件补发的 CapsLock，忽略
 CAPS_REPEAT_GAP_MS          := 1000  ; 按住不放的自动重复：距上次按下超过此值仍无松开事件，按新的按下处理
-; TSF-only 窗口（WebView2 / Tauri / Chromium）的切中英方式：只能发真按键。
-;   这类窗口没有经典 IMM 上下文（ImmGetContext 返回 0），WM_IME_CONTROL 读到/写到的都只是
-;   IMM32 影子状态，写进去真实输入法不动（实测现象：指示器变了、输入法没变，如 zgit、VS Code 类应用）。
-;   按键选型：Shift 是微信输入法/微软拼音默认的中英切换键，但单发 Shift 的「按下/松开」
-;   本身也参与输入法的中英判定，容易与脚本发出的孤立 Shift 事件相互抵消；Ctrl+Space 是
-;   Windows 传统中英切换、组合键语义明确，跨 IME 更稳，故默认用它。
-IME_TSF_TOGGLE_KEY          := "Ctrl+Space"   ; "Ctrl+Space" 或 "Shift"
-IME_TSF_KEY_HOLD_MS         := 80        ; 按压时长（毫秒）：瞬时 down/up 会被输入法当作按键抖动直接忽略
+; TSF-only 窗口（WebView2 / Tauri / Chromium）的切中英方式。
+;   这类窗口没有经典 IMM 上下文（ImmGetContext 返回 0），**顶层窗口**的 WM_IME_CONTROL 只是
+;   IMM32 影子（写入后读回会变、真实输入法不动）。但「焦点子窗口」的 IME 窗口是活的：
+;   写它的 IMC_SETOPENSTATUS 能真实切换（2026-12-07 实测 0↔1 两个方向都成立），
+;   且同步、不产生按键 → 不会把用户紧接着敲的第一个字符吃成 Ctrl+X。
+;   故默认 IME_TSF_USE_WRITE := true；若遇到不买 Open 位的 TSF 应用（切了没反应），
+;   把它改成 false 即可退回「发真按键」的老路。
+IME_TSF_USE_WRITE           := true      ; true=写焦点子窗口 Open 位（推荐）；false=发真按键
+IME_TSF_TOGGLE_KEY          := "Ctrl+Space"   ; 退回按键时用："Ctrl+Space" 或 "Shift"
+IME_TSF_KEY_HOLD_MS         := 80        ; 按键时的按压时长（毫秒）：瞬时 down/up 会被输入法当作抖动忽略
 ; ==================================================================
 
 ; ==================================================================

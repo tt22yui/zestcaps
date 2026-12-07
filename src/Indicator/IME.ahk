@@ -223,6 +223,24 @@ ReadTSFOpen(hwnd) {
     return IMEControlSend(imeWnd, 5)           ; IMC_GETOPENSTATUS
 }
 
+; 写 TSF-only 窗口的真实中/英：改「焦点子窗口」IME 窗口的 Open 位
+;   顶层窗口的 IME 窗口是影子（写它读回会变、真实输入法纹丝不动），焦点子窗口的写才是真的：
+;   2026-12-07 实测（zgit/Tauri + 微信输入法）Open 0→1 真实变中文、1→0 真实变英文，与
+;   ReadTSFOpen 的读法同一个窗口，因此「切换」和「指示器」天然同源。
+;   返回 true=消息送达（机制上成功）；false=拿不到 IME 窗口或目标卡死超时，
+;   调用方应退回报真按键（TSF_ToggleIMEByKey）。
+;   ⚠️ 回读不能当校验：影子窗口写什么就读回什么，必须靠真机行为判断（见 lessons-learned）。
+SetTSFOpen(chinese, hwnd := 0) {
+    if !hwnd
+        hwnd := WinExist("A")
+    if !hwnd
+        return false
+    imeWnd := DllCall("imm32\ImmGetDefaultIMEWnd", "ptr", ImeFocusHwnd(hwnd), "ptr")
+    if !imeWnd
+        return false
+    return (IMEControlSend(imeWnd, 6, chinese ? 1 : 0) != -1)   ; IMC_SETOPENSTATUS
+}
+
 ; TSF-only 窗口的中/英判定（供 IME_Switch 与指示器共用，保证两边永远一致）
 ;   读到 1 → 确定中文（1 不会被误报，可信）
 ;   读到 0 → 无法区分「真英文」与「该窗口不维护 Open」，退回「上次切换」的跟踪状态

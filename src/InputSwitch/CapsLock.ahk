@@ -14,10 +14,13 @@
 ;      自动重复都会再切一次；② 阻塞等待期间热键可重入，于是不得不加 capsBusy 防重入、
 ;      看门狗兜底、强制释放修饰键这一串补丁。换成定时器后这些补丁全部消失。
 ;
-; 切换通道（2026-11-24 起分两条路）：
+; 切换通道（2026-12-07 起分两条路）：
 ;   经典窗口（有 IMM 上下文）→ 下发 WM_IME_CONTROL，不产生按键；
-;   TSF-only 窗口（WebView2 / Tauri / Chromium，ImmGetContext=0）→ 发真按键，
-;   因为它们的输入法走 TSF，IMM32 的 open/conv 只是影子状态，写不进真实输入法。
+;   TSF-only 窗口（WebView2 / Tauri / Chromium，ImmGetContext=0）→ 写「焦点子窗口」IME 窗口的
+;   Open 位（SetTSFOpen，同样是消息、不产生按键）；写不进去才退回发真按键。
+;   ⚠️ 真按键（Ctrl+Space）必须按住 80ms 以上，整个过程约 130~150ms 里 Ctrl 一直按着，
+;      用户松手后紧接着敲的第一个字符会落进去变成 Ctrl+X —— 这就是「卡第一个字 /
+;      莫名其妙触发快捷键」的根因，所以它现在只是兜底，不再是默认路径。
 ;
 ; 依赖：Config.ahk（CAPS_HOLD_MS / CAPS_MIN_TAP_MS / CAPS_REPEAT_GAP_MS
 ;                  / IME_TSF_TOGGLE_KEY / IME_TSF_KEY_HOLD_MS）
@@ -135,16 +138,22 @@ IME_Switch() {
     activeKey := GetActiveProcKey()
 
     if (hwnd && !DetectIMCValid(hwnd)) {
-        ; TSF-only：按键只能「翻转」，没有定向能力 —— 这正好等于用户按 CapsLock 的意图。
-        ; 先取当前状态再发键：发键后再读，影子状态可能已被按键改写，指示器就会反着显示。
-        ; 状态读法与指示器共用 TSFChineseState()（读到 Open=1 才算中文），两边不会各说各话
-        cur := TSFChineseState(hwnd, activeKey)
-        TSF_ToggleIMEByKey()
+        ; TSF-only：先「写焦点子窗口的 Open 位」（同步、不产生任何按键，见 SetTSFOpen）。
+        ; 为什么不再默认发真按键：发 Ctrl+Space 要把 Ctrl 按住 80ms 以上，总计约 130~150ms
+        ; 里 Ctrl 都是按下的 —— 用户松手后紧接着敲的第一个字符会落进这个窗口被吃成 Ctrl+X
+        ; （有绑定的就变成「莫名其妙的快捷键」）。2026-12-07 实测为「卡第一个字」的直接原因。
+        ; 写不进去（拿不到 IME 窗口 / 目标卡死）才退回真按键。
+        cur := (ReadTSFOpen(hwnd) = 1)         ; 读到 1 才认中文；读不到按「不是中文」起步
         target := !cur
+        via := "写入"
+        if !(IME_TSF_USE_WRITE && SetTSFOpen(target, hwnd)) {
+            TSF_ToggleIMEByKey()
+            via := "按键"
+        }
         SetIMEWindowState(activeKey, target)
         SetIMEChinese(target)
         SetTimer ShowInputIndicator, -100       ; 等 IME 完成切换后再刷新指示器
-        DebugLog("IME(TSF): 按键切到" (target ? "中文" : "英文") " (" activeKey ")")
+        DebugLog("IME(TSF): " via "切到" (target ? "中文" : "英文") " (" activeKey ")")
         return
     }
 
@@ -192,11 +201,13 @@ ResetIMEToEnglish() {
     hwnd := WinExist("A")
     activeKey := GetActiveProcKey()
 
-    ; TSF-only 窗口：不能用 WM_IME_CONTROL（写不进真实输入法），改发真按键
+    ; TSF-only 窗口：优先写焦点子窗口的 Open 位；只有真读到 Open=1 才动手，
+    ; 读不到就不猜（宁可不复位，也不能把英文误切成中文）
     if (hwnd && !DetectIMCValid(hwnd)) {
-        if !TSFChineseState(hwnd, activeKey)
+        if (ReadTSFOpen(hwnd) != 1)
             return false
-        TSF_ToggleIMEByKey()
+        if !(IME_TSF_USE_WRITE && SetTSFOpen(false, hwnd))
+            TSF_ToggleIMEByKey()
         SetIMEChinese(false)
         SetIMEWindowState(activeKey, false)
         DebugLog("自动复位(TSF): 中文 -> 英文 (" activeKey ")")
