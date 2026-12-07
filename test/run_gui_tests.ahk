@@ -58,6 +58,8 @@ tests := [
     "Launcher\test_launcher_engine_tile.ahk",
     ; 剪贴板历史列表浮窗
     "Clipboard\test_clip_list_gui.ahk",
+    ; 文字识别结果窗 / 提示窗（-DPIScale 下几何按锚点缩放；「复制并关闭」文字不得被裁切）
+    "Ocr\test_ocr_result_layout.ahk",
     ; 加载 / 冒烟（执行各模块顶层代码，补上此前无人聚合的孤儿用例）
     "Load\test_main_load.ahk",
     "Load\test_updater_load.ahk",

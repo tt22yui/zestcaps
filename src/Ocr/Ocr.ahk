@@ -17,6 +17,9 @@
 #Include "EngineSystem.ahk"    ; 引擎实现：系统 Windows.Media.Ocr
 #Include "EngineExternal.ahk"  ; 引擎实现：RapidOCR-json（外部可选组件）
 #Include "OcrEngine.ahk"       ; 引擎选择 + 失败降级 + 统一结果结构
+; 跨模块依赖：Common\Monitor.ahk —— MonitorIndexAt / MonitorGetWorkArea（结果窗落位）与
+; DpiScaleAt（结果窗 / 提示窗的几何换算）。重复 include 由 AHK 自动去重（同 ListUI\Motion.ahk）。
+#Include "..\Common\Monitor.ahk"
 
 ; ------------------------------------------------------------------
 ; 识别并在结果窗里展示（阻塞到窗口关闭）
@@ -56,30 +59,61 @@ OcrRun(pBmp, anchor) {
     finally ScreenshotEscCancel := savedEsc
 }
 
+; ==================================================================
+; 结果窗 / 提示窗的 DPI 换算（与工具栏 ToolbarUI.ahk 的 ToolbarDpi 同一套思路）
+;
+; 为什么需要：这两个窗口都带 -DPIScale，交给 Gui 的 x/y/w/h 全是**物理像素**（AHK 不再缩放），
+;   但 AHK 对**字体**始终按 A_ScreenDPI/96 放大，-DPIScale 管不到字号（实测见
+;   Launcher\Launcher.ahk 的 LauncherFontPt 注释）。于是 125% 屏上 s10 会按 12.5pt 渲染，
+;   而按钮若写死 w84 h28（物理像素），「复制并关闭」5 个汉字就超出边框被切掉；
+;   100% DPI 下勉强够，所以只在缩放屏暴露。
+; 因此：只把**几何**按锚点所在显示器的缩放比放大，字号保持原样（否则双重放大）。
+; ==================================================================
+
+; 锚点所在显示器的缩放比（物理像素口径）。多屏各自设了不同缩放时取锚点那一块，
+; 与结果窗落位（MonitorIndexAt + MonitorGetWorkArea）同源 —— 两处取不同屏幕就会错位。
+; anchor 不是 {l,t,r,b} 几何对象时（提示窗可能被别处直接调用）回退系统 DPI。
+OcrDpiScaleAt(anchor) {
+    if IsObject(anchor)
+        return DpiScaleAt((anchor.l + anchor.r) // 2, (anchor.t + anchor.b) // 2)
+    return A_ScreenDPI / 96
+}
+
+; 设计尺寸（100% DPI 下的像素）→ 当前显示器的物理像素。100% DPI 时 scale = 1，结果与原值相同。
+OcrDpiPx(n, scale) {
+    return Round(n * scale)
+}
+
 ; ------------------------------------------------------------------
 ; 结果窗：可编辑文本框（OCR 必然有错字，能改才实用）+ 复制 / 关闭
 ; text：整段识别文本；anchor：{l,t,r,b}；engine：实际出结果的引擎名（用于标题）
 ; hint：非空时在**顶部**加一行警示（「系统无中文语言包」这类），底部短句保持原样
 ; ------------------------------------------------------------------
 OcrShowResult(text, anchor, engine := "", hint := "") {
+    ; 全部几何走 px()：见文件上方「DPI 换算」段。字号 s10 不动（字体已被 AHK 放大）。
+    s := OcrDpiScaleAt(anchor)
+    px := OcrDpiPx.Bind(s)
     g := Gui("+AlwaysOnTop +Resize -DPIScale", "识别结果 · " OcrEngineLabel(engine))
     g.SetFont("s10", "Microsoft YaHei")
-    g.MarginX := 10
-    g.MarginY := 8
+    g.MarginX := px(10)
+    g.MarginY := px(8)
     g.BackColor := "F7F7F8"
     if (hint != "") {
         ; 置顶警示：整宽换行 + 琥珀色。放在 Edit 之上 —— 结果对不对要先看这句，
         ; 塞在按钮行右侧既会被截断，也会把结果窗撑到 ~700px 宽
-        g.Add("Text", "w460 cB45309", hint)
+        g.Add("Text", "w" px(460) " cB45309", hint)
     }
-    ed := g.Add("Edit", "w460 h200 +Multi VScroll WantReturn", text)
-    btnCopy := g.Add("Button", "x10 y+10 w84 h28 Default", "复制并关闭")
-    g.Add("Button", "x+8 w84 h28", "关闭").OnEvent("Click", (*) => g.Destroy())
-    g.Add("Text", "x+12 yp+7 c707070", "可先改错字，再复制")
+    ed := g.Add("Edit", "w" px(460) " h" px(200) " +Multi VScroll WantReturn", text)
+    btnCopy := g.Add("Button", "x" px(10) " y+" px(10) " w" px(84) " h" px(28) " Default", "复制并关闭")
+    g.Add("Button", "x+" px(8) " w" px(84) " h" px(28), "关闭").OnEvent("Click", (*) => g.Destroy())
+    g.Add("Text", "x+" px(12) " yp+" px(7) " c707070", "可先改错字，再复制")
     btnCopy.OnEvent("Click", (*) => (A_Clipboard := ed.Text, g.Destroy()))
     g.OnEvent("Escape", (*) => g.Destroy())
     g.OnEvent("Close", (*) => g.Destroy())
-    ; 放在锚点下方；放不下翻到上方；再钳制到工作区
+    ; 放在锚点下方；放不下翻到上方；再钳制到工作区。
+    ; 注意下面的 ±8 是「窗口与选区的屏幕间距」，不是控件尺寸，故不乘 scale：
+    ; 它与 OcrRun 里提示气泡的 anchor.b + 4 同一口径（选区物理像素上的偏移量）。
+    ; 落位本身不用改：-DPIScale 下 GetPos 与工作区都是物理像素，与上面的几何同源。
     g.Show("Hide AutoSize")
     g.GetPos(, , &gw, &gh)
     idx := MonitorIndexAt((anchor.l + anchor.r) // 2, (anchor.t + anchor.b) // 2)
@@ -116,14 +150,19 @@ OcrLangHasChinese(lang) {
 
 ; ------------------------------------------------------------------
 ; 提示窗（识别失败等），点确定或 Esc 关闭
+; anchor：{l,t,r,b}，只用来取「锚点所在显示器」的缩放比（见本文件 DPI 换算段）
 ; ------------------------------------------------------------------
-OcrMessage(msg, anchor) {
+OcrMessage(msg, anchor := 0) {
+    ; 与结果窗同一个病：-DPIScale 下 w320 文本 / w80 h28「知道了」是物理像素，
+    ; 而字号被 AHK 按 DPI 放大 —— 200% 屏上按钮照样装不下三个汉字，故几何一起乘 scale。
+    s := OcrDpiScaleAt(anchor)
+    px := OcrDpiPx.Bind(s)
     g := Gui("+AlwaysOnTop -DPIScale", "文字识别")
     g.SetFont("s10", "Microsoft YaHei")
-    g.MarginX := 14
-    g.MarginY := 12
-    g.Add("Text", "w320", msg)
-    btn := g.Add("Button", "x120 y+14 w80 h28 Default", "知道了")
+    g.MarginX := px(14)
+    g.MarginY := px(12)
+    g.Add("Text", "w" px(320), msg)
+    btn := g.Add("Button", "x" px(120) " y+" px(14) " w" px(80) " h" px(28) " Default", "知道了")
     btn.OnEvent("Click", (*) => g.Destroy())
     g.OnEvent("Escape", (*) => g.Destroy())
     g.Show("AutoSize")
