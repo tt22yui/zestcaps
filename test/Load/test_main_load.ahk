@@ -16,6 +16,7 @@ SplashEnabled := false         ; 跳过闪屏窗口
 #Include "..\..\src\DebugLog\GlobalError.ahk"
 #Include "..\..\src\Splash\Splash.ahk"
 #Include "..\..\src\Startup\Startup.ahk"
+#Include "..\..\src\Elevation\Elevation.ahk"     ; 管理员权限（设置页「通用」页依赖）
 #Include "..\..\src\Indicator\IME.ahk"
 #Include "..\..\src\Indicator\Indicator.ahk"
 #Include "..\..\src\InputSwitch\CapsLock.ahk"

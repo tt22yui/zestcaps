@@ -5,6 +5,7 @@
 ; 设置模块加载测试：验证 Settings.ahk 加载无错误、关键函数可调用
 ; 失败以非零退出码返回（供聚合器/CI 判定）
 #Include "..\..\src\Config\Config.ahk"
+#Include "..\..\src\Elevation\Elevation.ahk"   ; 设置页「管理员权限」块依赖 IsElevated / 计划任务函数
 #Include "..\..\src\Settings\Settings.ahk"
 
 testFile := A_Temp "\_tmp_settings_load_test.txt"

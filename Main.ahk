@@ -18,6 +18,7 @@
 #Include "src\Splash\Splash.ahk"                 ; 启动闪屏动画（尽早加载，覆盖后续模块加载过程）
 #Include "src\Startup\Startup.ahk"               ; 开机启动
 #Include "src\DesktopShortcut\DesktopShortcut.ahk"  ; 桌面快捷方式
+#Include "src\Elevation\Elevation.ahk"            ; 管理员权限（提权重启 / 开机提权计划任务）
 #Include "src\Indicator\IME.ahk"                 ; 输入法状态检测
 #Include "src\Indicator\Indicator.ahk"           ; 输入状态指示器
 #Include "src\InputSwitch\CapsLock.ahk"          ; CapsLock 键行为

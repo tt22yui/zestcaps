@@ -119,6 +119,9 @@ ScreenshotEnabled       := IniReadText(CONFIG_FILE, "Features", "ScreenshotEnabl
 StartupEnabled          := IniReadText(CONFIG_FILE, "Features", "StartupEnabled", 0) = "1"                ; 开机自动启动：1=开 0=关（默认关）
 DesktopShortcutEnabled  := IniReadText(CONFIG_FILE, "Features", "DesktopShortcutEnabled", 0) = "1"          ; 桌面快捷方式：1=创建 0=不创建（默认关）
 SplashEnabled           := IniReadText(CONFIG_FILE, "Features", "SplashEnabled", 0) = "1"                 ; 启动闪屏动画：1=开 0=关（默认关）
+; 开机以管理员身份启动：1=用计划任务（最高权限）在登录时拉起 0=不用。
+; 与 StartupEnabled 二选一——两者同开会在登录时起两个实例，设置页开启本项时会自动关掉启动文件夹快捷方式
+AdminStartupEnabled     := IniReadText(CONFIG_FILE, "Features", "AdminStartupEnabled", 0) = "1"           ; 开机以管理员身份启动：1=开 0=关（默认关，需管理员权限才能建计划任务）
 RecycleBinEnabled       := IniReadText(CONFIG_FILE, "Features", "RecycleBinEnabled", 0) = "1"             ; 定时清空回收站：1=开 0=关（默认关）
 ; 自动检查更新不再是开关：编译版恒定在启动后检查一次，发现新版本只点托盘红点（见 Updater.ahk）。
 ; 旧配置里的 [Features] AutoUpdateEnabled 在文件末尾统一清理，不再读取。

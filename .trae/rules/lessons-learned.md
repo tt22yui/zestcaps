@@ -132,8 +132,17 @@ alwaysApply: true
 - **`TrayTip` 的第三参是选项字符串，不是数字**：`TrayTip msg, "ZestCaps", 3` 里的 `"3"` 不是合法选项，气泡不会带图标（与 `MsgBox` 的 `Icon!`/`IconX` 同一套关键字：`Iconi` 信息 / `Icon!` 警告 / `IconX` 错误）。更危险的是它一旦抛错，会把调用方**紧随其后**的收尾跳过——更新下载链路上 `TrayTip` 若在 `_UpdaterDlFail` 里抛，`onDone(false)` 就永远不执行，设置页停在「下载中…」。故：图标语义走字符串选项，且 `TrayTip` 一律包 `try`。
 - **「先落状态、再回调」是防重入的硬顺序**：`UpdaterTimeout` 里原来是「先 `onResult(...)`，后置 `UpdaterReqDone := true` / 清 `UpdaterOnReady`」。回调方（设置页）可能当场发起下一次检查（`UpdaterStartRequest` 会把 `UpdaterReqDone` 复位、登记新回调），于是这两句回来就把**新一轮**的状态抹成了「已结束、无回调」——表现为第二次点「检查更新」后按钮永远停在「检查中…」。凡「回调里可能重入同一个入口」的地方，本轮状态必须先封口再回调（`UpdaterFinishRequest` 本来就是这么写的，两处口径要对齐）。
 
+- **自测注入的按键会被本进程自己的热键忽略（`SendLevel` 默认 0）—— 别把这当成「热键没注册」**：探针里 `Send("{CapsLock}")` 后日志一片空白，很容易判成钩子坏了。AHK 的规则是「热键默认忽略与自身同 `SendLevel` 的注入」（防死循环），探针必须 `SendLevel 1` 再注入才会走到 `*$CapsLock::`。⚠️ 自测 CapsLock 会真翻转用户的系统大写锁定，探针收尾必须 `SetCapsLockState false` 还原，并主动告诉用户「灯闪是我造成的」。
+- **`DllCall` 的输出变量名撞上已存在的函数名会直接报错**：`DllCall("GetWindowThreadProcessId", "ptr", h, "uint*", &p)` 若 `Pid`（或 `Tid`）是同名函数，报 `This Func cannot be used as an output variable. Specifically: Tid`；顺带 `&p` 未初始化时抛 `This local variable has not been assigned a value`。探针里统一先 `p := 0` 再传地址，并把取句柄信息的辅助函数命名为 `GetPid` / `GetTid`（与「变量名与函数名共用命名空间」那条同源）。
+
 ## Windows 平台行为（不是本仓库的 bug）
 
+- **UIPI：普通权限进程的键盘钩子收不到发往「管理员窗口」的按键 —— 这不是热键坏了，是权限**（2026-12-08 定位）。现象：在 WorkBuddy 的输入框里按 CapsLock，zestcaps 完全没反应（应用日志里**零条** `CapsLock:` 记录），系统按原生行为翻转了大写锁定，于是「短按切中英」变成了「切大写」。因为大写锁定一开，微信输入法自动转英文，指示器的 Open 位跟着 `1→0→1` 跳——这个「看起来像切换了」的假象把排查方向带偏过一轮。
+  - **判据（一条命令定性）**：读两个进程的 `TokenIntegrityLevel`（`OpenProcess` + `OpenProcessToken` + `GetTokenInformation(TokenIntegrityLevel=25)`，取 SID 最后一段 RID）。实测 `WorkBuddy-app.exe` = **0x3000（高）**、`zestcaps.exe` = 0x2000（中）、`explorer.exe`/`TextInputHost.exe` = 0x2000。中→高的按键被 UIPI 丢弃，钩子**根本不会被调用**（所以日志里什么都没有，越「干净」越要怀疑权限而不是逻辑）。
+  - ⚠️ 别只看清单和快捷方式就断定「用户手动勾了以管理员身份运行」：`WorkBuddy-app.exe` 的清单是 `asInvoker`、桌面 `.lnk` 的 LinkFlags=`0xD7`（无 RunAsUser 位），但它自己是**主动提权**的（二进制内含 UTF-16 `runas` 字符串）。**先读完整性级别，再去找提权来源**。
+  - **同一窗口里「读得到、写不进」这种组合是权限的典型指纹**：本次写入通道完全正常（往 WorkBuddy 顶层 IME 窗口写 `Open=0` 后敲 `nihao` 直接上屏字母）、读取也准（手按 Ctrl+Space 时 Open 位同步翻转），唯独「按键进不来」。所以**先分别验读、写、按键三条链路**，别把「按键没到」误诊成「IME 写不进」去改 `IME.ahk`。
+  - 解法只能是本程序也提权（`src/Elevation/Elevation.ahk`：`Run "*RunAs <self>"` 立即重启 + `schtasks /Create /RL HIGHEST /SC ONLOGON` 开机免 UAC）。⚠️ 提权后子进程会继承管理员权限（网络驱动器不可见、拖放被拒）→ 启动器改用 `explorer.exe "<path>"` 中转走 shell；托盘标题追加「（管理员）」避免分不清当前实例。
+  - 自动化测试只能覆盖命令行拼装（`test\Elevation\`）：`/TR` 的值本身要带引号（路径含空格），正确形态是 **`/TR "\"C:\...\app.exe\""`**（双层引号），单层的 `/TR ""` 会被按空格截断。真建任务/真重启会弹 UAC，必须手工验。
 - **全屏置顶覆盖层会让 Explorer 重绘任务栏一帧，把「压在任务栏后面的窗口」短暂露出来**：现象是桌面有个窗口下边缘被任务栏压住（实测某个 Electron 窗口 `y=-9、高 1048`，底边 1039 > 任务栏顶 1030，被压 9px），按下 F1 时它“闪一下”。用 `SetWinEventHook` 抓 F1 全程（`FOREGROUND`/`SHOW`/`HIDE`/`REORDER`）后确认：**我们没激活任何窗口（`FOREGROUND` 0 次）、没有让任何第三方窗口显隐、任务栏也没有被重排（`REORDER` 0 次）**——窗口始终在原位，是任务栏那一帧没画出来才透出了它。**Windows 自带的 Win+Shift+S 在同样场景下也会闪**（日志里 `Windows.UI.Core.CoreWindow '屏幕截图'` 抢前台），所以这是系统级合成行为，别再当本仓库的 bug 追。
   - 真要消除只能让覆盖层不进任务栏之上（冻结层/蒙版只盖工作区），代价是选区期间任务栏是活的（时钟照走、可点击），且「选区包含任务栏」要另外补一块冻结图——属于产品取舍，不是修 bug。
   - 排查手法沉淀：① 视觉闪现优先用 `SetWinEventHook`（无采样间隙），像素轮询每 15~17ms 一帧会整帧漏掉 16.7ms 的闪；② BitBlt/`ImageGrab` 抓不到 `UpdateLayeredWindow` 的分层窗口（区域会全黑）；③ AHK v2 `Run('"...AutoHotkey64.exe" "...某.ahk"')` **返回空串**，要按主窗口标题反查 PID；④ AHK 默认不匹配**隐藏**窗口，app 的主窗口正是隐藏的，必须 `DetectHiddenWindows true`。

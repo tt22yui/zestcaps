@@ -20,6 +20,7 @@ DEBUG_LOG_ENABLED := false
 #Include "..\..\src\DebugLog\DebugLog.ahk"
 #Include "..\..\src\Startup\Startup.ahk"
 #Include "..\..\src\DesktopShortcut\DesktopShortcut.ahk"
+#Include "..\..\src\Elevation\Elevation.ahk"   ; 设置页「管理员权限」块依赖 IsElevated / 计划任务函数
 #Include "..\..\src\Hotkeys\Hotkeys.ahk"
 #Include "..\..\src\Updater\Updater.ahk"
 #Include "..\..\src\Clipboard\Clipboard.ahk"

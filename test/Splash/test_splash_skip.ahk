@@ -15,6 +15,7 @@
 SplashEnabled := false
 #Include "..\..\src\Splash\Splash.ahk"
 #Include "..\..\src\Startup\Startup.ahk"
+#Include "..\..\src\Elevation\Elevation.ahk"   ; 设置页「管理员权限」块依赖 IsElevated / 计划任务函数
 #Include "..\..\src\Settings\Settings.ahk"
 #Include "..\..\src\TrayMenu\TrayMenu.ahk"
 

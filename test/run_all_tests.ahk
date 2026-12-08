@@ -32,6 +32,7 @@ tests := [
     "Indicator\test_unit_ime.ahk",
     "Indicator\test_unit_indicator.ahk",
     "InputSwitch\test_unit_capslock.ahk",   ; CapsLock 松开分支表（纯函数，无窗口）
+    "Elevation\test_unit_elevation.ahk",    ; 管理员权限：启动命令引号包装 / schtasks 命令行拼装（不真建任务）
     "Splash\test_unit_splash.ahk",
 ]
 

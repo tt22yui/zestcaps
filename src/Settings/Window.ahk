@@ -143,7 +143,7 @@ OpenSettings(page := 0) {
 
 ; ---- 通用页：启动相关设置 ----
 _SettingsBuildGeneral(gui, c) {
-    global StartupEnabled, SplashEnabled, DesktopShortcutEnabled
+    global StartupEnabled, SplashEnabled, DesktopShortcutEnabled, AdminStartupEnabled
     gui.Add("GroupBox", "x28 y40 w332 h140", "启动选项")
     c.cbStartup := gui.Add("CheckBox", "x44 y64 w306", "开机自动启动")
     c.cbStartup.Value := StartupEnabled
@@ -156,6 +156,28 @@ _SettingsBuildGeneral(gui, c) {
     c.cbStartup.OnEvent("Click", (*) => SettingsApplyItem(c, "Startup"))
     c.cbSplash.OnEvent("Click", (*) => SettingsApplyItem(c, "Splash"))
     c.cbDesktopShortcut.OnEvent("Click", (*) => SettingsApplyItem(c, "DesktopShortcut"))
+
+    ; ---- 管理员权限：CapsLock 在「以管理员身份运行」的窗口里（WorkBuddy / 任务管理器等）
+    ;      按键会被 UIPI 挡在普通权限进程之外，只有本程序也提权才能接管（详见 Elevation.ahk）
+    ;      开机启动与提权开机启动二选一：同开会起两个实例，开提权时由 Apply 自动关掉启动文件夹快捷方式
+    gui.Add("GroupBox", "x28 y188 w332 h68", "管理员权限")
+    c.txtElevation := gui.Add("Text", "x44 y204 w306 h16"
+        , IsElevated() ? "当前：已以管理员身份运行" : "当前：普通权限（管理员窗口里 CapsLock 不生效）")
+    c.txtElevation.SetFont("s8")
+    c.btnElevate := gui.Add("Button", "x44 y224 w132 h24", "以管理员身份重启")
+    c.btnElevate.Enabled := !IsElevated()          ; 已提权时置灰：没有可重启的目标
+    c.btnElevate.OnEvent("Click", _SettingsElevate)
+    c.cbAdminStartup := gui.Add("CheckBox", "x186 y228 w160 h20", "开机以管理员启动")
+    c.cbAdminStartup.Value := AdminStartupEnabled
+    c.cbAdminStartup.OnEvent("Click", (*) => SettingsApplyItem(c, "AdminStartup"))
+}
+
+; ---- 提权重启：成功时旧进程已经 ExitApp（新实例接管），只有失败才回到这里 ----
+_SettingsElevate(*) {
+    global SETTINGS_CTRLS
+    err := ElevationRestart()
+    if (err != "")
+        SettingsStatus(SETTINGS_CTRLS, err)
 }
 
 ; ---- 启动器页：开关 + 快捷键 ----

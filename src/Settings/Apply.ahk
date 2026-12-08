@@ -25,6 +25,7 @@ SettingsDefaultValues() {
         "Startup", 0,
         "Splash", 0,
         "DesktopShortcut", 0,
+        "AdminStartup", 0,
         "Indicator", 0,
         "AutoReset", 0,
         "AutoResetSeconds", AUTO_RESET_DEFAULT_SECONDS,
@@ -102,6 +103,7 @@ SettingsApplyItemRaw(c, item) {
         case "Startup":          return SettingsApplyStartup(c)
         case "Splash":           return SettingsApplySplash(c)
         case "DesktopShortcut":  return SettingsApplyDesktopShortcut(c)
+        case "AdminStartup":     return SettingsApplyAdminStartup(c)
         case "Indicator":        return SettingsApplyIndicator(c)
         case "AutoReset":        return SettingsApplyAutoReset(c)
         case "AutoResetSeconds": return SettingsApplyAutoResetSeconds(c)
@@ -158,6 +160,48 @@ SettingsApplyDesktopShortcut(c) {
     }
     SetDesktopShortcut(on)
     DesktopShortcutEnabled := on
+    return ""
+}
+
+; 开机以管理员启动：建/删「最高权限 + 登录时触发」的计划任务。
+; 与启动文件夹快捷方式互斥——同开会起两个实例，所以开启本项时顺手把 StartupEnabled 关掉并同步勾选，
+; 关闭本项时若用户本来要开机启动，就把快捷方式补回来。失败一律回滚勾选并给底栏红字。
+SettingsApplyAdminStartup(c) {
+    global AdminStartupEnabled, StartupEnabled
+    on := c.cbAdminStartup.Value
+    if on {
+        if !AdminStartupTaskExists() {
+            err := AdminStartupTaskCreate()
+            if (err != "") {
+                c.cbAdminStartup.Value := 0
+                return err
+            }
+        }
+        if StartupEnabled {
+            SetStartup(false)
+            StartupEnabled := false
+            c.cbStartup.Value := 0
+            SettingsWriteIni("Features", "StartupEnabled", 0)
+            DebugLog("开机提权: 已改用计划任务，启动文件夹快捷方式已移除")
+        }
+    } else {
+        ; 任务本来就不存在（手删过 / 从没建过）时不报错，否则「恢复默认设置」在普通权限下会莫名飘红
+        if AdminStartupTaskExists() {
+            err := AdminStartupTaskDelete()
+            if (err != "") {
+                c.cbAdminStartup.Value := 1
+                return err
+            }
+        }
+        if StartupEnabled
+            SetStartup(true)        ; 用户仍要开机启动：退回启动文件夹快捷方式（普通权限）
+    }
+    err := SettingsWriteIni("Features", "AdminStartupEnabled", on ? 1 : 0)
+    if (err != "") {
+        c.cbAdminStartup.Value := !on
+        return err
+    }
+    AdminStartupEnabled := on
     return ""
 }
 
@@ -493,6 +537,7 @@ SettingsRestoreDefaults(gui, c) {
     c.cbStartup.Value := d["Startup"]
     c.cbSplash.Value := d["Splash"]
     c.cbDesktopShortcut.Value := d["DesktopShortcut"]
+    c.cbAdminStartup.Value := d["AdminStartup"]
     c.cbIndicator.Value := d["Indicator"]
     c.cbAutoReset.Value := d["AutoReset"]
     c.cbPaste.Value := d["Clipboard"]
@@ -528,7 +573,7 @@ SettingsRestoreDefaults(gui, c) {
     _HotkeyStatus(c.hkLauncherStatus, "")
 
     ; ---- 逐项应用：先开关（决定热键是否注册），再数值与键位 ----
-    order := ["Startup", "Splash", "DesktopShortcut",
+    order := ["Startup", "Splash", "DesktopShortcut", "AdminStartup",
         "Indicator", "AutoReset", "AutoResetSeconds",
         "Clipboard", "ClipLimit", "ClipKeep", "ClipListKey",
         "Screenshot", "ScreenshotKey",

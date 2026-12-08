@@ -27,6 +27,7 @@ DEBUG_LOG_ENABLED := false     ; 屏蔽日志写入
 #Include "..\..\src\DebugLog\DebugLog.ahk"
 #Include "..\..\src\Startup\Startup.ahk"
 #Include "..\..\src\DesktopShortcut\DesktopShortcut.ahk"
+#Include "..\..\src\Elevation\Elevation.ahk"   ; 设置页「管理员权限」块依赖 IsElevated / 计划任务函数
 #Include "..\..\src\Hotkeys\Hotkeys.ahk"
 #Include "..\..\src\Updater\Updater.ahk"
 ; 按 Main.ahk 的真实顺序补齐 Clipboard / Screenshot（Gdip 由 Screenshot 链式引入）：

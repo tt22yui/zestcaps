@@ -1573,6 +1573,10 @@ LauncherRun(item := 0, asAdmin := false) {
             Run(verb "`"" A_ComSpec "`" /c " item["src"].path)
         else if (kind = "uwp")
             LauncherRunUwp(src.path)                        ; shell:AppsFolder\<AppID>（UWP 不支持提权）
+        else if (A_IsAdmin && !asAdmin)
+            ; 本程序以管理员身份运行时，Run 出来的子进程会继承管理员权限（网络驱动器不可见、拖放被拒）。
+            ; 交给 explorer 走 shell（普通权限）启动，效果与在资源管理器里双击一致
+            Run("explorer.exe `"" src.path "`"")
         else
             Run(verb "`"" src.path "`"")                    ; .lnk / 手写命令行 / 网址
         succeeded := true

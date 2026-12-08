@@ -12,7 +12,8 @@
 InitTrayMenu() {
     global APP_VERSION, MENU_TITLE, MENU_SETTINGS, MENU_RESTART, MENU_EXIT
     ; 托盘图标悬停提示（多行）：产品简介（一句定位）
-    tip := "ZestCaps v" APP_VERSION "`n输入法切换 · 截图标注 · 效率工具"
+    ; 提权态要能一眼看出来：管理员窗口里的 CapsLock 只在提权实例上生效（见 Elevation.ahk）
+    tip := "ZestCaps v" APP_VERSION (IsElevated() ? "（管理员）" : "") "`n输入法切换 · 截图标注 · 效率工具"
     A_IconTip := tip
     ; 红点模块记下原始提示（关红点时还原），并清掉上次会话的临时图
     TrayBadgeInit(tip)
