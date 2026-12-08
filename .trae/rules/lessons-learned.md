@@ -135,6 +135,10 @@ alwaysApply: true
 - **自测注入的按键会被本进程自己的热键忽略（`SendLevel` 默认 0）—— 别把这当成「热键没注册」**：探针里 `Send("{CapsLock}")` 后日志一片空白，很容易判成钩子坏了。AHK 的规则是「热键默认忽略与自身同 `SendLevel` 的注入」（防死循环），探针必须 `SendLevel 1` 再注入才会走到 `*$CapsLock::`。⚠️ 自测 CapsLock 会真翻转用户的系统大写锁定，探针收尾必须 `SetCapsLockState false` 还原，并主动告诉用户「灯闪是我造成的」。
 - **`DllCall` 的输出变量名撞上已存在的函数名会直接报错**：`DllCall("GetWindowThreadProcessId", "ptr", h, "uint*", &p)` 若 `Pid`（或 `Tid`）是同名函数，报 `This Func cannot be used as an output variable. Specifically: Tid`；顺带 `&p` 未初始化时抛 `This local variable has not been assigned a value`。探针里统一先 `p := 0` 再传地址，并把取句柄信息的辅助函数命名为 `GetPid` / `GetTid`（与「变量名与函数名共用命名空间」那条同源）。
 
+- **截图工具栏悬停时光标「手形/箭头」高频抽搐 = 两件事叠加**（2026-12-08，手机录像逐帧确认：光标停在同一按钮上不动，形状却在两种之间跳）。
+  1. `ToolbarHoverSetCursor`（WM_SETCURSOR 0x20）原来按 `st.hwnd = hwnd` 判归属，但 **两个消息的 hwnd 天然不同**：`WM_MOUSEMOVE` 发给按钮那个 `Static` 子控件，而 `WM_SETCURSOR` 经 `DefWindowProc` 转交给父窗口后 hwnd 是工具栏 Gui。匹配不上就 `return`（不吞消息）→ 系统用类光标回落成箭头；下一拍移动又 `SetCursor(IDC_HAND)`。**归属判定只能用几何（光标是否落在工具栏矩形内 + `ctrl` 非空），不要绑 hwnd。**
+  2. `ToolbarTipShow` 被 `HitTestAndRefresh` 的「悬停未变」分支**每个 WM_MOUSEMOVE 都调一次**，而它每次都 `Show("AutoSize x-32000")` 再 `Move` 回来（为了量尺寸）。等于光标每移 1px 就把提示窗从屏幕外搬一次：持续重绘，且每次窗口位移都会让系统重新询问一次 WM_SETCURSOR，把上一条的回落放大成肉眼可见的闪烁。**尺寸只在重建时量一次并缓存，位置未变且已显示就一个窗口调用都不做**（`_TbTipShown`/`_TbTipPx`/`_TbTipPy`）。判据：这类「高频小窗口搬运」在录像里表现为光标抽搐、提示条残影，而不是选区或图标本身在动。
+
 ## Windows 平台行为（不是本仓库的 bug）
 
 - **UIPI：普通权限进程的键盘钩子收不到发往「管理员窗口」的按键 —— 这不是热键坏了，是权限**（2026-12-08 定位）。现象：在 WorkBuddy 的输入框里按 CapsLock，zestcaps 完全没反应（应用日志里**零条** `CapsLock:` 记录），系统按原生行为翻转了大写锁定，于是「短按切中英」变成了「切大写」。因为大写锁定一开，微信输入法自动转英文，指示器的 Open 位跟着 `1→0→1` 跳——这个「看起来像切换了」的假象把排查方向带偏过一轮。

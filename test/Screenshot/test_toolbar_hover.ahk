@@ -154,6 +154,28 @@ hvState.ClearTransient()
 Check(!_HoverEase.Has(hvBtn), "ClearTransient 清空渐变条目")
 Check(!_HoverLast.Has(hvBtn), "ClearTransient 清空底色暂存")
 
+; ==================================================================
+; 5) 悬停提示条去重（回归：悬停时每个 WM_MOUSEMOVE 都会调 SetTip，
+;    早先每次 Show 到 -32000 再 Move 回来，等于逐像素搬窗口，光标因此抽搐）
+; ==================================================================
+ToolbarTipShow("测试提示", 200, 150, false)
+Sleep 60
+tipHwnd := _TbTipGui.Hwnd
+Check(tipHwnd ? true : false, "提示条首次调用已创建窗口")
+WinGetPos(&p1x, &p1y, &p1w, &p1h, "ahk_id " tipHwnd)
+Loop 20   ; 模拟在同一按钮上连续移动 20 次（文案与锚点都不变）
+    ToolbarTipShow("测试提示", 200, 150, false)
+Sleep 60
+WinGetPos(&p2x, &p2y, &p2w, &p2h, "ahk_id " tipHwnd)
+Check(_TbTipGui.Hwnd = tipHwnd, "同文案复用同一提示窗（不重建）")
+Check(p1x = p2x && p1y = p2y && p1w = p2w && p1h = p2h,
+    "同锚点重复调用不搬窗口（" p1x "," p1y " → " p2x "," p2y "）")
+ToolbarTipHide()
+Check(!_TbTipShown, "Hide 后标记为未显示")
+ToolbarTipShow("测试提示", 200, 150, false)
+Check(_TbTipShown, "Hide 后再 Show 能重新显示")
+ToolbarTipHide()
+
 hvGui.Destroy()
 FileAppend "DONE failCount=" failCount "`n", resultFile
 try FileAppend FileRead(resultFile), "*"

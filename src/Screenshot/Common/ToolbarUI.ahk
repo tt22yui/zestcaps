@@ -197,7 +197,7 @@ class ToolbarHoverState {
     disabled := Map()  ; 按钮控件 -> true（禁用态：文字改用次要色，点击仍由回调自行判定）
     rects := [] ; 按钮在工具栏客户区坐标缓存（[x,y,w,h]，Show 后定稿）
     wx := 0, wy := 0, ww := 0, wh := 0  ; 工具栏窗口屏幕坐标/尺寸缓存
-    hwnd := 0   ; 工具栏窗口句柄（WM_SETCURSOR 判定用，随命中测试记录）
+    hwnd := 0   ; 最近一次悬停消息的窗口句柄（预约 WM_MOUSELEAVE 用；⚠️ 不是 WM_SETCURSOR 的归属判据，见 ToolbarHoverSetCursor 注释）
     tipAbove := false  ; 提示条弹在按钮上方（下方还有一行工具栏时要置 true，否则提示压住第二行）
     selFn := 0  ; 选中判断回调 fn(ctrl) → bool（工具按钮用；输出按钮恒 false）
     tips := Map()  ; 按钮控件 -> 悬停工具提示文本（空串不显示）
@@ -350,7 +350,7 @@ class ToolbarHoverState {
 
     ; 悬停命中刷新（WM_MOUSEMOVE 分发）：命中按钮→高亮；光标离开窗口→复位
     HitTestAndRefresh(hwnd) {
-        this.hwnd := hwnd  ; 记录窗口句柄：WM_SETCURSOR 里据此判定「手型光标」归属
+        this.hwnd := hwnd  ; 记录消息来源窗口：MOUSELEAVE 要预约给「光标所在的那个窗口」（按钮子控件）
         ; 预约 WM_MOUSELEAVE + 取光标位置：底层手法与剪贴板浮窗共用（见 Common\UiKit.ahk 的说明）
         TrackMouseLeave(hwnd)
         CursorPos(&mx, &my)
@@ -519,15 +519,20 @@ OnMessage(0x2A3, ToolbarHoverLeave)
 ; 悬停按钮时保持手型光标（WM_SETCURSOR 0x20）
 ;   WM_MOUSEMOVE 里 SetCursor 只在鼠标移动时生效；点击 / 窗口激活后系统会重新询问光标，
 ;   这里补一次应答，避免「悬停在按钮上突然变回箭头」。
-;   只对「当前活跃工具栏窗口 + 悬停命中按钮」应答，其他窗口裸 return 交默认处理
-;   （返回空 = 不拦截；不可写 return false，否则会吞掉后续默认处理）。
+;   ⚠️ 归属判定**不能比对 hwnd**：WM_MOUSEMOVE 的 hwnd 是按钮那个 Static 子控件，而 WM_SETCURSOR
+;   经 DefWindowProc 转给父窗口后 hwnd 是工具栏 Gui —— 两者天然不相等，一旦照 hwnd 匹配就答不上来，
+;   系统回落成箭头，下一拍移动又设回手形 = 光标抽搐。故改为「光标是否落在该工具栏窗口矩形内」。
+;   返回空 = 不拦截（交默认处理）；不可写 return false，否则会吞掉后续默认处理。
 ; ------------------------------------------------------------------
 OnMessage(0x20, ToolbarHoverSetCursor)
 
 ToolbarHoverSetCursor(wParam, lParam, msg, hwnd) {
     global ToolbarHoverActive, ToolbarHoverAux
     for st in [ToolbarHoverActive, ToolbarHoverAux] {
-        if IsObject(st) && st.hwnd && st.hwnd = hwnd && st.ctrl {
+        if !IsObject(st) || !st.ctrl || st.ww < 1 || st.wh < 1
+            continue
+        CursorPos(&mx, &my)
+        if (mx >= st.wx && my >= st.wy && mx < st.wx + st.ww && my < st.wy + st.wh) {
             DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", 32649))  ; IDC_HAND
             return true
         }
@@ -545,9 +550,20 @@ ToolbarHoverSetCursor(wParam, lParam, msg, hwnd) {
 global _TbTipGui := 0
 global _TbTipText := 0
 global _TbTipStr := ""
+global _TbTipW := 0, _TbTipH := 0          ; 自然尺寸缓存（重建时量一次，之后复用）
+global _TbTipShown := false                ; 当前是否可见（Hide 后置 false，下次必须真正 Show）
+global _TbTipPx := -99999, _TbTipPy := -99999  ; 上次落点（同点重复调用直接跳过）
 
+; ⚠️ 本函数的调用频率是「每个 WM_MOUSEMOVE 一次」（ToolbarHoverState.HitTestAndRefresh 的
+;   悬停未变分支也会调 SetTip）。早期写法每次都 `Show("AutoSize x-32000")` 再 `Move` 回来，
+;   等于光标每移动 1px 就把提示窗从屏幕外搬一次：既是持续重绘，又会让系统在每次窗口位移后
+;   重新向光标下窗口询问 WM_SETCURSOR —— 而那条应答（ToolbarHoverSetCursor）当时按 hwnd 匹配，
+;   匹配失败就回落成箭头，下一拍 WM_MOUSEMOVE 又设回手形。实测表现就是「光标在手形/箭头间
+;   高频抽搐」（2026-12-08 屏幕录像确认）。故这里做三件事：尺寸只量一次、位置未变不动窗口、
+;   已显示状态下只 Move 不 Show（Show 会引发整窗重算）。
 ToolbarTipShow(text, cx, cy, above := false) {
-    global _TbTipGui, _TbTipText, _TbTipStr, EDIT_TB_BTN_HOVER, EDIT_TB_BTN_TEXT
+    global _TbTipGui, _TbTipText, _TbTipStr, _TbTipW, _TbTipH
+    global _TbTipShown, _TbTipPx, _TbTipPy, EDIT_TB_BTN_HOVER, EDIT_TB_BTN_TEXT
     if (text = "")
         return ToolbarTipHide()
     ; 文案变化 → 整窗重建：AHK 的 Text 控件不会因 .Text 变化重新量宽高，
@@ -561,21 +577,31 @@ ToolbarTipShow(text, cx, cy, above := false) {
         g.MarginX := 8, g.MarginY := 3   ; 紧凑小胶囊（默认边距会让提示条显得空）
         g.BackColor := EDIT_TB_BTN_HOVER
         _TbTipText := g.Add("Text", "Background" EDIT_TB_BTN_HOVER " c" EDIT_TB_BTN_TEXT, text)
+        ; 离屏 AutoSize 量一次自然尺寸（只有这里需要量），量完记住，后续全用缓存
+        try g.Show("NA AutoSize x-32000 y-32000")
+        WinGetPos(, , &_TbTipW, &_TbTipH, g)
         _TbTipGui := g, _TbTipStr := text
+        _TbTipShown := true, _TbTipPx := -99999, _TbTipPy := -99999
     }
-    ; 离屏 AutoSize 量尺寸 → 以按钮中心对齐（cy 为按钮的上/下边缘，above 决定往哪边弹）
-    ; → 钳制在显示器工作区内
-    try _TbTipGui.Show("NA AutoSize x-32000 y-32000")
-    WinGetPos(, , &tw, &th, _TbTipGui)
+    ; 以按钮中心对齐（cy 为按钮的上/下边缘，above 决定往哪边弹）→ 钳制在显示器工作区内
     WorkAreaAt(cx, cy, &ml, &mt, &mr, &mb)
-    px := Min(Max(cx - tw // 2, ml + 4), mr - tw - 4)
-    py := above ? cy - th - 4 : cy + 4
-    py := Min(Max(py, mt + 4), mb - th - 4)
-    _TbTipGui.Move(px, py, tw, th)
+    px := Min(Max(cx - _TbTipW // 2, ml + 4), mr - _TbTipW - 4)
+    py := above ? cy - _TbTipH - 4 : cy + 4
+    py := Min(Max(py, mt + 4), mb - _TbTipH - 4)
+    ; 位置没变且已显示：一个窗口调用都不做（悬停期间绝大多数消息走这里）
+    if (_TbTipShown && px = _TbTipPx && py = _TbTipPy)
+        return
+    if _TbTipShown
+        _TbTipGui.Move(px, py, _TbTipW, _TbTipH)
+    else
+        _TbTipGui.Show("NA x" px " y" py " w" _TbTipW " h" _TbTipH)
+    _TbTipShown := true, _TbTipPx := px, _TbTipPy := py
 }
 
 ToolbarTipHide() {
-    global _TbTipGui
+    global _TbTipGui, _TbTipShown, _TbTipPx, _TbTipPy
+    ; 复位落点：Hide 之后再显示必须真正 Show 一次（Move 不会让隐藏窗口出现）
+    _TbTipShown := false, _TbTipPx := -99999, _TbTipPy := -99999
     if IsObject(_TbTipGui)
         try _TbTipGui.Hide()
 }
