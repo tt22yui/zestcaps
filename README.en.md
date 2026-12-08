@@ -2,7 +2,7 @@
 
 > **[简体中文](README.md) | English**
 
-> v0.5.12 — [AGPL-3.0](LICENSE)
+> v0.5.13 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -158,6 +158,8 @@ src\
 │   └── Startup.ahk     Run-at-startup detection and switching
 ├── DesktopShortcut\
 │   └── DesktopShortcut.ahk  Desktop shortcut create/delete
+├── Elevation\
+│   └── Elevation.ahk   Administrator privileges (elevated restart / elevated logon task)
 ├── Splash\
 │   └── Splash.ahk      Startup splash animation (GDI+ layered window, pure code)
 ├── Indicator\
@@ -264,7 +266,7 @@ test\                   Tests: Yunit unit tests / GUI regression / load smoke / 
 - `config.ini`: feature toggles and configurable hotkeys
   - Initial feature toggle states, written back immediately from the settings window (no save or restart) (note the sections: `IndicatorEnabled` lives in `[Indicator]`, the rest in `[Features]`, while recycle bin and clipboard params have their own sections):
     - `[Indicator]`: `IndicatorEnabled`
-    - `[Features]`: `ClipboardListEnabled`, `ScreenshotEnabled`, `SplashEnabled`, `StartupEnabled`, `DesktopShortcutEnabled`, `RecycleBinEnabled`, `AutoResetEnglishEnabled`, `LauncherEnabled` (app launcher, **defaults to 1**; when off the hotkey is not registered)
+    - `[Features]`: `ClipboardListEnabled`, `ScreenshotEnabled`, `SplashEnabled`, `StartupEnabled`, `DesktopShortcutEnabled`, `AdminStartupEnabled` (run elevated at logon via a scheduled task; mutually exclusive with `StartupEnabled`), `RecycleBinEnabled`, `AutoResetEnglishEnabled`, `LauncherEnabled` (app launcher, **defaults to 1**; when off the hotkey is not registered)
     - `[LauncherApps]`: manual launcher entries, one `name=target` per line (target may be a program path, a full command line or a URL; lines starting with `;` / `#` are comments)
     - `[Clipboard]`: `Limit` (clipboard history item limit, 10–500, applies to regular history only), `KeepDays` (retention time, `0` = unlimited, cleans regular history only)
     - `[RecycleBin]`: `KeepDays` (retention days), `Time` (daily execution time `HH:mm`)

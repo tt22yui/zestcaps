@@ -2,7 +2,7 @@
 
 > **简体中文 | [English](README.en.md)**
 
-> v0.5.12 — [AGPL-3.0](LICENSE)
+> v0.5.13 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -220,6 +220,8 @@ src\
 │   └── Startup.ahk     开机启动检测与切换
 ├── DesktopShortcut\
 │   └── DesktopShortcut.ahk  桌面快捷方式创建与删除
+├── Elevation\
+│   └── Elevation.ahk   管理员权限（提权重启 / 开机提权计划任务）
 ├── Splash\
 │   └── Splash.ahk      启动闪屏动画（GDI+ 分层窗口，纯代码绘制）
 ├── Indicator\
@@ -327,7 +329,7 @@ test\                    测试：Yunit 单测 / GUI 回归 / 加载冒烟 / 沙
 - `config.ini`：功能开关与可配置快捷键
   - 功能开关初始状态，设置窗口改动即写回、无需重启（注意分段：`IndicatorEnabled` 在 `[Indicator]` 段，其余开关在 `[Features]` 段，回收站与剪贴板参数各有独立段）：
     - `[Indicator]` 段：`IndicatorEnabled`
-    - `[Features]` 段：`ClipboardListEnabled`、`ScreenshotEnabled`、`SplashEnabled`、`StartupEnabled`、`DesktopShortcutEnabled`、`RecycleBinEnabled`、`AutoResetEnglishEnabled`、`LauncherEnabled`（应用启动器，**默认 1**，关闭后不注册热键）
+    - `[Features]` 段：`ClipboardListEnabled`、`ScreenshotEnabled`、`SplashEnabled`、`StartupEnabled`、`DesktopShortcutEnabled`、`AdminStartupEnabled`（以管理员身份开机启动，建计划任务、与 `StartupEnabled` 二选一）、`RecycleBinEnabled`、`AutoResetEnglishEnabled`、`LauncherEnabled`（应用启动器，**默认 1**，关闭后不注册热键）
     - `[LauncherApps]` 段：手写启动项，一行一个 `名称=目标`（目标可填程序路径、整条命令行或网址；`;` / `#` 开头的行视为注释）
     - `[Clipboard]` 段：`Limit`（剪贴板历史条数上限，10-500，只限制普通历史）、`KeepDays`（保留时间，`0` = 不限，只清理普通历史）
     - `[RecycleBin]` 段：`KeepDays`（保留天数）、`Time`（每日执行时刻 `HH:mm`）
