@@ -142,9 +142,12 @@ OpenSettings(page := 0) {
 }
 
 ; ---- 通用页：启动相关设置 ----
+; 几何（2026-12 整理）：两框统一 104 高、行距 24px，页面底部收在 y256（底栏 y264 之上留 8px）。
+; 原来「启动选项」高 140 只放三行、下半截空了 48px，而「管理员权限」挤在 68 里（8pt 状态字
+; 贴着框边、按钮与复选框基线差 2px），两个框的疏密完全不对等。
 _SettingsBuildGeneral(gui, c) {
     global StartupEnabled, SplashEnabled, DesktopShortcutEnabled, AdminStartupEnabled
-    gui.Add("GroupBox", "x28 y40 w332 h140", "启动选项")
+    gui.Add("GroupBox", "x28 y40 w332 h104", "启动选项")
     c.cbStartup := gui.Add("CheckBox", "x44 y64 w306", "开机自动启动")
     c.cbStartup.Value := StartupEnabled
     c.cbSplash := gui.Add("CheckBox", "x44 y88 w306", "启动闪屏动画")
@@ -160,16 +163,22 @@ _SettingsBuildGeneral(gui, c) {
     ; ---- 管理员权限：CapsLock 在「以管理员身份运行」的窗口里（WorkBuddy / 任务管理器等）
     ;      按键会被 UIPI 挡在普通权限进程之外，只有本程序也提权才能接管（详见 Elevation.ahk）
     ;      开机启动与提权开机启动二选一：同开会起两个实例，开提权时由 Apply 自动关掉启动文件夹快捷方式
-    gui.Add("GroupBox", "x28 y188 w332 h68", "管理员权限")
-    c.txtElevation := gui.Add("Text", "x44 y204 w306 h16"
-        , IsElevated() ? "当前：已以管理员身份运行" : "当前：普通权限（管理员窗口里 CapsLock 不生效）")
-    c.txtElevation.SetFont("s8")
-    c.btnElevate := gui.Add("Button", "x44 y224 w132 h24", "以管理员身份重启")
+    ;      这条互斥在 Apply 里是静默发生的（勾管理员启动会顺手把「开机自动启动」取消勾选），
+    ;      界面上必须写出来，否则用户只会看到上面那个框自己变空
+    gui.Add("GroupBox", "x28 y152 w332 h104", "管理员权限")
+    c.txtElevation := gui.Add("Text", "x44 y174 w306 h16"
+        , IsElevated() ? "当前：已以管理员身份运行" : "当前：普通权限 · 管理员窗口里 CapsLock 不生效")
+    c.txtElevation.SetFont("s8 c60646C")
+    ; 按钮 y198 h24（中心 210）；复选框 y200 h20（中心 210）—— 两者基线对齐
+    c.btnElevate := gui.Add("Button", "x44 y198 w132 h24", "以管理员身份重启")
     c.btnElevate.Enabled := !IsElevated()          ; 已提权时置灰：没有可重启的目标
     c.btnElevate.OnEvent("Click", _SettingsElevate)
-    c.cbAdminStartup := gui.Add("CheckBox", "x186 y228 w160 h20", "开机以管理员启动")
+    c.cbAdminStartup := gui.Add("CheckBox", "x186 y200 w160 h20", "开机以管理员启动")
     c.cbAdminStartup.Value := AdminStartupEnabled
     c.cbAdminStartup.OnEvent("Click", (*) => SettingsApplyItem(c, "AdminStartup"))
+    ; 互斥说明：8pt 灰字，压在框内最后一行（框底 256，留 14px 呼吸）
+    c.txtAdminHint := gui.Add("Text", "x44 y226 w306 h16", "勾选后接管「开机自动启动」，两者二选一")
+    c.txtAdminHint.SetFont("s8 c60646C")
 }
 
 ; ---- 提权重启：成功时旧进程已经 ExitApp（新实例接管），只有失败才回到这里 ----
