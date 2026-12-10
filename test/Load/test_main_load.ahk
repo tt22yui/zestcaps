@@ -19,6 +19,7 @@ SplashEnabled := false         ; 跳过闪屏窗口
 #Include "..\..\src\Elevation\Elevation.ahk"     ; 管理员权限（设置页「通用」页依赖）
 #Include "..\..\src\Indicator\IME.ahk"
 #Include "..\..\src\Indicator\Indicator.ahk"
+#Include "..\..\src\InputSwitch\ModifierWatch.ahk"   ; 与 Main 一致：须在 CapsLock 之前
 #Include "..\..\src\InputSwitch\CapsLock.ahk"
 #Include "..\..\src\Clipboard\Clipboard.ahk"   ; 剪贴板模块（历史列表：Text/Store/History/ListUI）
 #Include "..\..\src\Screenshot\Screenshot.ahk"

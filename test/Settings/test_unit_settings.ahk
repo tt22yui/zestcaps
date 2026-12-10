@@ -36,6 +36,7 @@ DEBUG_LOG_ENABLED := false     ; 屏蔽日志写入
 #Include "..\..\src\Clipboard\Clipboard.ahk"
 #Include "..\..\src\Screenshot\Screenshot.ahk"
 #Include "..\..\src\Lib\Gdip_All_v2.ahk"   ; 显式引入 Gdip（验证它不再覆盖内置 IsNumber/IsInteger）
+#Include "..\..\src\InputSwitch\ModifierWatch.ahk"   ; 「诊断」页的开关调 ModifierWatchSetEnabled
 #Include "..\..\src\Settings\Settings.ahk"
 
 class SettingsUnitTest {
@@ -83,9 +84,9 @@ class SettingsUnitTest {
         ; 更新入口并回「关于」页（0.6.0 曾独立成页，现取消）；关于固定为最后一页；
         ; 托盘「有新版本」入口靠页名直达，映射错了会跳到别的页
         Yunit.Assert(SettingsPageIndexByName("通用") = 1, "通用应为第 1 页")
-        Yunit.Assert(SettingsPageIndexByName("关于") = 7, "关于应为第 7 页（最后一页），实际: " SettingsPageIndexByName("关于"))
+        Yunit.Assert(SettingsPageIndexByName("关于") = 8, "关于应为第 8 页（最后一页），实际: " SettingsPageIndexByName("关于"))
         Yunit.Assert(SettingsPageIndexByName("更新") = 1, "「更新」页已取消，应回退第 1 页")
-        Yunit.Assert(SETTINGS_PAGE_NAMES.Length = 7, "导航应有 7 页，实际: " SETTINGS_PAGE_NAMES.Length)
+        Yunit.Assert(SETTINGS_PAGE_NAMES.Length = 8, "导航应有 8 页，实际: " SETTINGS_PAGE_NAMES.Length)
         ; 不存在的页名回退第 1 页（不抛错）
         Yunit.Assert(SettingsPageIndexByName("不存在的页") = 1, "未知页名应回退第 1 页")
     }
@@ -96,7 +97,8 @@ class SettingsUnitTest {
         Yunit.Assert(d["Indicator"] = 0, "指示器默认关闭（首次运行原则）")
         Yunit.Assert(d["Clipboard"] = 0, "剪贴板历史默认关闭")
         Yunit.Assert(d["Screenshot"] = 0, "截图默认关闭")
-        Yunit.Assert(d["Launcher"] = 1, "启动器是唯一默认开启的功能")
+        Yunit.Assert(d["Launcher"] = 1, "启动器默认开启（与诊断日志同为默认开的功能）")
+        Yunit.Assert(d["Diagnostic"] = 1, "诊断日志默认开启：出问题前没开就白等了")
         Yunit.Assert(d["ClipLimit"] = CLIP_LIMIT_DEFAULT, "保留条数应取 Config 默认值")
         Yunit.Assert(d["AutoResetSeconds"] = AUTO_RESET_DEFAULT_SECONDS, "空闲时长应取 Config 默认档")
         Yunit.Assert(d["RBKeepDays"] = RB_DEFAULT_KEEP_DAYS, "回收站保留天数应取 Config 默认值")

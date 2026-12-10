@@ -18,7 +18,7 @@
 ; SettingsPage 包装对象在 Add 时统一右移 SETTINGS_PAGE_DX，避免逐行改坐标。
 ; ==================================================================
 
-SETTINGS_PAGE_NAMES := ["通用", "指示器", "剪贴板", "截图", "回收站", "启动器", "关于"]
+SETTINGS_PAGE_NAMES := ["通用", "指示器", "剪贴板", "截图", "回收站", "启动器", "诊断", "关于"]
 SETTINGS_PAGE_DX := 118        ; 页内坐标整体右移量（留出左侧 120px 导航栏）
 global SETTINGS_CTRLS := ""    ; 最近一次打开窗口的控件集合（供 GUI 回归测试直接操作，正式流程不读）
 
@@ -116,7 +116,7 @@ OpenSettings(page := 0) {
     ctrls.pages := []
     for build in [_SettingsBuildGeneral, _SettingsBuildIndicator, _SettingsBuildClipboard
         , _SettingsBuildScreenshot, _SettingsBuildRecycleBin, _SettingsBuildLauncher
-        , _SettingsBuildAbout] {
+        , _SettingsBuildDiagnostic, _SettingsBuildAbout] {
         ; ⚠️ 循环变量别叫 page：AHK v2 的 for 变量会泄漏到函数作用域，会把上面同名参数 page 覆盖掉
         ;（症状：打开设置窗口直接抛 "Expected a Number but got a SettingsPage."，窗口根本出不来）
         pg := SettingsPage(settingsGui, SETTINGS_PAGE_DX)
@@ -390,6 +390,39 @@ _RecycleBinRunNow(c) {
     SettingsStatus(c, "")
     c.btnRecycleNow.Text := "已派发"
     c.btnRecycleNow.Enabled := false
+}
+
+; ---- 诊断页：诊断日志总开关 ----
+; 这一页只干一件事：把「排查输入异常」那类辅助记录一次开/关掉。
+;   记录内容 = 修饰键看门狗（卡住 / 长时间按住）+ 按键注入探针 + 粘贴埋点，见 DebugLog.ahk 的 DiagLog。
+;   关掉后看门狗连采样都停（不是只不写日志），见 InputSwitch\ModifierWatch.ahk。
+; 为什么不放进「通用」：这类日志只在出事时才有人关心，混在常用开关里反而容易被误关；
+;   单独一页也方便以后把「导出日志 / 清理日志」一并放进来。
+_SettingsBuildDiagnostic(gui, c) {
+    global DiagnosticLogEnabled
+    gui.Add("GroupBox", "x28 y40 w332 h120", "诊断")
+    c.cbDiag := gui.Add("CheckBox", "x44 y62 w306", "启用诊断日志")
+    c.cbDiag.Value := DiagnosticLogEnabled
+    gui.SetFont("s8 c60646C")
+    ; 只写「这个开关干什么」：细节（采样周期、判据、自愈）都在 ModifierWatch.ahk 的注释里，
+    ; 界面上多写会撑爆 306px 的行宽（8pt 下一行约 26 字）
+    gui.Add("Text", "x44 y88 w306 h32", "记录按键异常，用于排查「修饰键卡住」等问题。")
+    gui.SetFont("s9 cDefault")
+    c.btnLogDir := gui.Add("Button", "x44 y126 w110 h24", "打开日志目录")
+    c.btnLogDir.OnEvent("Click", _SettingsOpenLogDir)
+    ; 即时生效：写配置 + 启停看门狗（不必重启）
+    c.cbDiag.OnEvent("Click", (*) => SettingsApplyItem(c, "Diagnostic"))
+}
+
+; 「打开日志目录」：诊断时第一件事就是找日志，省得用户自己翻安装目录
+_SettingsOpenLogDir(*) {
+    global DEBUG_LOG_FILE
+    try {
+        SplitPath DEBUG_LOG_FILE, , &dir
+        Run 'explorer.exe "' dir '"'
+    } catch as err {
+        DebugLog("打开日志目录失败: " err.Message)
+    }
 }
 
 ; ---- 关于页：版本信息 + 检查/下载更新 ----

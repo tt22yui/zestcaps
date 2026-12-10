@@ -26,6 +26,7 @@
 ;                  / IME_TSF_TOGGLE_KEY / IME_TSF_KEY_HOLD_MS）
 ;       Indicator\IME.ahk（ReadIMEState / IMEIsChinese / SetIMEMode / DetectIMCValid / 跟踪状态）
 ;       Indicator\Indicator.ahk（ShowInputIndicator）
+;       InputSwitch\ModifierWatch.ahk（ModInjBegin / ModInjRelease：注入探针 + 残留兜底）
 ; ==================================================================
 
 global CapsDown := false      ; 是否处于「已按下、尚未松开」
@@ -175,21 +176,30 @@ IME_Switch() {
 ;   ⚠️ 不要在发键前「清理修饰键」（例如无脑发 {Shift up}）：微信输入法会把这个孤立的
 ;      Shift up 当成一次中英切换，等于先切一次再切一次，净效果为零（实测）。
 ;      进入本函数时按下的 CapsLock 已被 $(CapsLock) 热键拦下，不会残留修饰键。
+;   ⚠️ 整段必须包在 try/finally 里（ModInjBegin / ModInjRelease）：down 与 up 是分开的
+;      四次 SendInput，中间任何异常或中断都会把 Ctrl 永久留在按下状态 —— 这就是
+;      「Shift / Ctrl 莫名被按住」在本程序里唯一的可能来源。finally 里的 ModInjRelease
+;      会在发现「逻辑按下但物理已抬」的残留时补发 up，并留下一条日志。
 ; ==================================================================
 TSF_ToggleIMEByKey() {
     global IME_TSF_TOGGLE_KEY, IME_TSF_KEY_HOLD_MS
-    if (IME_TSF_TOGGLE_KEY = "Ctrl+Space") {
-        SendInput "{LControl down}"
-        Sleep IME_TSF_KEY_HOLD_MS
-        SendInput "{Space down}"
-        Sleep 30
-        SendInput "{Space up}"
-        Sleep 20
-        SendInput "{LControl up}"
-    } else {
-        SendInput "{LShift down}"
-        Sleep IME_TSF_KEY_HOLD_MS
-        SendInput "{LShift up}"
+    ModInjBegin("TSF 切中英(" IME_TSF_TOGGLE_KEY ")")
+    try {
+        if (IME_TSF_TOGGLE_KEY = "Ctrl+Space") {
+            SendInput "{LControl down}"
+            Sleep IME_TSF_KEY_HOLD_MS
+            SendInput "{Space down}"
+            Sleep 30
+            SendInput "{Space up}"
+            Sleep 20
+            SendInput "{LControl up}"
+        } else {
+            SendInput "{LShift down}"
+            Sleep IME_TSF_KEY_HOLD_MS
+            SendInput "{LShift up}"
+        }
+    } finally {
+        ModInjRelease()
     }
 }
 
@@ -238,9 +248,22 @@ CapsNowMs() {
 ; ==================================================================
 ; 退出时释放可能残留的修饰键（Main.ahk 顶层 OnExit 注册）
 ; 说明：改造后不再注入 Ctrl+Space，正常路径不会残留修饰键；此处仅作退出兜底。
+; ⚠️ 不能无脑发 {Shift up}：微信输入法会把孤立的 Shift up 当成一次中英切换，
+;    于是每次退出（含提权重启）都可能莫名切一次中英（2026-12-07 实测）。
+;    改为只释放「逻辑按下」的键，并先把当时的状态写进日志，事后可追。
 ; ==================================================================
 ForceReleaseModifiers() {
-    SendInput "{Ctrl up}{Alt up}{Shift up}{LWin up}{RWin up}"
+    down := ""
+    for name in ["Ctrl", "Alt", "Shift", "LWin", "RWin"] {
+        if GetKeyState(name)
+            down .= name " "
+    }
+    if (down != "") {
+        DebugLog("OnExit: 释放残留修饰键 " Trim(down))
+        SendInput "{Ctrl up}{Alt up}{Shift up}{LWin up}{RWin up}"
+    } else {
+        DebugLog("OnExit: 无残留修饰键，跳过释放")
+    }
     SetCapsLockState false
 }
 

@@ -32,6 +32,7 @@ DEBUG_LOG_ENABLED := false                 ; 屏蔽日志写入
 ; 加载前强制关闭开关：避免测试期间注册定时器 / 派发真实清理
 RecycleBinEnabled := false
 #Include "..\..\src\RecycleBin\RecycleBin.ahk"
+#Include "..\..\src\InputSwitch\ModifierWatch.ahk"   ; 「诊断」页的开关调 ModifierWatchSetEnabled
 #Include "..\..\src\Settings\Settings.ahk"
 
 ; 看门狗：15 秒强制关闭窗口并退出（防止窗口残留/卡死打扰用户）
@@ -177,8 +178,8 @@ if IsObject(SETTINGS_CTRLS) {
 }
 
 ; ---- 快捷键：跟着功能页走，录制框显示可读写法，不再是原始 AHK 串 ----
-Check(SETTINGS_PAGE_NAMES.Length = 7, "导航应有 7 项（「更新」页已并入「关于」，且无单独的「快捷键」页），实际 " SETTINGS_PAGE_NAMES.Length)
-Check(SETTINGS_PAGE_NAMES[7] = "关于", "第 7 页应为「关于」（更新按钮在其内），实际 [" SETTINGS_PAGE_NAMES[7] "]")
+Check(SETTINGS_PAGE_NAMES.Length = 8, "导航应有 8 项（「更新」页已并入「关于」，无单独的「快捷键」页，2026-12 新增「诊断」页），实际 " SETTINGS_PAGE_NAMES.Length)
+Check(SETTINGS_PAGE_NAMES[8] = "关于", "第 8 页应为「关于」（更新按钮在其内），实际 [" SETTINGS_PAGE_NAMES[8] "]")
 Check(IsObject(SETTINGS_CTRLS), "OpenSettings 暴露控件集合（供测试直接操作）")
 if IsObject(SETTINGS_CTRLS) {
     c := SETTINGS_CTRLS

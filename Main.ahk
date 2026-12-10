@@ -21,6 +21,7 @@
 #Include "src\Elevation\Elevation.ahk"            ; 管理员权限（提权重启 / 开机提权计划任务）
 #Include "src\Indicator\IME.ahk"                 ; 输入法状态检测
 #Include "src\Indicator\Indicator.ahk"           ; 输入状态指示器
+#Include "src\InputSwitch\ModifierWatch.ahk"      ; 修饰键看门狗（卡键现场记录，须在 CapsLock 前）
 #Include "src\InputSwitch\CapsLock.ahk"          ; CapsLock 键行为
 #Include "src\InputSwitch\AutoResetEnglish.ahk"  ; 空闲自动复位到英文（依赖指示器）
 #Include "src\Clipboard\Clipboard.ahk"           ; 剪贴板模块（历史列表）

@@ -27,6 +27,9 @@ DebugLog("=== 脚本启动 v" APP_VERSION "（总加载耗时 " (A_TickCount - S
 
 ; ==================================================================
 ; 启动动作（顺序即依赖顺序）
+;   ModifierWatchStart    —— 修饰键看门狗：采样 8 个修饰键的逻辑/物理态，命中阈值才写日志；
+;                            受设置页「诊断 → 诊断日志」总开关控制（DiagnosticLogEnabled）
+;                            （排查「Shift / Ctrl 莫名被按住」，见 InputSwitch\ModifierWatch.ahk）
 ;   InitStartupShortcut   —— 按配置补齐被删的开机启动快捷方式
 ;   InitDesktopShortcut   —— 按配置补齐被删的桌面快捷方式
 ;   RegisterCustomHotkeys —— 剪贴板列表 / 区域截图 / 应用启动器等可配置热键，见 src\Hotkeys\Hotkeys.ahk
@@ -38,6 +41,7 @@ DebugLog("=== 脚本启动 v" APP_VERSION "（总加载耗时 " (A_TickCount - S
 ;    include 这些模块做检查时会带上对应副作用，写测试时请注意。
 ; ==================================================================
 AppStart() {
+    ModifierWatchStart()
     InitStartupShortcut()
     InitDesktopShortcut()
     RegisterCustomHotkeys()

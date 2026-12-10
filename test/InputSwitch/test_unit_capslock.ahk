@@ -23,6 +23,7 @@ DEBUG_LOG_ENABLED := false
 ; 不加载整个 Indicator（它会建 GUI 与定时器，属 GUI 测试范围）
 ShowInputIndicator() {
 }
+#Include "..\..\src\InputSwitch\ModifierWatch.ahk"   ; 注入探针（ModInjBegin / ModInjRelease）
 #Include "..\..\src\InputSwitch\CapsLock.ahk"
 
 class CapsLockUnitTest {

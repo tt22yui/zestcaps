@@ -37,6 +37,7 @@ SettingsDefaultValues() {
         "RBKeepDays", RB_DEFAULT_KEEP_DAYS,
         "RBTime", RB_DEFAULT_TIME,
         "Launcher", 1,
+        "Diagnostic", 1,
         "ClipListKey", CLIP_LIST_KEY_DEFAULT,
         "ScreenshotKey", SCREENSHOT_KEY_DEFAULT,
         "LauncherKey", LAUNCHER_KEY_DEFAULT
@@ -118,6 +119,7 @@ SettingsApplyItemRaw(c, item) {
         case "RBTime":           return SettingsApplyRBTime(c)
         case "Launcher":         return SettingsApplyLauncher(c)
         case "LauncherKey":      return SettingsApplyHotkey(c, "Launcher")
+        case "Diagnostic":       return SettingsApplyDiagnostic(c)
     }
     return "未知设置项：" item
 }
@@ -513,6 +515,22 @@ SettingsApplyLauncher(c) {
 }
 
 ; ==================================================================
+; 诊断页
+; ==================================================================
+; 诊断日志总开关：写配置 + 立即启停看门狗（关掉时连采样都停，不是只不写日志）
+SettingsApplyDiagnostic(c) {
+    on := c.cbDiag.Value
+    err := SettingsWriteIni("Diagnostics", "Enabled", on ? 1 : 0)
+    if (err != "") {
+        c.cbDiag.Value := !on
+        return err
+    }
+    ; 全局变量由 ModifierWatchSetEnabled 一并同步，这里不重复赋值（两处写容易漂移）
+    ModifierWatchSetEnabled(on)
+    return ""
+}
+
+; ==================================================================
 ; 「恢复默认设置」：确认 → 控件回默认 → 逐项即时应用
 ; 范围是全部设置（含开机启动 / 桌面快捷方式），但不删除剪贴板历史与回收站文件
 ; ==================================================================
@@ -544,6 +562,7 @@ SettingsRestoreDefaults(gui, c) {
     c.cbScreenshot.Value := d["Screenshot"]
     c.rbCheck.Value := d["RecycleBin"]
     c.cbLauncher.Value := d["Launcher"]
+    c.cbDiag.Value := d["Diagnostic"]
     HotkeyBoxSet(c.hkPaste, d["ClipListKey"])
     HotkeyBoxSet(c.hkShot, d["ScreenshotKey"])
     HotkeyBoxSet(c.hkLauncher, d["LauncherKey"])
@@ -578,7 +597,7 @@ SettingsRestoreDefaults(gui, c) {
         "Clipboard", "ClipLimit", "ClipKeep", "ClipListKey",
         "Screenshot", "ScreenshotKey",
         "RecycleBin", "RBKeepDays", "RBTime",
-        "Launcher", "LauncherKey"]
+        "Launcher", "LauncherKey", "Diagnostic"]
     firstErr := ""
     for item in order {
         err := SettingsApplyItemRaw(c, item)

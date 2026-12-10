@@ -54,6 +54,10 @@ ClipPasteText(text) {
         SetWinDelay(20)
         Sleep 60
     }
+    ; 埋点：Ctrl+Enter 触发的粘贴，此刻物理 Ctrl 往往还按着 —— 记一条，日后对上「Ctrl 像被按住」
+    ;   的时间点（Send "^v" 本身是原子的 down/up 序列，不会把 Ctrl 留在按下状态）
+    if GetKeyState("Ctrl", "P")
+        DiagLog("粘贴: 发送 ^v 时物理 Ctrl 仍按下")
     Send "^v"
 }
 

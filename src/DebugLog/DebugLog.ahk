@@ -13,6 +13,17 @@ DebugLog(msg) {
     DebugLogWrite(msg, false)
 }
 
+; 诊断日志：只给「排查输入异常」这类辅助记录用（修饰键看门狗 / 注入探针 / 粘贴埋点）。
+; 开关是设置页「诊断」页的「诊断日志」（config.ini [Diagnostics] Enabled，默认开）——
+; 关掉后这些记录一律不写；启动、剪贴板、截图等普通日志仍走 DebugLog，不受影响。
+; 为什么单独一层：这类日志是「事后取证」用的，用户不想让日志变吵时只会关它，不该连普通日志一起关。
+DiagLog(msg) {
+    global DiagnosticLogEnabled
+    if !DiagnosticLogEnabled
+        return
+    DebugLogWrite(msg, false)
+}
+
 ; 无视 DEBUG_LOG_ENABLED 强制写一行 —— 只给「全局未捕获异常」这类必须留痕的路径用，
 ; 别当后门滥用：正式版用户可能把调试日志关掉，但异常本身必须能追溯，否则出问题时
 ; 程序彻底静默，连排障入口都没有（参考 ALTRun 的 ErrorHandler）
