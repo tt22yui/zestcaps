@@ -1,17 +1,20 @@
 ; ==================================================================
-; GUI 回归：滚动截图主流程（手动滚动模式）
+; GUI 回归：滚动截图主流程（手动滚动模式，单形态提示条）
 ;
 ; 验证（收尾后的返回契约是**字符串**，见 ScrollCapture.ahk 顶部）：
-;   1) 静态区域（画面始终不变）：不投递任何输入，画面静止到阈值后自动收尾，
-;      提示条切到「结果态」—— 「完成」隐藏、「复制」「保存」「取消」可见，
-;      状态文字带拼好的尺寸；点「取消」→ 返回 "cancel"；
-;   2) 再跑一遍点「复制」→ 返回 "copy"，且剪贴板里真的有图（CF_DIB，格式 8）；
-;   3) Esc 取消路径仍然成立：ScreenshotEscCancel 触发后返回 "cancel"；
-;   4) 三条路径都**没有创建标注编辑窗**，结束后 Esc 回调复位、提示条/缩略条不残留。
-;   5) 提示条两态布局（ControlGetPos 读真实控件矩形，替代肉眼看截图）：
-;      拼接态「完成|取消」紧邻（间距 6px；修复前是 138px 的空洞）；
-;      结果态「复制|保存|取消」不重叠、顺序正确、「取消」排最右且不出提示条；
-;      「保存」正好占用拼接态「取消」那一格（建序 done→copy→cancel→save 的直接推论）。
+;   1) 自动收尾**不等于结束**：静态区域（画面始终不变）等静止阈值后状态文字变成
+;      「已拼接 300 × 200」，三个按钮仍然可点 —— 点「取消」→ 返回 "cancel"；
+;   2) **拼接中点「复制」**（不点任何前置按钮）→ 返回 "copy"，且剪贴板里真的有图
+;      （CF_DIB，格式 8）。这一段的核心是「少点一次」：断言的硬证据有三条 ——
+;      点击那一刻的状态文字仍是「（滚动页面继续拼接）」（ProbeVis 直接观测，不靠推断）、
+;      整轮只指向过「复制」一个按钮、流程在静止阈值之前就结束；
+;   3) Esc 取消路径仍然成立：ScreenshotEscCancel 触发后返回 "cancel"（探针照开、只扫描不点击，
+;      顺带证明拼接中三个按钮都已可见）；
+;   4) 提示条**没有**「完成」按钮：探针每拍都扫描全部控件（与是否点过按钮无关），
+;      出现「完成」就置 ProbeDoneSeen，三段都断言它恒假；
+;   5) 单形态布局（ControlGetPos 读真实控件矩形，替代肉眼看截图）：
+;      「复制 | 保存 | 取消」相邻不重叠、顺序正确、「取消」排最右且不出提示条；
+;   6) 三条路径都**没有创建标注编辑窗**，结束后 Esc 回调复位、提示条/缩略条不残留。
 ;
 ; 未覆盖：「保存」按钮的落盘路径 —— 它会弹系统另存为对话框（阻塞、需人工），
 ;   由 ScrollResultSave 的纯逻辑部分各自保证；本用例只走「取消」与「复制」两条无对话框路径。
@@ -24,7 +27,7 @@
 ;      的自绘大窗（Editor.ahk: Gui("-Caption +AlwaysOnTop -DPIScale +E0x80000")），
 ;      缩略进度条也是分层窗口 —— 流程结束后两种都不该存在。
 ;
-; 只覆盖「主循环 + 收尾 + 结果态」；拼接正确性由纯逻辑单测
+; 只覆盖「主循环 + 收尾 + 等输出方式」；拼接正确性由纯逻辑单测
 ; test_unit_scroll.ahk（合成位图，无窗口）负责，两者分工不重叠。
 ;
 ; 本用例会创建可见窗口并抓屏 → 必须走 Windows Sandbox（test\sandbox\），
@@ -81,8 +84,7 @@ global gv1 := 0
 
 _Cleanup() {
     global gv1
-    try SetTimer(ProbeResultBar, 0)
-    try SetTimer(ProbeStitchBar, 0)
+    try SetTimer(ProbeBar, 0)
     try gv1.Destroy()
     gv1 := 0
 }
@@ -111,7 +113,7 @@ Describe(v) {
     return (t = "String") ? "`"" v "`"" : t
 }
 
-; 观测值（不是断言）：把实测布局写进结果文件，便于与 design 基线（406/478 宽、格距 72）对齐
+; 观测值（不是断言）：把实测布局写进结果文件，便于与基线（barW≈474、格距 72）对齐
 Info(text) {
     global resultFile
     try FileAppend "INFO " text "`n", resultFile
@@ -133,82 +135,44 @@ BarWidth(hwnd) {
 }
 
 ; ------------------------------------------------------------------
-; 结果态探针：主线程阻塞在 RunScrollCapture 里，只有它 Sleep 期间定时器（pseudo-thread）
-; 才能跑 —— 这里就靠这一点把「看结果态控件 → 点按钮」塞进去。
+; 提示条探针：主线程阻塞在 RunScrollCapture 里，只有它 Sleep 期间定时器（pseudo-thread）
+; 才能跑 —— 就靠这一点把「读控件状态 → 点按钮」塞进去。
 ;
-; 为什么要等 done 隐藏 + copy/save 可见才点：拼接阶段「取消」按钮同样可见，
-;   早点就会变成「拼接中途取消」，测不到结果态。
+; 什么时候点：三个按钮都可见，且状态文字里出现了 ProbeReady 指定的那段文字。
+;   1) 用「已拼接」→ 等自动收尾后再点（验证收尾不结束流程）；
+;   2) 用「×」→ 第一帧拼上就点（验证拼接中途一次点击即出结果）。
 ; 为什么用 ControlClick 而不是模拟鼠标：不移动用户光标，也不需要窗口在前台。
 ; 控件按**文字**定位（不按 ClassNN 序号）：界面以后加/减按钮时序号会变，文字不会。
-; 兜底：万一 ControlClick 在某些环境里对脚本自身的 GUI 不生效，下一拍窗口仍在结果态，
+; 兜底：万一 ControlClick 在某些环境里对脚本自身的 GUI 不生效，下一拍流程还没结束，
 ;   就直接给按钮发 BM_CLICK（0xF5）—— 由按钮自己产生 BN_CLICKED，与鼠标点击等效。
-;   只兜一次（ProbeRetried），避免长驻结果态时反复点击。
-; 已实测（20261210 专项探针，5/5 送达）：离屏（x-32000）+ 定时器 pseudo-thread 下
-;   ControlClick 都能把 Click 送进脚本自己的 Gui 按钮，所以正常路径不需要兜底；
-;   兜底只作为环境异常时的保险留着，且必须写成「省略 Control 参数」的形式——见下面的注释。
+;   只兜一次（ProbeRetried），避免反复点击。
 ; ------------------------------------------------------------------
-global ProbeTarget := ""      ; 本轮要点哪个按钮（"" = 不点，只跑纯取消路径）
-global ProbeVis := 0          ; 本轮探到的结果态控件状态（{done, copy, save, cancel, status, …x/w, barW}）
-global ProbeClicked := false  ; 已经点过（不再点第二次）
+global ProbeTarget := ""      ; 本轮要点哪个按钮（"" = 不点，只扫描记录）
+global ProbeReady := ""       ; 状态文字里必须出现这段才点（"" = 按钮一出现就点）
+global ProbeVis := 0          ; **第一次点击之前**那一拍的真实控件状态（ProbeClicked 后不再覆盖）
+global ProbeHitLabels := ""   ; 本轮指向过的按钮文字（形如 "[复制]"），断言「只指向过一个按钮」
+global ProbeClicks := 0       ; 本轮发出的点击消息数（含 BM_CLICK 兜底，正常 1、最多 2）
+global ProbeClicked := false  ; 已经点过（不再发第一次点击）
 global ProbeRetried := false  ; 已经用过 BM_CLICK 兜底
-global ProbeClickPath := ""   ; 本轮真正把流程点结束的驱动方式（ControlClick / ControlClick→BM_CLICK）
-global ProbeStitch := 0       ; 拼接阶段（完成可见）的控件布局，只记第一帧
-global ProbeStitchUsed := false
+global ProbeClickPath := ""   ; 真正把流程点结束的驱动方式
+global ProbeDoneSeen := false ; 是否见过「完成」按钮（单形态下应当始终为 false）
 
-; ------------------------------------------------------------------
-; 拼接态探针：提示条在拼接阶段就已存在（「完成」可见、「复制」「保存」隐藏）。
-; 抓第一帧「完成可见」的布局记下来 —— 本次修的正是这里：
-;   旧版控件建序把「取消」摆到「完成」右侧 138px，两个按钮之间空出一大格；
-;   现建序为 done → copy → cancel → save，「取消」紧跟「完成」（间距 6px，格距 72px）。
-; 不新开定时器、不点任何控件，纯读取。
-; ------------------------------------------------------------------
-ProbeStitchBar() {
-    global ProbeStitch, ProbeStitchUsed, SCROLL_TIP_WIN_TITLE
-    if ProbeStitchUsed
-        return
-    hwnd := WinExist(SCROLL_TIP_WIN_TITLE " ahk_pid " ProcessExist())
-    if !hwnd
-        return
-    st := {done: 0, copy: 0, save: 0, cancel: 0, doneX: 0, doneW: 0, cancelX: 0, cancelW: 0
-        , barW: 0, status: ""}
-    for cls in WinGetControls("ahk_id " hwnd) {
-        text := ""
-        try text := ControlGetText(cls, "ahk_id " hwnd)
-        if (text = "")
-            continue
-        v := 0
-        try v := ControlGetVisible(cls, "ahk_id " hwnd)
-        r := CtrlRect(cls, hwnd)
-        if (text = "完成") {
-            st.done := v, st.doneX := r.x, st.doneW := r.w
-        } else if (text = "复制")
-            st.copy := v
-        else if (text = "保存")
-            st.save := v
-        else if (text = "取消") {
-            st.cancel := v, st.cancelX := r.x, st.cancelW := r.w
-        } else if InStr(text, "拼接")
-            st.status := text
-    }
-    ; 「完成」不可见 = 已切结果态（或还没建好），都不是拼接态布局，继续等
-    if (st.done != 1)
-        return
-    st.barW := BarWidth(hwnd)
-    ProbeStitch := st
-    ProbeStitchUsed := true
-}
-
-ProbeResultBar() {
-    global ProbeTarget, ProbeVis, ProbeClicked, ProbeRetried, ProbeClickPath, SCROLL_TIP_WIN_TITLE
-    if ((ProbeClicked && ProbeRetried) || ProbeTarget = "")
-        return
-    ; 提示条窗口标题由 ScrollUI.ahk 的 ScrollBarCreate / ScrollBarToResult 设定（SCROLL_TIP_WIN_TITLE），
+ProbeBar() {
+    global ProbeTarget, ProbeReady, ProbeVis, ProbeHitLabels, ProbeClicks
+    global ProbeClicked, ProbeRetried, ProbeClickPath, ProbeDoneSeen, SCROLL_TIP_WIN_TITLE
+    ; 提示条窗口标题由 ScrollUI.ahk 的 ScrollBarSetTitle 设定（SCROLL_TIP_WIN_TITLE），
     ; 本进程可能同时有多个 AutoHotkeyGUI 窗口，用标题 + pid 才能唯一定位
     hwnd := WinExist(SCROLL_TIP_WIN_TITLE " ahk_pid " ProcessExist())
     if !hwnd
         return
-    vis := {done: -1, copy: -1, save: -1, cancel: -1, status: "", barW: 0
-        , copyX: 0, copyW: 0, saveX: 0, saveW: 0, cancelX: 0, cancelW: 0}
+
+    ; ----- 扫描：每拍都做，**不受「是否已经点过」影响** -----
+    ; 为什么必须和点击拆开：早先的版本在「点过 + 用过兜底」之后整体 return，此后不再看控件，
+    ;   于是「没看到完成按钮」就退化成「没再看」，只是靠时序巧合（点完 5ms 内状态文字变成
+    ;   「正在生成…」、兜底要求的 "×" 不再匹配）才没变成假阳性。扫描无条件做，语义才成立。
+    vis := {copy: -1, save: -1, cancel: -1, done: -1, status: ""
+        , copyX: 0, copyW: 0, saveX: 0, saveW: 0, cancelX: 0, cancelW: 0
+        , barW: 0, ctrls: 0}
     vis.barW := BarWidth(hwnd)
     target := ""
     for cls in WinGetControls("ahk_id " hwnd) {
@@ -216,44 +180,57 @@ ProbeResultBar() {
         try text := ControlGetText(cls, "ahk_id " hwnd)
         if (text = "")
             continue
+        vis.ctrls++
         v := 0
         try v := ControlGetVisible(cls, "ahk_id " hwnd)
         r := CtrlRect(cls, hwnd)
-        if (text = "完成")
-            vis.done := v
-        else if (text = "复制")
+        if (text = "复制")
             vis.copy := v, vis.copyX := r.x, vis.copyW := r.w
         else if (text = "保存")
             vis.save := v, vis.saveX := r.x, vis.saveW := r.w
         else if (text = "取消")
             vis.cancel := v, vis.cancelX := r.x, vis.cancelW := r.w
-        else if InStr(text, "已拼接")
-            vis.status := text          ; 结果态状态文字（「已拼接 W × H」）
+        else if (text = "完成")
+            vis.done := v, ProbeDoneSeen := true   ; 单形态下不该存在，记下来给断言用
+        else
+            vis.status := text                     ; 剩下的那个 Text 控件就是状态文字
         if (text = ProbeTarget)
             target := cls
     }
-    ; 结果态的判据：完成隐藏 + 复制/保存可见；否则还在拼接阶段，继续等
-    if (vis.done != 0 || vis.copy != 1 || vis.save != 1 || target = "")
+    ; 只在第一次点击之前写：它才是「点击那一刻」的快照；点过之后再覆盖就不是「点击前」了
+    if !ProbeClicked
+        ProbeVis := vis
+
+    ; ----- 点击：本轮不点按钮（Esc 路径）就到此为止，扫描结果留着给主线程断言 -----
+    if (ProbeTarget = "" || ProbeClicked && ProbeRetried)
+        return
+    ; 三个按钮都得可见，否则提示条还没建完，继续等
+    if (vis.copy != 1 || vis.save != 1 || vis.cancel != 1 || target = "")
+        return
+    if (ProbeReady != "" && !InStr(vis.status, ProbeReady))
         return
     if !ProbeClicked {
-        ProbeVis := vis                 ; 记下点击前的真实可视状态，供主线程断言
-        try ControlClick(target, "ahk_id " hwnd)
         ProbeClickPath := "ControlClick"
         ProbeClicked := true
+        if (ProbeHitLabels = "")
+            ProbeHitLabels := "[" ProbeTarget "]"
+        ProbeClicks++
+        try ControlClick(target, "ahk_id " hwnd)
         return
     }
-    ; 上一拍 ControlClick 没让流程结束 → 兜底 BM_CLICK
+    ; 上一拍 ControlClick 没让流程结束 → 兜底 BM_CLICK（点的还是同一个按钮）
     ProbeRetried := true
-    ProbeClickPath := "ControlClick→BM_CLICK"
+    ProbeClickPath .= "→BM_CLICK"
+    ProbeClicks++
     ctrl := 0
     try ctrl := ControlGetHwnd(target, "ahk_id " hwnd)
     if ctrl
         ; 注意：第 4 参（Control）必须**省略**，不能传空串。
         ;   AHK v2 的 PostMessage(Msg, wParam, lParam, Control, WinTitle, ...) 里 Control 传 ""
         ;   会被当成「按空文字查找控件」→ 抛 "Target control not found."，异常还被 try 吞掉，
-        ;   于是这段兜底就成了「永远走不到、一旦走到就炸」的死代码（20261210 实测复现 4 次）。
+        ;   于是这段兜底就成了「永远走不到、一旦走到就炸」的死代码。
         ;   省略该参数则是「不发往某个控件，直接把消息投给 WinTitle 指向的窗口」，
-        ;   而这里 WinTitle 就是按钮自身的 hwnd，所以 BM_CLICK 正好落在按钮上（A3/A8 实测生效）。
+        ;   而这里 WinTitle 就是按钮自身的 hwnd，所以 BM_CLICK 正好落在按钮上。
         try PostMessage(0x00F5, 0, 0, , "ahk_id " ctrl)
 }
 
@@ -275,115 +252,120 @@ gv1.AddPicture("x0 y0 w300 h200", tmpPng)
 gv1.Show("x" (wl + 40) " y" (wt + 40) " w300 h200")
 Sleep 300
 
-global SCROLL_IDLE_MS := 1000   ; 缩短静止收尾阈值，避免用例干等 3 秒
+global SCROLL_IDLE_MS := 1000   ; 缩短静止收尾阈值，避免用例干等 3 秒（第 2 段会临时拉长）
 
 try A_Clipboard := ""          ; 先清成纯文本：后面「复制后剪贴板有图」的断言才有意义
 before := GuiCount()
 
 ; ------------------------------------------------------------------
-; 1) 静态区域自动收尾 → 结果态 → 点「取消」，返回 "cancel"
+; 1) 自动收尾 → 状态变「已拼接」、按钮还在 → 点「取消」，返回 "cancel"
 ; ------------------------------------------------------------------
 region := RegionSetting()
 region.SetRegionRect(wl + 41, wt + 41, 300, 200)
-ProbeVis := 0
-ProbeTarget := "取消", ProbeClicked := false, ProbeRetried := false, ProbeClickPath := ""
-SetTimer(ProbeStitchBar, 100)   ; 拼接态布局只抓一帧（完成可见那一拍）
-SetTimer(ProbeResultBar, 100)
+ProbeVis := 0, ProbeHitLabels := "", ProbeClicks := 0
+ProbeTarget := "取消", ProbeReady := "已拼接"
+ProbeClicked := false, ProbeRetried := false, ProbeClickPath := ""
+SetTimer(ProbeBar, 60)
 t0 := A_TickCount
 r1 := RunScrollCapture(region)
 elapsed := A_TickCount - t0
-SetTimer(ProbeResultBar, 0)
-SetTimer(ProbeStitchBar, 0)
+SetTimer(ProbeBar, 0)
 
-Check(!(r1 is Object) && r1 = "cancel", "结果态点「取消」应返回 cancel（实际 " Describe(r1) "）")
-Check(elapsed >= SCROLL_IDLE_MS, "静态区域应等静止阈值后才收尾（实际 " elapsed " ms）")
-Check(IsObject(ProbeVis) && ProbeVis.done = 0, "结果态「完成」按钮应隐藏")
-Check(IsObject(ProbeVis) && ProbeVis.copy = 1, "结果态「复制」按钮应可见")
-Check(IsObject(ProbeVis) && ProbeVis.save = 1, "结果态「保存」按钮应可见")
-Check(IsObject(ProbeVis) && ProbeVis.cancel = 1, "结果态「取消」按钮仍可见（右移一格，排在最右）")
-Check(IsObject(ProbeVis) && InStr(ProbeVis.status, "300 × 200") > 0
-    , "结果态状态文字带拼好的尺寸（实际 " (IsObject(ProbeVis) ? "「" ProbeVis.status "」" : "未探到") "）")
+Check(!(r1 is Object) && r1 = "cancel", "点「取消」应返回 cancel（实际 " Describe(r1) "）")
+Check(elapsed >= SCROLL_IDLE_MS, "静态区域应等静止阈值后才自动收尾（实际 " elapsed " ms）")
+Check(IsObject(ProbeVis) && ProbeVis.copy = 1, "自动收尾后「复制」仍可见（没被收条）")
+Check(IsObject(ProbeVis) && ProbeVis.save = 1, "自动收尾后「保存」仍可见")
+Check(IsObject(ProbeVis) && ProbeVis.cancel = 1, "自动收尾后「取消」仍可见")
+Check(IsObject(ProbeVis) && InStr(ProbeVis.status, "已拼接 300 × 200") > 0
+    , "自动收尾后状态文字为「已拼接 W × H」（实际 "
+        . (IsObject(ProbeVis) ? "「" ProbeVis.status "」" : "未探到") "）")
+Check(!ProbeDoneSeen, "提示条全程没有「完成」按钮（单形态：复制/保存/取消）")
+Check(ProbeHitLabels = "[取消]", "本段只指向过「取消」一个按钮（实际 " ProbeHitLabels "）")
+Check(ProbeClicks <= 2, "点击消息数不超过 2（ControlClick + 至多一次 BM_CLICK 兜底），实际 " ProbeClicks)
 Check(EditorHwnd = 0, "没有创建标注编辑窗（EditorHwnd 仍为 0）")
 Check(LayeredGuiCount() = 0, "结束后无分层窗口残留（编辑窗/缩略条都不在）")
 Check(ScreenshotEscCancel = 0, "结束后 Esc 回调已复位")
 Check(GuiCount() = before, "结束后提示条/缩略条窗口不残留")
 
 ; ------------------------------------------------------------------
-; 1b) 提示条布局：修的是「完成 / 取消」之间 138px 的空洞，以及切结果态时按钮的让位
+; 1b) 单形态布局：三个按钮相邻不重叠、顺序「复制 | 保存 | 取消」、「取消」最右且不出窗
 ;     只用相对关系断言（不写死 254/326），字体会把绝对坐标带偏；绝对坐标打在 INFO 里对基线
 ; ------------------------------------------------------------------
-if IsObject(ProbeStitch)
-    Info(Format("拼接态: barW={1} 完成 x={2} w={3} | 取消 x={4} w={5} | 复制可见={6} 保存可见={7}"
-        , ProbeStitch.barW, ProbeStitch.doneX, ProbeStitch.doneW
-        , ProbeStitch.cancelX, ProbeStitch.cancelW, ProbeStitch.copy, ProbeStitch.save))
-else
-    Info("拼接态: 未探到（拼接阶段没抓到「完成」可见的那一帧）")
-if IsObject(ProbeVis)
-    Info(Format("结果态: barW={1} 复制 x={2} w={3} | 保存 x={4} w={5} | 取消 x={6} w={7}"
+if IsObject(ProbeVis) {
+    Info(Format("单形态: barW={1} | 复制 x={2} w={3} | 保存 x={4} w={5} | 取消 x={6} w={7} | 控件数={8}"
         , ProbeVis.barW, ProbeVis.copyX, ProbeVis.copyW, ProbeVis.saveX, ProbeVis.saveW
-        , ProbeVis.cancelX, ProbeVis.cancelW))
-else
-    Info("结果态: 未探到")
-Info("取消按钮驱动方式: " (ProbeClickPath = "" ? "未点到" : ProbeClickPath))
+        , ProbeVis.cancelX, ProbeVis.cancelW, ProbeVis.ctrls))
+} else
+    Info("单形态: 未探到提示条")
 
-Check(IsObject(ProbeStitch), "拼接阶段应探到提示条（「完成」可见）")
-Check(IsObject(ProbeStitch) && ProbeStitch.cancel = 1, "拼接态「取消」可见（拼接中途也能取消）")
-Check(IsObject(ProbeStitch) && ProbeStitch.copy = 0 && ProbeStitch.save = 0
-    , "拼接态「复制」「保存」应隐藏（还没出结果，不能提前点）")
-stitchGap := IsObject(ProbeStitch) ? ProbeStitch.cancelX - (ProbeStitch.doneX + ProbeStitch.doneW) : -9999
-Check(stitchGap >= 0 && stitchGap <= 20
-    , "拼接态「取消」紧贴「完成」，中间无空洞（间距 " stitchGap "px，修复前 138px）")
-Check(IsObject(ProbeStitch) && ProbeStitch.cancelX + ProbeStitch.cancelW <= ProbeStitch.barW
-    , "拼接态「取消」右边缘不超出提示条（"
-        . (IsObject(ProbeStitch) ? ProbeStitch.cancelX + ProbeStitch.cancelW " ≤ " ProbeStitch.barW : "未探到") "）")
-
-resGapCopySave := IsObject(ProbeVis) ? ProbeVis.saveX - (ProbeVis.copyX + ProbeVis.copyW) : -9999
-resGapSaveCancel := IsObject(ProbeVis) ? ProbeVis.cancelX - (ProbeVis.saveX + ProbeVis.saveW) : -9999
-Check(resGapCopySave >= 0 && resGapCopySave <= 20
-    , "结果态「复制」与「保存」不重叠且相邻（间距 " resGapCopySave "px）")
-Check(resGapSaveCancel >= 0 && resGapSaveCancel <= 20
-    , "结果态「保存」与「取消」不重叠且相邻（间距 " resGapSaveCancel "px）")
+Check(IsObject(ProbeVis), "应探到提示条（三个按钮都在的任意一拍）")
+gapCS := IsObject(ProbeVis) ? ProbeVis.saveX - (ProbeVis.copyX + ProbeVis.copyW) : -9999
+gapSC := IsObject(ProbeVis) ? ProbeVis.cancelX - (ProbeVis.saveX + ProbeVis.saveW) : -9999
+Check(gapCS >= 0 && gapCS <= 20, "「复制」与「保存」不重叠且相邻（间距 " gapCS "px）")
+Check(gapSC >= 0 && gapSC <= 20, "「保存」与「取消」不重叠且相邻（间距 " gapSC "px）")
 Check(IsObject(ProbeVis) && ProbeVis.copyX < ProbeVis.saveX && ProbeVis.saveX < ProbeVis.cancelX
-    , "结果态按钮顺序为 复制 | 保存 | 取消（x="
+    , "按钮顺序为 复制 | 保存 | 取消（x="
         . (IsObject(ProbeVis) ? ProbeVis.copyX " / " ProbeVis.saveX " / " ProbeVis.cancelX : "未探到") "）")
 Check(IsObject(ProbeVis) && ProbeVis.cancelX + ProbeVis.cancelW <= ProbeVis.barW
-    , "结果态「取消」右边缘不出提示条（没被裁掉/推出窗口）（"
+    , "「取消」右边缘不出提示条（没被裁掉/推出窗口）（"
         . (IsObject(ProbeVis) ? ProbeVis.cancelX + ProbeVis.cancelW " ≤ " ProbeVis.barW : "未探到") "）")
-Check(IsObject(ProbeStitch) && IsObject(ProbeVis) && ProbeVis.saveX = ProbeStitch.cancelX
-    , "结果态「保存」正好占用拼接态「取消」那一格（x="
-        . (IsObject(ProbeVis) && IsObject(ProbeStitch) ? ProbeVis.saveX " vs " ProbeStitch.cancelX : "未探到") "）")
 
 ; ------------------------------------------------------------------
-; 2) 再跑一遍，点「复制」→ 返回 "copy"，剪贴板里真的有图
+; 2) 拼接中途直接点「复制」→ 返回 "copy"、剪贴板里真的有图、整轮只指向过一个按钮
+;    两条互补的证据：
+;      a) 静止阈值临时拉长到 5 秒 →「流程在 4 秒内结束」只能归因于那次点击；
+;      b) ProbeVis（点击那一刻的状态快照）里仍是「（滚动页面继续拼接）」→ 点击确实发生在拼接中。
+;    b 是直接观测，不依赖「SCROLL_IDLE_MS 真的生效」这个前提
 ; ------------------------------------------------------------------
+SCROLL_IDLE_MS := 5000
 region2 := RegionSetting()
 region2.SetRegionRect(wl + 41, wt + 41, 300, 200)
-ProbeVis := 0
-ProbeTarget := "复制", ProbeClicked := false, ProbeRetried := false, ProbeClickPath := ""
-SetTimer(ProbeResultBar, 100)
+ProbeVis := 0, ProbeHitLabels := "", ProbeClicks := 0
+ProbeTarget := "复制", ProbeReady := "×"   ; 第一帧的状态文字「300 × 200　（滚动页面继续拼接）」
+ProbeClicked := false, ProbeRetried := false, ProbeClickPath := ""
+SetTimer(ProbeBar, 60)
+t1 := A_TickCount
 r2 := RunScrollCapture(region2)
-SetTimer(ProbeResultBar, 0)
-Info("复制按钮驱动方式: " (ProbeClickPath = "" ? "未点到" : ProbeClickPath))
+elapsed2 := A_TickCount - t1
+SetTimer(ProbeBar, 0)
+Info("拼接中点「复制」: 耗时 " elapsed2 " ms（静止阈值 " SCROLL_IDLE_MS " ms）"
+    . "，点击时状态「" (IsObject(ProbeVis) ? ProbeVis.status : "未探到") "」"
+    . "，驱动=" (ProbeClickPath = "" ? "未点到" : ProbeClickPath))
 
-Check(!(r2 is Object) && r2 = "copy", "结果态点「复制」应返回 copy（实际 " Describe(r2) "）")
+Check(!(r2 is Object) && r2 = "copy", "拼接中点「复制」应返回 copy（实际 " Describe(r2) "）")
 ; Gdip_SetBitmapToClipboard 写的是 CF_DIB（格式 8），见 src\Lib\Gdip_All_v2.ahk
 Check(DllCall("IsClipboardFormatAvailable", "UInt", 8) != 0, "复制后剪贴板里有图像（CF_DIB）")
-Check(IsObject(ProbeVis) && ProbeVis.done = 0 && ProbeVis.copy = 1, "复制路径同样先切到结果态")
+Check(elapsed2 < 4000, "点击后立刻结束，没有等自动收尾（实际 " elapsed2 " ms < 4000）")
+; 直接观测「点击发生在拼接中」：ProbeVis 是第一次点击之前那一拍的真实状态文字。
+;   这比上面那条 4000ms 的推断更硬 —— 不依赖「SCROLL_IDLE_MS 真的生效」这个前提
+Check(IsObject(ProbeVis) && InStr(ProbeVis.status, "继续拼接") > 0
+    , "点击时仍在拼接阶段（实际「" (IsObject(ProbeVis) ? ProbeVis.status : "未探到") "」）")
+Check(ProbeHitLabels = "[复制]"
+    , "整轮只指向过「复制」一个按钮（实际 " ProbeHitLabels "；这就是「少点一次」）")
+Check(ProbeClicks <= 2, "点击消息数不超过 2（ControlClick + 至多一次 BM_CLICK 兜底），实际 " ProbeClicks)
+Check(IsObject(ProbeVis) && ProbeVis.copy = 1 && ProbeVis.save = 1 && ProbeVis.cancel = 1
+    , "点击那一刻三个按钮都可见（拼接中即可操作，不需要先完成）")
+Check(!ProbeDoneSeen, "整轮没有出现「完成」按钮（ProbeDoneSeen=" ProbeDoneSeen "）")
 Check(EditorHwnd = 0, "复制路径没有创建标注编辑窗（EditorHwnd 仍为 0）")
 Check(LayeredGuiCount() = 0, "复制路径结束后无分层窗口残留")
 Check(ScreenshotEscCancel = 0, "复制后 Esc 回调已复位")
 Check(GuiCount() = before, "复制后提示条/缩略条窗口不残留")
 
 ; ------------------------------------------------------------------
-; 3) Esc 取消路径：拼接阶段触发后立即返回 "cancel"（不进结果态）
+; 3) Esc 取消路径：拼接阶段触发后立即返回 "cancel"
+;    探针照开、ProbeTarget 留空（只扫描不点击）：这样能拿到真实的拼接中控件快照，
+;    而不是靠一条恒真的「没点过按钮」断言凑数
 ; ------------------------------------------------------------------
 region3 := RegionSetting()
 region3.SetRegionRect(wl + 41, wt + 41, 300, 200)
-ProbeVis := 0
-ProbeTarget := "", ProbeClicked := false, ProbeRetried := false   ; 本轮不点按钮，只等 Esc
+ProbeVis := 0, ProbeHitLabels := "", ProbeClicks := 0
+ProbeTarget := "", ProbeReady := ""    ; 本轮不点按钮，只等 Esc
+ProbeClicked := false, ProbeRetried := false, ProbeClickPath := ""
+SetTimer(ProbeBar, 60)
 SetTimer(CancelSoon, -600)
 r3 := RunScrollCapture(region3)
 SetTimer(CancelSoon, 0)
+SetTimer(ProbeBar, 0)
 
 CancelSoon() {
     global ScreenshotEscCancel
@@ -392,8 +374,12 @@ CancelSoon() {
 }
 
 Check(!(r3 is Object) && r3 = "cancel", "Esc 取消路径应返回 cancel（实际 " Describe(r3) "）")
-Check(!IsObject(ProbeVis), "Esc 在拼接阶段就结束本轮（未启动结果态探针，未记录控件状态）")
+Check(IsObject(ProbeVis) && ProbeVis.copy = 1 && ProbeVis.save = 1 && ProbeVis.cancel = 1
+    , "Esc 路径拼接中三个按钮也都可见（不需要先完成）")
+Check(ProbeHitLabels = "", "Esc 路径一次都没点按钮（实际 " ProbeHitLabels "）")
+Check(!ProbeDoneSeen, "Esc 路径同样没有出现「完成」按钮（ProbeDoneSeen=" ProbeDoneSeen "）")
 Check(EditorHwnd = 0, "Esc 取消路径没有创建标注编辑窗（EditorHwnd 仍为 0）")
+Check(LayeredGuiCount() = 0, "Esc 取消路径结束后无分层窗口残留")
 Check(ScreenshotEscCancel = 0, "取消后 Esc 回调已复位")
 Check(GuiCount() = before, "取消后提示条/缩略条窗口不残留")
 
