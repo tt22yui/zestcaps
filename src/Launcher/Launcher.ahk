@@ -66,6 +66,15 @@ LAUNCHER_IDLE_TEXT  := "输入应用名开始搜索，用过 2 次以上的应�
 LAUNCHER_FADE_FRAMES := 8
 LAUNCHER_FADE_STEP   := 15
 
+; ----- 开窗后的失焦宽限 -----
+; Gui.Show() 会**泵消息**：这段时间里「刚被 LauncherRun 启动、正在初始化的程序窗口」或
+; 「刚切过来的别的窗口」可能抢先完成激活，于是启动器立刻收到 WA_INACTIVE，
+; 被 LauncherOnActivate 的「失焦即关」关掉 —— 用户体感是「启动器一闪就没」。
+; 典型复现：在启动器里点一项 → 程序还在启动 → 马上再按热键开启动器 → 新窗口一闪即消失。
+; 这段时间内的失焦不算数。400ms 足够覆盖 Show 泵消息 + 程序首帧激活；
+; 人也不可能在 400ms 内完成「开窗 → 决定不用 → 切走」，所以对真实操作零影响。
+LAUNCHER_FOCUS_GRACE_MS := 400
+
 ; 消息常量（避免正文里出现魔数）
 WM_CTLCOLOREDIT    := 0x0133
 WM_GETFONT         := 0x0031
@@ -97,6 +106,7 @@ LauncherScale    := 1     ; 本次会话的 DPI 缩放（**光标所在屏幕**�
 LauncherDpiCtx   := 0     ; 切 PMv2 之前的线程 DPI 上下文（0 = 没切过；关窗时成对恢复，见 LauncherOpen）
 LauncherView     := Map() ; 当前视图模型（绘制与测试共用，见 LauncherBuildView）
 LauncherWinH     := 0     ; 当前窗口逻辑高度（随内容变）
+LauncherShownAt  := 0     ; 本次会话开始 Show 的时刻（在 Show **之前**取，见 LAUNCHER_FOCUS_GRACE_MS）
 LauncherMaxH     := 0     ; 本次会话可用高度上限（逻辑像素；0 = 不限），由 LauncherPlace 写入
 ; 测试/诊断开关：0 = 用真实工作区算出的上限；非 0 = 强制该逻辑高度。
 ; 与 LauncherIndexAutoRefresh / LauncherUwpAutoRefresh 同风格，不进 config.ini
@@ -159,7 +169,7 @@ LauncherSetEnabled(on) {
 LauncherOpen() {
     global LauncherGui, LauncherEdit, LauncherCanvas, LauncherCanvasBitmap, LauncherCanvasHbm
     global LauncherItems, LauncherSel, LauncherPal
-    global LauncherUsage, LauncherScale, LauncherBuilt, LauncherView, LauncherWinH
+    global LauncherUsage, LauncherScale, LauncherBuilt, LauncherView, LauncherWinH, LauncherShownAt
     global LauncherDpiCtx
     global LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC, LauncherLastQuery
     global LAUNCHER_FONT, LAUNCHER_FONT_PT, LAUNCHER_EDIT_X, LAUNCHER_EDIT_Y
@@ -289,8 +299,24 @@ LauncherOpen() {
     ; 若这句失败（极少数系统/策略限制）就退化成「无淡入直接显示」——首帧已经是成品，观感仍可接受。
     try WinSetTransparent(0, LauncherGui)
     ; 位置 + 尺寸都显式给：位置不能省（见上面 Move 处的注释），尺寸用首帧算出的 LauncherWinH
+    ; ⚠️ 时刻必须在 Show **之前**取：Show 本身就会泵消息，而「刚启动的程序抢先激活」这条
+    ;    正是发生在 Show 里面。放到 Show 之后，那一刻 LauncherOnActivate 已经因
+    ;    LauncherShownAt=0 算不出宽限、先把窗口关掉了（见 LAUNCHER_FOCUS_GRACE_MS）。
+    LauncherShownAt := A_TickCount
     g.Show("x" LauncherPx(x) " y" LauncherPx(y)
         . " w" LauncherPx(LAUNCHER_W) " h" LauncherPx(LauncherWinH))
+    ; ⚠️ Show 会**泵消息**，期间可能走到 LauncherClose（它把 LauncherGui 与 LauncherEdit
+    ;    一起置 0）。此后本函数还要用 LauncherEdit.Focus()、LauncherGui.Hwnd 取窗口矩形、
+    ;    末尾还要 SetTimer(LauncherIdleCheck, 1000) —— 前两个立刻抛
+    ;    「Integer has no method/property」，最后一个更坏：会给一个已经关掉的会话重新点火。
+    ;    这是**兜底**：主修是 LauncherOnActivate 里的开窗宽限（LAUNCHER_FOCUS_GRACE_MS），
+    ;    它负责让「Show 期间被别的窗口抢先激活」不再误关；但 Close 还有别的调用点
+    ;    （Esc / 点项执行 / 空闲超时），任何一个撞进 Show 的泵消息都会走到这里，所以必须判。
+    ;    判两个变量而不是只判 LauncherGui：Close 目前两者同时置 0，但只判一个的话，将来
+    ;    任何一条只清其中一个的路径都会把这条 bug 变回「偶发、看运气」。
+    ;    早退是安全的：此时 Close 已经销毁窗口、注销消息钩子、并恢复了线程 DPI 上下文。
+    if (!LauncherGui || !LauncherEdit)
+        return
     LauncherFadeInStart()
     LauncherEdit.Focus()
     ; 实际窗口矩形（与上面「逻辑落点」对比）：算对了却没落在那块屏时，问题就在 Show/Move 这一层
@@ -365,7 +391,7 @@ LauncherClose() {
     global LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC, LauncherWinH
     global LauncherStatusLeftText, LauncherStatusRightText, LauncherLastQuery, LauncherMaxH
     global LauncherDpiCtx
-    global LauncherFadeTw, LauncherMenuOpen
+    global LauncherFadeTw, LauncherMenuOpen, LauncherShownAt
     global WM_KEYDOWN, WM_SYSKEYDOWN, WM_ACTIVATE, WM_CTLCOLOREDIT
     global WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_MOUSELEAVE, WM_ERASEBKGND, WM_RBUTTONUP
     if !LauncherGui
@@ -412,6 +438,7 @@ LauncherClose() {
     LauncherLastQuery := ""
     LauncherIdle := 0
     LauncherWinH := 0
+    LauncherShownAt := 0     ; 会话结束，清掉宽限起点（下次 Show 前会重新取）
     LauncherMaxH := 0        ; 可用高度上限只在一次会话内有效，关窗即复位
     LauncherView := Map()
     LauncherStatusLeftText := ""
@@ -1736,8 +1763,11 @@ LauncherContextMenu(item) {
     try m.Show()
     finally LauncherMenuOpen := false
 
-    ; 窗口可能在菜单打开期间被别的路径关掉（例如热键再按一次），此时什么都不做
-    if !LauncherGui
+    ; 窗口可能在菜单打开期间被别的路径关掉（例如热键再按一次），此时什么都不做。
+    ; 两个变量一起判：LauncherClose 把它们同时置 0，只判 LauncherGui 的话，一旦出现
+    ; 「窗口还在、输入框已清」的中间态，下面的 LauncherEdit.Focus() 会在 try 里静默失败
+    ; （不崩但焦点回不去，用户以为窗口废了）—— 与 LauncherOpen 里 Show 之后那处同一口径。
+    if (!LauncherGui || !LauncherEdit)
         return
     if (choice = "") {
         ; 取消：把焦点还给输入框，别让用户以为窗口废了
@@ -1859,12 +1889,20 @@ LauncherPickEngine(index) {
 
 ; 失焦即关：用顶层窗口的 WM_ACTIVATE(WA_INACTIVE)，与「焦点落在哪个子控件」无关
 LauncherOnActivate(wParam, lParam, msg, hwnd) {
-    global LauncherGui, LauncherMenuOpen
+    global LauncherGui, LauncherMenuOpen, LauncherShownAt, LAUNCHER_FOCUS_GRACE_MS
     if !LauncherGui || hwnd != LauncherGui.Hwnd
         return ""
     ; 右键菜单弹出会让本窗口失活：此时不能关，否则菜单还挂在屏幕上、窗口已经没了
-    if (wParam = 0 && !LauncherMenuOpen)
-        LauncherClose()
+    if (wParam != 0 || LauncherMenuOpen)
+        return ""
+    ; 开窗宽限：Show 的泵消息期间以及刚显示的头几百毫秒里，别的窗口（典型是刚被 LauncherRun
+    ; 启动、还在初始化的程序）可能抢先完成激活，于是我们立刻收到 WA_INACTIVE。
+    ; 那不是「用户切走了」，而是「本窗口还没真正拿到过焦点」——照关就是「启动器一闪就没」。
+    ; 这也是回归套件里 test_launcher_gui 偶发「关窗后 LauncherEdit 已是 0」的根因：
+    ; 该用例在 LauncherRun 之后 250ms 就重开窗，正好撞上被启动程序的激活。
+    if (LauncherShownAt && A_TickCount - LauncherShownAt < LAUNCHER_FOCUS_GRACE_MS)
+        return ""
+    LauncherClose()
     return ""
 }
 
