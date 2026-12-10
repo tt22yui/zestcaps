@@ -338,7 +338,12 @@ SelectRegionToCapture() {
                     DebugLog("Screenshot: 已保存 -> " filename)
                 } else {
                     DebugLog("Screenshot: 保存失败")
-                    TrayTip "截图保存失败", "无法写入文件，请检查磁盘空间或目标目录权限。", "IconX"
+                    ; 参数顺序是 TrayTip(Text, Title, Options)：正文在前、标题在后（见 GlobalError.ahk
+                    ; 的 TrayTip("发生内部错误：…", "ZestCaps", "Icon!")）。此前写成「标题在前」，
+                    ; 结果是加粗标题变成 24 字长句、正文只剩「截图保存失败」，与本文件其它 TrayTip
+                    ; 及 Updater 的范式都不一致。三处「截图保存失败」（本文件 / Editor.ahk /
+                    ; Scroll/ScrollCapture.ahk）必须逐字相同，改一处就要一起改。
+                    TrayTip "无法写入文件，请检查磁盘空间或目标目录权限。", "截图保存失败", "IconX"
                 }
                 if pBitmap
                     Gdip_DisposeImage(pBitmap)
@@ -366,14 +371,15 @@ SelectRegionToCapture() {
             case "scroll":
                 ; 滚动截图：拆掉选区内透明拦截层与动作工具栏（滚动由用户自己操作，
                 ; 程序不投递任何输入），保留蒙版/边框作区域指示；
-                ; RunScrollCapture 阻塞到「完成」/画面静止/超时，Esc 或右键取消，返回长图；
-                ; 完成后销毁覆盖层，交给标注编辑窗（独立路径：覆盖层新建，不走继承）
+                ; RunScrollCapture 阻塞到「完成」/画面静止/超时，随后在提示条上
+                ; 给出「复制 / 保存 / 取消」，返回字符串结果（"copy" / "save:<路径>" /
+                ; "save_fail" / "cancel"）—— 不再进标注编辑窗，长图由它自己释放
                 ovs := ScreenshotSelOverlays
                 ScreenshotSelOverlays := 0
-                scrollBmp := 0
+                scrollResult := ""
                 try {
                     _DestroyOverlays(0, 0, ovs.selGui, ovs.toolbar, false)
-                    scrollBmp := RunScrollCapture(region)
+                    scrollResult := RunScrollCapture(region)
                 } finally {
                     MaskOverlayDestroy(ovs.mask)
                     BorderStripsDestroy(ovs.borders)
@@ -384,17 +390,7 @@ SelectRegionToCapture() {
                     ;   抑制会被这次多余的 release 抹掉（指示器浮回浮窗上面）；单开截图时则表现为
                     ;   「滚动截图结束、编辑窗还在时指示器提前回来」。
                 }
-                if !scrollBmp {
-                    DebugLog("Screenshot: 滚动截图取消/失败")
-                    return
-                }
-                try {
-                    result := ShowEditor(scrollBmp, region, 0, "", 0, 0)
-                } catch as e {
-                    Gdip_DisposeImage(scrollBmp)
-                    throw
-                }
-                DebugLog("Screenshot: 滚动截图编辑结束 -> " result)
+                DebugLog("Screenshot: 滚动截图结束 -> " scrollResult)
             default:  ; "editor"：打开标注编辑窗（接管 pBitmap 生命周期，编辑结束时自动释放）
                 ; initialTool/initialColor：点击标注工具时自动选中的预选工具与第 1 色（红色），
                 ; 编辑器打开时同步该状态，立即可标注；保存/钉屏/复制/双击复制等输出动作不会进编辑器；
