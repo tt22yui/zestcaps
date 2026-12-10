@@ -48,6 +48,7 @@ tests := [
     "Screenshot\test_editor_lifecycle.ahk",
     "Screenshot\test_pin_borders.ahk",
     "Screenshot\test_pin_resize.ahk",
+    "Screenshot\test_pin_handle.ahk",              ; 缩放手柄：光标一致性 / 命中区 / 放大封顶（GetCursorInfo 比对，不靠肉眼）
     ; 设置窗口
     "Settings\test_settings_gui.ahk",
     "Settings\test_settings_recording.ahk",        ; 录制快捷键不触发已注册热键（含录完那一刻）

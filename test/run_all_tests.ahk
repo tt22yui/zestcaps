@@ -27,6 +27,7 @@ tests := [
     "Settings\test_unit_settings.ahk",
     "Screenshot\test_unit_dblclick.ahk",
     "Screenshot\test_unit_scroll.ahk",
+    "Screenshot\test_unit_scrollstrip.ahk",   ; 缩略进度条几何：等比整图入条 / 底部对齐 / 蓝框同一比例尺（纯函数）
     "Ocr\test_ocr.ahk",            ; 文字识别（双引擎：系统 OCR 打底 + 内置模块可选；无窗口）
     "Screenshot\test_unit_overlay.ahk",
     "Indicator\test_unit_ime.ahk",
