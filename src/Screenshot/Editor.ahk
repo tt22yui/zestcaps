@@ -233,7 +233,9 @@ ShowEditor(pBitmap, region := 0, leftoverCleanup := 0, initialTool := "", initia
                         result := "save:" filename
                     else {
                         result := "save_fail"
-                        TrayTip "截图保存失败", "无法写入文件，请检查磁盘空间或目标目录权限。", "IconX"
+                        ; 参数顺序是 TrayTip(Text, Title, Options)：正文在前、标题在后。
+                        ; 须与 Screenshot.ahk / Scroll/ScrollCapture.ahk 的同名提示逐字相同。
+                        TrayTip "无法写入文件，请检查磁盘空间或目标目录权限。", "截图保存失败", "IconX"
                     }
                 }
         }
