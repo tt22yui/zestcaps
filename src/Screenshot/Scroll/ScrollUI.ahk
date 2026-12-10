@@ -5,25 +5,29 @@
 ;   拼到多长了、有没有因为对不上而停下（「往回滚一点」）、当前页在长图哪个位置，
 ;   全都靠这两个窗口表达；把它们和拼接算法分开，算法侧才能被单测直接驱动。
 ;
-; 提示条有两种形态（同一窗口原地切换，不新建、不跳动）：
-;   拼接阶段：「完成」「取消」；
-;   结果态（收尾后）：「复制」「保存」「取消」—— 滚动截图不再进标注编辑窗，
-;     输出方式就在条上选完即结束（见 ScrollBarToResult）。
+; 提示条只有一种形态：状态文字 + 「复制」「保存」「取消」三个按钮，从出现到销毁不变。
+;   点「复制」/「保存」本身就是收尾动作 —— 原来那句「先点完成、再选输出方式」被隐形掉了，
+;   一次点击就出结果（用户明确要求：不要再确认一次，只想少点一次按钮）。
+;   自动收尾（静止达阈值 / 超时 / 到长度上限）不结束流程，只把状态改成「已拼接 W × H」，
+;   三个按钮原样留着等用户点。
 ;
 ; 两个窗口都摆在选区之外（下方/上方/左右），并置顶 + 不激活：
 ; 摆不进选区外时允许压住选区边缘（与旧提示条同一取舍），但正常情况不会进画面。
 ; ==================================================================
 
 ; ------------------------------------------------------------------
-; 提示条：状态文字 + 「完成」「取消」按钮（拼接阶段形态）
-;   「复制」「保存」同时建好但隐藏：切换结果态时只需隐藏「完成」、显示这两个，
-;   窗口宽度会随之变大，由 ScrollBarToResult 重新量宽高并重新落位。
-; rect：选区 {l,t,r,b}；onDone/onCancel：按钮回调
-; 返回 {gui, hwnd, status, done, copy, save, cancel, rect, wantCopy, wantSave, w, h}
-;   wantCopy/wantSave：结果态两个按钮的「被点击」标记，由 RunScrollCapture 的等待循环
-;     轮询消费（不在回调里直接做复制/保存：那会弹系统对话框，把等待循环的状态搅成一团）
+; 提示条：状态文字 + 「复制」「保存」「取消」三个按钮（全程只有这一种形态）
+;   三个按钮从 Add 起就都可见，没有「先完成、再选输出方式」这一步：
+;   点「复制」/「保存」= 隐形地做掉原来那个「完成」，用户只需要点一次。
+;   「复制」设 Default 只为**视觉强调主操作**（默认按钮有加粗边框）：提示条是
+;   WS_EX_NOACTIVATE，点击不取焦点，键盘输入仍归前台窗口，Enter 实际到不了这里。
+; rect：选区 {l,t,r,b}；onCancel：「取消」按钮回调
+; 返回 {gui, hwnd, status, copy, save, cancel, rect, wantCopy, wantSave, w, h}
+;   wantCopy/wantSave：两个输出按钮的「被点击」标记，由 RunScrollCapture 的主循环
+;     轮询消费（不在回调里直接做复制/保存：那要合成长图、还可能弹系统对话框，
+;     放进 Gui 事件回调就等于在 pseudo-thread 里改主循环的结果，重入顺序不可控）
 ; ------------------------------------------------------------------
-ScrollBarCreate(rect, onDone, onCancel) {
+ScrollBarCreate(rect, onCancel) {
     global SCROLL_TIP_BG, SCROLL_TIP_TEXT
     ThemeApplyScreenshotTokens()
     ; 不激活（+E0x08000000）：点按钮不会把前台窗口抢走，页面也不会失焦
@@ -33,20 +37,16 @@ ScrollBarCreate(rect, onDone, onCancel) {
     g.MarginX := 12
     g.MarginY := 8
     status := g.Add("Text", "c" SCROLL_TIP_TEXT " w230", "滚动页面开始拼接…")
-    done := g.Add("Button", "x+10 yp-3 w66 h26 Default", "完成")
-    ; 控件在 Add 时就按「上一个控件的右边缘 +6」定好坐标，与可见与否无关。
-    ; 所以按两态都要用的格子来摆：
-    ;   拼接态可见「完成」「取消」 → 取消紧跟完成（中间不留空格子）；
-    ;   「复制」压在「完成」那格、「保存」压在「取消」那格；切结果态时把「取消」
-    ;   再右移一格让位，就得到「复制 | 保存 | 取消（最右）」（见 ScrollBarToResult）
-    copy := g.Add("Button", "xp yp w66 h26", "复制")
+    ; 三个按钮从一开始就都在，顺序固定「复制 | 保存 | 取消（最右）」：
+    ; 拼接中随时可点，点了就直接收尾，不再有第二次确认。
+    ; 「复制」设 Default 只用于视觉强调主操作（默认按钮有加粗边框）。
+    ;   注意窗口是 WS_EX_NOACTIVATE、点击不取焦点，Enter 实际到不了这里，
+    ;   不要声称「回车即复制」
+    copy := g.Add("Button", "x+10 yp-3 w66 h26 Default", "复制")
+    save := g.Add("Button", "x+6 yp w66 h26", "保存")
     cancel := g.Add("Button", "x+6 yp w66 h26", "取消")
-    save := g.Add("Button", "xp yp w66 h26", "保存")
-    copy.Visible := false
-    save.Visible := false
     ; 先建 bar 容器再挂按钮回调：回调要写进同一个对象，而控件必须在 Add 之后才能绑事件
     bar := {wantCopy: false, wantSave: false}
-    done.OnEvent("Click", onDone)
     copy.OnEvent("Click", (*) => (bar.wantCopy := true))
     save.OnEvent("Click", (*) => (bar.wantSave := true))
     cancel.OnEvent("Click", onCancel)
@@ -54,21 +54,21 @@ ScrollBarCreate(rect, onDone, onCancel) {
     g.Show("NA x-32000 y-32000 AutoSize")
     ; 窗口标题（-Caption 下不显示，但仍是窗口文字）：本进程可能同时存在多个 AutoHotkeyGUI 窗口，
     ; GUI 用例靠它 + ahk_pid 唯一定位这条提示条。用 WinSetTitle 而不用 Show 的 Title 参数：
-    ; 后者在结果态重新 Show 时还要再传一次，容易漏；这里在每次 Show 之后统一补一次（见 ScrollBarToResult）
+    ;   后者在本机 v2.0.26 实测不接受第二参数（Too many parameters passed to function）
     ScrollBarSetTitle(g)
     g.GetPos(, , &tw, &th)
     pos := ScrollPlaceBeside(rect, tw, th)
     g.Move(pos.x, pos.y)
     bar.gui := g, bar.hwnd := g.Hwnd, bar.status := status
-    bar.done := done, bar.copy := copy, bar.save := save, bar.cancel := cancel
+    bar.copy := copy, bar.save := save, bar.cancel := cancel
     bar.rect := rect, bar.w := tw, bar.h := th
     return bar
 }
 
 ; ------------------------------------------------------------------
 ; 给提示条打上可被 WinTitle 匹配的标题（见 SCROLL_TIP_WIN_TITLE）。
-; 为什么单独一个函数：创建与「切结果态重新 Show」两处都要补，写成一行调用免得漏掉一处；
-; 失败不影响功能（标题只服务自动化用例定位），故整体 try。
+; 为什么单独一个函数：任何一次 Show 之后标题都可能被重置，写成一行调用免得漏；
+;   失败不影响功能（标题只服务自动化用例定位），故整体 try。
 ; ------------------------------------------------------------------
 ScrollBarSetTitle(g) {
     global SCROLL_TIP_WIN_TITLE
@@ -77,57 +77,23 @@ ScrollBarSetTitle(g) {
     try WinSetTitle(SCROLL_TIP_WIN_TITLE, "ahk_id " g.Hwnd)
 }
 
-; 更新状态文字；warn=true 用警示色（定位失败/已到上限）
+; ------------------------------------------------------------------
+; 更新状态文字；warn=true 用警示色（往回滚提示 / 已到上限 / 复制保存失败）
+;
+; ⚠ 文案必须塞进那格 230px 的状态文字里：它的高度在 Add 时就按首行文字定死（23px），
+;   之后再改 Text **不会**重新量高 —— 超宽的长句会折到第二行并被裁掉
+;   （曾出现用户只看到半句「已拼接 300 × 200，请选择」）。
+;   实测 10pt 微软雅黑自然宽：「已拼接 300 × 200，请选择输出方式」275px（超宽 ✗）、
+;   「已拼接 300 × 200」139px、「已拼接 3840 × 99000」169px —— 宽高都写全也不到 170。
+;   输出方式已由右侧三个按钮表达，文字里不必再重复一遍。
+; 本函数只改文字与颜色，不碰布局（窗口尺寸由 ScrollBarCreate 的 Show AutoSize 决定）
+; ------------------------------------------------------------------
 ScrollBarUpdate(bar, text, warn := false) {
     global SCROLL_TIP_TEXT, SCROLL_TIP_WARN
     if !bar || !IsObject(bar.status)
         return
     try bar.status.Opt("c" (warn ? SCROLL_TIP_WARN : SCROLL_TIP_TEXT))
     try bar.status.Text := text
-}
-
-; ------------------------------------------------------------------
-; 把提示条从「拼接阶段」切到「结果态」：隐藏「完成」→ 显示「复制」「保存」→ 改状态文字
-;
-; 为什么必须重新量宽高再落位：结果态多一个按钮（见 ScrollBarCreate 的布局），窗口会变宽
-;   66+6 px，硬编码坐标或沿用旧 w/h 都会有 6% 的偏移/超出屏幕 —— 一律重新量、重新摆。
-; 「复制」是结果态的主操作（多数人滚动截图就是为了粘到聊天框）：切成 Default，
-;   回车即复制；同时摘掉「完成」的 Default，避免隐藏按钮继续吞回车。
-; text：结果态状态文字（如「已拼接 300 × 200」）。注意状态文字那格宽 230px、高度定死在单行，
-;   调用方必须保证文案自然宽 < 230（10pt 微软雅黑约 17 个汉字），否则会被裁掉尾部
-; 返回 true 表示窗口尺寸/位置已更新；bar 非法返回 false
-; ------------------------------------------------------------------
-ScrollBarToResult(bar, text) {
-    if !bar || !IsObject(bar.gui)
-        return false
-    ; 先改文字再改可见性：状态文字是结果态的一部分，先就位，后面按钮一出现就是完整形态
-    ScrollBarUpdate(bar, text)
-    try bar.done.Visible := false
-    try bar.copy.Visible := true
-    try bar.save.Visible := true
-    ; 主操作标记换到「复制」：-Default 摘掉隐藏按钮的默认态（不支持时静默跳过，不影响布局）
-    try bar.done.Opt("-Default")
-    try bar.copy.Opt("Default")
-    ; 重排成「复制 | 保存 | 取消（最右）」：「保存」本来就压在「取消」那格上，
-    ; 只需把「取消」右移一格让位。基准取「复制」的客户区坐标 —— 它压着「完成」那格、
-    ; 又是刚显示出来的可见控件，取位置最稳（不依赖隐藏控件的坐标）。取不到就保持原样
-    dx := 0, dy := 0, dw := 0, dh := 0
-    try bar.copy.GetPos(&dx, &dy, &dw, &dh)
-    if (dw > 0) {
-        try bar.save.Move(dx + dw + 6)
-        try bar.cancel.Move(dx + 2 * (dw + 6))
-    }
-    ; AutoSize 重新量：控件可见性变了，客户区宽度要跟着变
-    try bar.gui.Show("NA AutoSize")
-    ScrollBarSetTitle(bar.gui)   ; 重新 Show 后补一次标题，保证用例始终能按 WinTitle 找到它
-    tw := 0, th := 0
-    try bar.gui.GetPos(, , &tw, &th)
-    if (tw < 1 || th < 1)
-        return true   ; 取不到尺寸就保持原位（极少见），至少按钮/文字已经切过去了
-    pos := ScrollPlaceBeside(bar.rect, tw, th)
-    try bar.gui.Move(pos.x, pos.y)
-    bar.w := tw, bar.h := th
-    return true
 }
 
 ScrollBarDestroy(bar) {

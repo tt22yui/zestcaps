@@ -4,11 +4,14 @@
 ;
 ; 交互（与 sniplite 一致）：进入后**不向任何窗口投递输入**，用户自己滚动页面
 ;   （滚轮、键盘、拖动滚动条都行），程序只负责每 100ms 抓一帧并拼接。
-;   屏幕上给出两个反馈窗口：下方提示条（状态 + 完成/取消）与选区右侧缩略进度条。
-;   点「完成」立即收尾；画面连续静止 SCROLL_IDLE_MS 自动收尾；Esc / 右键取消。
+;   屏幕上给出两个反馈窗口：下方提示条（状态 + 复制/保存/取消）与选区右侧缩略进度条。
+;   拼接中**随时**可以点「复制」或「保存」—— 那一下就是收尾动作：立刻合成长图并直接
+;   执行，不再有「先点完成、再选输出方式」的第二次点击；Esc / 右键取消。
+;
+; 自动收尾（画面静止达 SCROLL_IDLE_MS / 超时 / 到长度上限）**不等于结束**：
+;   此时不关提示条，只把状态文字改成「已拼接 W × H」，三个按钮原样留着等用户点。
 ;
 ; 收尾后**不再进标注编辑窗**（用户要的就是那张长图，多一层编辑器反而多一次点击）：
-;   提示条原地换成「复制 / 保存 / 取消」，选完输出方式即结束 ——
 ;   复制 → 剪贴板；保存 → 系统保存对话框；取消 → 丢弃长图。
 ;   故本函数返回的是**字符串结果**，不再返回位图（位图在函数内部全部释放）。
 ;
@@ -54,29 +57,38 @@ RunScrollCapture(region) {
 
     SuppressIndicator(true)   ; 输入指示器会跟着光标进画面，全程抑制
 
-    ; done：「完成」按钮或自动收尾条件；cancel：Esc / 右键 /「取消」按钮
-    state := {done: false, cancel: false}
+    ; state.cancel：Esc / 右键 /「取消」按钮；wantCopy/wantSave 在 bar 里（点「复制」/「保存」
+    ;   既是输出选择、也是收尾动作）；autoFinished：自动收尾（静止/超时/到上限）—— 只决定
+    ;   状态文字怎么写，流程仍然停在这里等用户点按钮
+    state := {cancel: false}
+    autoFinished := false
+    ; 到长度上限而自动收尾：Finish 之后那条「已拼接 W × H」要继续带警示色，
+    ;   否则用户分不清「撞上限了」和「我自己停手了」（上面那条「已到长度上限」只在
+    ;   Finish 那几百毫秒里看得见，随后就被尺寸文字覆盖）
+    fullReached := false
     rect := {l: rx, t: ry, r: rx + rw, b: ry + rh}
     bar := 0, strip := 0, cv := 0, lastBmp := 0, bmp := 0
     frames := 0
     try {
-        bar := ScrollBarCreate(rect, (*) => (state.done := true), (*) => (state.cancel := true))
+        bar := ScrollBarCreate(rect, (*) => (state.cancel := true))
         strip := ScrollStripCreate(rect)
         cv := ScrollCanvas(rw, rh)
         DebugLog("滚动截图: 开始（选区 " rw "×" rh "，手动滚动）")
 
-        ; Esc / 右键的注册跨越「拼接阶段 + 结果态」两段（结果态里同样要用它们取消），
+        ; Esc / 右键的注册跨越「拼接阶段 + 等用户选输出方式」两段（后半段同样要用它们取消），
         ; 统一在最外层 finally 摘掉；中途只有保存对话框会临时 Off 再恢复
         Hotkey "*RButton", (*) => (state.cancel := true), "On"
         ScreenshotEscCancel := () => (state.cancel := true)
         EscRegister()
 
         ; ----- 拼接阶段：用户自己滚动，每 tick 抓一帧并投票定位 -----
+        ; 退出条件三个：取消、用户点了输出按钮（复制/保存）、自动收尾条件满足
         deadline := A_TickCount + SCROLL_TIMEOUT_MS
         idleSince := 0
-        while !state.done && !state.cancel {
+        while !state.cancel && !bar.wantCopy && !bar.wantSave {
             if (A_TickCount > deadline) {
-                DebugLog("滚动截图: 超时，收尾")
+                DebugLog("滚动截图: 超时，停下来等用户选输出方式")
+                autoFinished := true
                 break
             }
             cur := CaptureRegionLive(region)   ; 必须抓实时内容，不能用冻结尾图
@@ -103,29 +115,38 @@ RunScrollCapture(region) {
                     idleSince := 0
                     ScrollBarUpdate(bar, "往回滚一点：这一段对不上", true)
                 case "full":
-                    ScrollBarUpdate(bar, "已到长度上限，点「完成」收尾", true)
-                    state.done := true
+                    ; 拼到上限就别再抓了，但流程不停：把选择权交回给用户（点一次即出结果）
+                    ; 文案压到 13 个全角字（同「已到长度上限，点『完成』收尾」那一版的长度）：
+                    ;   状态文字那格只有 230px 且高度定死，带全角引号的 17 字版约 230~250px，
+                    ;   会折行被裁尾（用户只看到半句「已到长度上限，点『复制』」）
+                    ScrollBarUpdate(bar, "已到长度上限，请复制或保存", true)
+                    fullReached := true
+                    autoFinished := true
                 default:   ; "same"：画面没变（用户在犹豫、或已经滚到底）
                     if !idleSince
                         idleSince := A_TickCount
                     else if (A_TickCount - idleSince >= SCROLL_IDLE_MS)
-                        state.done := true
+                        autoFinished := true
             }
             ScrollStripDraw(strip, cv)
-            if state.done
+            if autoFinished
                 break
             Sleep SCROLL_TICK_MS
         }
 
         ; ----- 收尾：合成长图 -----
         ; 缩略进度条只服务拼接阶段（它画的是「已拼多长 + 当前页在长图的位置」），
-        ; 结果态不再需要，先销毁，避免它跟着提示条一起挡在选区旁边
+        ; 收尾后不再需要，先销毁，避免它跟着提示条一起挡在选区旁边
         ScrollStripDestroy(strip)
         strip := 0
         if (state.cancel || !IsObject(cv)) {
             DebugLog("滚动截图: 取消")
             return "cancel"
         }
+        ; 用户已经点了「复制」/「保存」，或者自动收尾了 —— 两种情况都要合成长图，区别只在
+        ; 后面等不等他选。先给个反馈：大图 Finish 要几百毫秒，点完不能没动静
+        if (bar.wantCopy || bar.wantSave)
+            ScrollBarUpdate(bar, "正在生成…")
         ; 把最后一帧里还没并进画布的行补上（被扣下的固定底栏在这里补）
         if lastBmp {
             stride := 0, bits := 0, bd := 0
@@ -145,8 +166,15 @@ RunScrollCapture(region) {
         }
         DebugLog("滚动截图: 拼接完成，帧数 " frames "，尺寸 " cv.w "×" cv.rows)
 
-        ; ----- 结果态：复制 / 保存 / 取消 -----
-        return ScrollResultLoop(bar, bmp, cv, state)
+        ; 自动收尾（用户还没选输出方式）：三个按钮原样留着，只把状态改成「已拼接」；
+        ; 用户点哪个就是哪个 —— 从滚完到出结果仍然只要一次点击。
+        ; 尺寸取 Finish 之后的真实值；warn 跟着 fullReached 走，撞上限的那条警示色不会被抹掉
+        ; （「已拼接 3840 × 99000」实测 169px，宽度安全）
+        if autoFinished
+            ScrollBarUpdate(bar, Format("已拼接 {} × {}", cv.w, cv.rows), fullReached)
+
+        ; ----- 等用户选输出方式：复制 / 保存 / 取消 -----
+        return ScrollResultLoop(bar, bmp, state)
     } finally {
         ; 位图、提示条、缩略条、取消热键、指示器抑制全部在这里统一兜底：
         ; 成功 / 取消 / 异常共用；bmp/lastBmp 在各自分支用过就置 0，保证这里不会双释放
@@ -164,25 +192,21 @@ RunScrollCapture(region) {
 }
 
 ; ------------------------------------------------------------------
-; 结果态等待循环：「复制 / 保存 / 取消」直到用户选完
+; 等用户点「复制 / 保存 / 取消」（提示条从拼接阶段起就是这三个按钮，这里不改形态）
 ;
 ; 为什么是轮询而不是在按钮回调里干活：保存要弹系统对话框、复制要写剪贴板，
 ;   都是阻塞且可能失败的调用；放进 Gui 事件回调就等于在一个 pseudo-thread 里
 ;   改主循环的输出结果，重入与清理顺序都不可控。改成「回调只置标记，主循环消费」，
 ;   整条路径仍然只有一条控制流。
 ;
-; bar：提示条（本函数负责切到结果态）；bmp：拼好的长图；cv：画布（取尺寸做状态文字）
-; state：与主流程共享的取消标记（Esc / 右键 /「取消」按钮都会置它）
+; 进入时 bar.wantCopy / bar.wantSave 可能已经是 true —— 用户就是在拼接阶段点的，
+;   主循环正是因此退出；所以第一拍就会被下面的判断消费掉，不需要额外处理。
+;
+; bar：提示条；bmp：拼好的长图；state：与主流程共享的取消标记
 ; 返回 "copy" | "save:<路径>" | "save_fail" | "cancel"；位图由调用方统一释放
 ; ------------------------------------------------------------------
-ScrollResultLoop(bar, bmp, cv, state) {
+ScrollResultLoop(bar, bmp, state) {
     global SCROLL_RESULT_POLL_MS, SCROLL_RESULT_DONE_MS
-    ; 文案必须塞进提示条那格 230px 的状态文字里。那格的高度在 Add 时就按首行文字定死（23px），
-    ; 之后再改 Text 不会重新量高 —— 超宽的长句会折到第二行并被裁掉（用户看到半句「已拼接 300 × 200，请选择」）。
-    ; 实测 10pt 微软雅黑自然宽：「已拼接 300 × 200，请选择输出方式」275px（超宽 ✗）、
-    ; 「已拼接 300 × 200」139px、「已拼接 3840 × 99000」169px —— 宽高都写全也不到 170；
-    ; 输出方式已由右侧「复制 / 保存 / 取消」三个按钮表达，不必再在文字里重复一遍
-    ScrollBarToResult(bar, Format("已拼接 {} × {}", cv.w, cv.rows))
     while !state.cancel {
         if bar.wantCopy {
             bar.wantCopy := false

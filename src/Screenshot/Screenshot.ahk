@@ -26,7 +26,7 @@
 #Include "Common\FreezeFrame.ahk" ; 冻结帧（按下热键先抓整屏快照，选区期间画面定格）
 #Include "Common\ToolbarUI.ahk"  ; 工具栏通用组件（色块/扁平按钮/悬停），Editor 与选区工具栏共用
 #Include "Editor.ahk"
-#Include "Scroll\ScrollCapture.ahk"  ; 滚动截图（自动滚轮 + 自动抓帧拼接），依赖 Editor/Pin 的 Esc 分发
+#Include "Scroll\ScrollCapture.ahk"  ; 滚动截图（手动滚动 + 抓帧投票拼接），依赖 Editor/Pin 的 Esc 分发
 #Include "Selection\WindowFind.ahk"
 #Include "Selection\WindowList.ahk"  ; 窗口列表缓存 + 候选链（悬停不再每次 EnumWindows）
 #Include "Selection\Hud.ahk"      ; 选区 HUD（尺寸/坐标徽标 + 首次使用提示条）
@@ -371,9 +371,11 @@ SelectRegionToCapture() {
             case "scroll":
                 ; 滚动截图：拆掉选区内透明拦截层与动作工具栏（滚动由用户自己操作，
                 ; 程序不投递任何输入），保留蒙版/边框作区域指示；
-                ; RunScrollCapture 阻塞到「完成」/画面静止/超时，随后在提示条上
-                ; 给出「复制 / 保存 / 取消」，返回字符串结果（"copy" / "save:<路径>" /
-                ; "save_fail" / "cancel"）—— 不再进标注编辑窗，长图由它自己释放
+                ; RunScrollCapture 阻塞到用户点「复制」/「保存」/「取消」。注意这里**没有**
+                ; 「完成」这一步：点「复制」或「保存」本身就已经是收尾动作（合成长图 + 直接执行），
+                ; 一次点击出结果；画面静止/超时/到长度上限只是停止抓帧，提示条仍留着等用户点。
+                ; 返回字符串结果（"copy" / "save:<路径>" / "save_fail" / "cancel"）——
+                ; 不再进标注编辑窗，长图由它自己释放
                 ovs := ScreenshotSelOverlays
                 ScreenshotSelOverlays := 0
                 scrollResult := ""
