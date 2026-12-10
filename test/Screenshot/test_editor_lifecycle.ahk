@@ -183,6 +183,14 @@ Check(EditorResult = "", "就地钉屏后 EditorResult 已复位")
 
 pin := PinSessions.Get(Rec2.hwnd, 0)
 Check(IsObject(pin) && pin.borders.Length = 4, "钉屏会话持有 4 条边框")
+; PinRegister 新增了可选第 11 参 hit（命中区边长），本路径仍是 10 参调用、由 PinRegister 自行推导。
+; 这里确认「从编辑器就地钉屏」这条路真的拿到了命中区，而不是留下 undefined 的 s.hit（那会让
+; 右下角手柄命中判定读到空值、退化成整窗拖动）
+Check(IsObject(pin) && pin.hit > 0
+    , "编辑器就地钉屏的会话带命中区 hit（实际 " (IsObject(pin) ? pin.hit : "无会话") "）")
+Check(IsObject(pin) && pin.hit = PinHitSize(pin.handle, pin.winW, pin.winH)
+    , "编辑器就地钉屏命中区 = PinHitSize(handle, winW, winH)（hit="
+        . (IsObject(pin) ? pin.hit " handle=" pin.handle " win=" pin.winW "×" pin.winH : "无会话") "）")
 borderHwnd := 0
 visAfterPin := 0
 if IsObject(pin) {

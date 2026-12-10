@@ -15,13 +15,14 @@
 ; ------------------------------------------------------------------
 ; 钉屏全局状态（模块内维护）
 ; ------------------------------------------------------------------
-global PinSessions := Map()  ; 活跃钉屏窗口：hwnd → { hwnd, gui, borders, winW, winH, drag, resize, src, work, imgW, imgH, scale, handle }
+global PinSessions := Map()  ; 活跃钉屏窗口：hwnd → { hwnd, gui, borders, winW, winH, drag, resize, src, work, imgW, imgH, scale, handle, hit }
                               ; borders：覆盖层边框数组（Common\Overlay.ahk，就地从选区/编辑器接管或新建，关闭时释放）
                               ; drag：拖动状态；resize：右下角手柄缩放状态（previewed 标记拖动中是否已走轻量预览，松手据此触发全量精渲提交）
                               ; src：缩放源位图（原图分辨率，缩放重绘用；编辑器来源为原图+标注的合成图）
                               ; work：当前显示工作位图（窗口尺寸，关闭/替换时释放）
                               ; imgW/imgH：src 原始尺寸；scale：当前缩放系数（winW/imgW，等比）
-                              ; handle：右下角缩放手柄像素尺寸
+                              ; handle：右下角缩放手柄**视觉**像素尺寸（绘制用，按窗口 DPI 缩放，不参与命中判定）
+                              ; hit：右下角缩放手柄**命中区**边长（像素，≥ handle，随窗口尺寸变化重算，见 PinHitSize）
 global EscNeed := 0          ; Esc 热键需求计数（编辑主循环 / 钉屏会话各 +1，归零时注销热键）
 
 ; 钉屏交互消息钩子：模块加载时注册一次，按会话表分发（非钉屏窗口直接忽略）
@@ -30,6 +31,7 @@ OnMessage(0x200, PinMouseMove)
 OnMessage(0x202, PinLButtonUp)
 OnMessage(0x204, PinRButtonDown)
 OnMessage(0x0005, PinSizeChanged)   ; WM_SIZE：最小化/还原时同步边框可见性（见函数注释）
+OnMessage(0x0020, PinSetCursor)     ; WM_SETCURSOR：按会话状态统一答复「该用哪个光标」（见 PinSetCursor 注释）
 
 ; ------------------------------------------------------------------
 ; 钉屏窗口最小化 / 还原：同步 4 条边框的可见性
@@ -123,13 +125,24 @@ EditorEscDispatch(*) {
 ; ------------------------------------------------------------------
 ; 钉屏会话注册 / 注销
 ; ------------------------------------------------------------------
-PinRegister(hwnd, gui, borders, winW, winH, srcBmp, work, imgW, imgH, handle) {
+; handle：视觉手柄像素尺寸（绘制用，见 PinHandleSize）
+; hit：命中区边长；传 0 时按视觉尺寸与窗口短边自动推导（见 PinHitSize），调用方一般不必关心
+PinRegister(hwnd, gui, borders, winW, winH, srcBmp, work, imgW, imgH, handle, hit := 0) {
     global PinSessions
-    PinSessions[hwnd] := { hwnd: hwnd, gui: gui, borders: borders, winW: winW, winH: winH, drag: 0, resize: 0, src: srcBmp, work: work, imgW: imgW, imgH: imgH, scale: winW / imgW, handle: handle }
+    if !hit
+        hit := PinHitSize(handle, winW, winH)
+    PinSessions[hwnd] := { hwnd: hwnd, gui: gui, borders: borders, winW: winW, winH: winH, drag: 0, resize: 0, src: srcBmp, work: work, imgW: imgW, imgH: imgH, scale: winW / imgW, handle: handle, hit: hit }
     EscRegister()
 }
 PinRemove(hwnd) {
-    global PinSessions
+    global PinSessions, PIN_CURSOR_ARROW
+    ; 光标复位：窗口销毁后不再收到 WM_SETCURSOR，若光标正停在本窗口上，
+    ; 最后一次设置的斜向缩放光标会一直留着直到用户移动鼠标（残留错误光标）。
+    ; 放在注销入口而不是某个关闭回调里：钉屏有两条关闭路径（PinCleanupAsync / Editor 就地钉屏的
+    ; PinCleanupSession），两条都要复位，才不会只修好一半。
+    MouseGetPos &mpx, &mpy, &mpHwnd   ; 只在光标确实停在本钉屏上时复位，避免改掉别处（如文本框 I 形光标）
+    if (mpHwnd = hwnd)
+        PinSetCursorId(PIN_CURSOR_ARROW)
     PinSessions.Delete(hwnd)
     EscUnregister()
 }
@@ -227,8 +240,16 @@ _PinUpdateLayer(hwnd, pBmp) {
 
 ; ------------------------------------------------------------------
 ; 缩放手柄（右下角）辅助
+; ---- 视觉尺寸 vs 命中尺寸 ----
+; 两个量刻意分开（不要混用）：
+;   handle（视觉）：决定「画几条线、多粗」，按窗口 DPI 缩放，只给绘制用（s.handle）；
+;   hit（命中）：决定「哪里算点中手柄」，比视觉大一圈（s.hit）
+; 100% 缩放下：视觉手柄 20px → 命中 30px、4 条斜线的视觉包络 ≈ 29px（含 2px 线宽约 31px），两者基本重合；
+; 150% 缩放下：视觉 30px → 命中 45px、包络约 43px。用户不用精确压在斜线上也能抓住。
+; 早期两者混用一个值（视觉 20px / 实际只画了约 12px 的 3 条细线 / 命中 20px），
+; 视觉比命中明显小，用户只能靠猜 —— 这是「手柄不太好定位」的直接来源之一。
 ; ------------------------------------------------------------------
-; 手柄像素尺寸：按窗口 DPI 缩放（GetDpiForWindow，回退 A_ScreenDPI），最小 16px 保证可点
+; 手柄视觉像素尺寸：按窗口 DPI 缩放（GetDpiForWindow，回退 A_ScreenDPI），最小 16px 保证可点
 PinHandleSize(hwnd) {
     dpi := 96
     try dpi := DllCall("GetDpiForWindow", "Ptr", hwnd, "UInt")
@@ -237,15 +258,45 @@ PinHandleSize(hwnd) {
     return Max(16, Round(20 * dpi / 96))
 }
 
-; 在 graphics 右下角绘制缩放手柄（3 条斜线），w/h 为位图尺寸，handle 为手柄像素尺寸
+; 手柄命中区边长（纯计算，无副作用，便于单测边界）
+; handle：视觉手柄像素尺寸；winW/winH：当前窗口（图片）像素尺寸
+; 规则：1) 至少 PIN_HIT_MIN，且不小于视觉尺寸的 1.5 倍（DPI 抬高时同步放大）；
+;       2) 不超过窗口短边的 1/PIN_HIT_SHORT_RATIO —— 小窗口若整块都算手柄就再也拖不动窗口了
+PinHitSize(handle, winW, winH) {
+    global PIN_HIT_MIN, PIN_HIT_SHORT_RATIO
+    hit := Max(PIN_HIT_MIN, handle * 3 // 2)
+    short := Min(winW, winH)                       ; 短边：取宽高里小的那个（横图看高、竖图看宽）
+    limit := short // PIN_HIT_SHORT_RATIO
+    if (limit < 1)
+        limit := 1                                 ; 极端小窗口（短边 < 3px）也要保留 1px 命中区
+    return Min(hit, limit)
+}
+
+; 命中判定：mx/my 为窗口客户区坐标（像素），命中右下角手柄返回 true
+; 四个边界都必须判，只判「≥ 手柄左上角」等于「窗口右下方向无限远都算手柄」：
+;   实测客户区坐标 (35807,32088) 对 400×300 的窗口曾判成命中（光标在离屏窗口上做 0x20 通路实验时暴露）。
+; 下界 0 同样要判：缩放/拖动期间窗口有 SetCapture，WM_MOUSEMOVE 的客户区坐标可以是负数或超出窗口，
+;   那些点绝不能算命中，否则指针甩到窗口外时「光标形状」与「按下后的行为」会再次不一致。
+; 上界用 <=（与 WM_SETCURSOR 的边界点对齐：非客户区的边框命中会落到这里，那里应给出箭头）。
+PinHitGrip(s, mx, my) {
+    hit := s.hit
+    if !hit
+        hit := s.handle                            ; 兜底：会话缺 hit 时退回视觉尺寸，绝不因缺字段崩
+    return (mx >= 0 && my >= 0 && mx <= s.winW && my <= s.winH
+        && mx >= s.winW - hit && my >= s.winH - hit)
+}
+
+; 在 graphics 右下角绘制缩放手柄（4 条斜线），w/h 为位图尺寸，handle 为手柄视觉像素尺寸
 ; 深色主 + 浅色偏移描边两遍绘制，保证深/浅底色画面上都可见
+; 几何按「视觉包络 ≈ 命中区」标定：pad + 4*step ≈ 1.45 × handle（100% 缩放下 ≈ 29px vs 命中 30px）
 PinDrawGrip(G, w, h, handle) {
-    pad := Max(2, handle // 4)   ; 距右下角内边距
-    step := Max(4, handle // 4)  ; 斜线间距
+    penW := Max(2, handle // 7)     ; 线宽：至少 2px（1px 在复杂背景上会糊掉），随 DPI 加粗
+    pad := Max(3, handle // 4)      ; 距右下角内边距
+    step := Max(5, handle * 3 // 10) ; 斜线间距
     loop 2 {
-        pen := Gdip_CreatePen(A_Index = 1 ? "0xC0000000" : "0xC0FFFFFF", Max(1, handle // 10))
+        pen := Gdip_CreatePen(A_Index = 1 ? "0xC0000000" : "0xC0FFFFFF", penW)
         off := A_Index = 2 ? 1 : 0  ; 浅色描边向右下偏移 1px
-        loop 3 {
+        loop 4 {
             k := A_Index
             Gdip_DrawLine(G, pen, w - pad - k * step + off, h - pad + off, w - pad + off, h - pad - k * step + off)
         }
@@ -262,6 +313,76 @@ PinDrawGripOnto(pBmp, handle) {
     Gdip_DeleteGraphics(G)
 }
 
+; ------------------------------------------------------------------
+; 光标管理
+; ---- 为什么必须补这一块（根因修复）----
+; 旧实现只注册 WM_MOUSEMOVE，且「命中手柄才 SetCursor(斜箭头)、不命中什么都不做」。
+; SetCursor 设的是「当前光标」，它不会自己恢复 —— 用户把光标扫过一次右下角后，移到窗口中间
+; 仍然是斜箭头；看到斜箭头以为还在角落，按下去实际走的是整窗拖动分支，这就是「定位不准」的主因。
+; 现在两处一起管（结论一致，重复设同一句柄不会闪烁，光标对象不会重建）：
+;   1) WM_SETCURSOR(0x20)：系统在鼠标移动时向「光标下的窗口」要光标，这里按会话状态统一答复并
+;      return 1 表示已处理（不再走 DefWindowProc 的类光标）。能覆盖「从别的窗口移入」「Alt-Tab 回来」
+;      「拖动中经过角落」等 WM_MOUSEMOVE 覆盖不全的情形；
+;   2) WM_MOUSEMOVE：命中判定手里已有客户区坐标（lParam），顺手同步一次，不依赖两个消息的到达顺序。
+; ------------------------------------------------------------------
+; 设置当前光标：id 为 IDC_* 常量（PIN_CURSOR_*）；句柄按 id 缓存（两个系统共享光标，永不释放）
+PinSetCursorId(id) {
+    static cache := Map()
+    if !cache.Has(id)
+        cache[id] := DllCall("LoadCursor", "Ptr", 0, "Ptr", id, "Ptr")
+    hcur := cache[id]
+    if hcur
+        DllCall("SetCursor", "Ptr", hcur)
+}
+
+; 取光标在指定窗口客户区的坐标（WM_SETCURSOR 的 lParam 只有命中码，没有坐标，故走系统查询）
+; 返回 true=取到；false=查询失败（调用方按「不在手柄上」处理）
+;
+; ---- 坐标口径已实测对齐，不要再当待办（2026-12-10）----
+; 曾怀疑 ScreenToClient 在 DPI 虚拟化下与 PinHitGrip 的物理像素口径不一致（本进程 System DPI
+;   aware、钉屏窗口用物理像素），若是则命中判定会整体偏移。实测对照：同一时刻算两份客户区坐标，
+;   口径 A = GetCursorPos + ScreenToClient（本函数）；口径 B = GetCursorPos + GetWindowRect 反推
+;   （不经过 ScreenToClient，GetCursorPos 与 GetWindowRect 同属一套虚拟化口径，相减自洽）。
+;   100% DPI、窗口矩形 (200,200)-(600,500)、屏幕光标 (400,350) → **A = B = (200,150)**，逐像素相同。
+; 结论：单屏无虚拟化时 A 必然等于 B，这条对照**证不了**混合 DPI 场景 —— 但也已经排除了
+;   「ScreenToClient 改写了坐标」这个猜法（改写会在 A 上留下 k 倍误差，A≈B 就不成立）。
+;   混合 DPI 仍待真机验证：若将来出现「命中区整体偏移」，先按改 GetWindowRect 自校准的方向查
+;   （k := (winW - winL) / s.winW，命中区同乘 k），别再从「消息没派发」这条死路查起。
+PinClientCursorPos(hwnd, &cx, &cy) {
+    cx := 0, cy := 0
+    pt := Buffer(8, 0)                                  ; POINT：两个 LONG（x, y）
+    if !DllCall("GetCursorPos", "Ptr", pt, "Int")
+        return false
+    if !DllCall("ScreenToClient", "Ptr", hwnd, "Ptr", pt, "Int")
+        return false
+    cx := NumGet(pt, 0, "Int")
+    cy := NumGet(pt, 4, "Int")
+    return true
+}
+
+; WM_SETCURSOR：按会话状态答复光标（拖动/缩放优先于命中判定）
+; 返回 1 = 已处理该消息（系统不再用类光标覆盖我们的设置）；非钉屏窗口不介入，交回默认处理
+PinSetCursor(wParam, lParam, msg, hwnd) {
+    global PinSessions, PIN_CURSOR_ARROW, PIN_CURSOR_SIZENWSE
+    s := PinSessions.Get(hwnd, 0)
+    if !s
+        return
+    if s.resize && s.resize.active {
+        PinSetCursorId(PIN_CURSOR_SIZENWSE)   ; 缩放中：全程斜向缩放
+        return 1
+    }
+    if s.drag && s.drag.active {
+        PinSetCursorId(PIN_CURSOR_ARROW)      ; 整窗拖动中：全程箭头（经过角落也不变斜箭头，免得误判）
+        return 1
+    }
+    if !PinClientCursorPos(hwnd, &mx, &my) {
+        PinSetCursorId(PIN_CURSOR_ARROW)
+        return 1
+    }
+    PinSetCursorId(PinHitGrip(s, mx, my) ? PIN_CURSOR_SIZENWSE : PIN_CURSOR_ARROW)
+    return 1
+}
+
 ; 快速移动钉屏窗口：DllCall SetWindowPos 替代 WinMove
 ; 原因：AHK 的 WinMove 每次调用后会自动附带 A_WinDelay 延迟（默认 100ms，且每个新线程
 ;       都会重置为默认值），拖动时即使定时器周期调到 1ms 也仍被卡在 100ms 上；
@@ -273,7 +394,7 @@ PinMoveWindow(hwnd, x, y) {
     DllCall("SetWindowPos", "Ptr", hwnd, "Ptr", 0, "Int", x, "Int", y, "Int", 0, "Int", 0, "UInt", 0x641D)
 }
 
-; 左键按下：命中右下角缩放手柄则启动缩放（窗口中心为锚点），否则启动移动拖动
+; 左键按下：命中右下角缩放手柄则启动缩放（左上角为锚点），否则启动移动拖动
 PinLButtonDown(wParam, lParam, msg, hwnd) {
     global PinSessions
     s := PinSessions.Get(hwnd, 0)
@@ -283,12 +404,19 @@ PinLButtonDown(wParam, lParam, msg, hwnd) {
     mx := lParam << 48 >> 48   ; 客户区坐标 x（与编辑窗取法一致）
     my := lParam << 32 >> 48   ; 客户区坐标 y
     ; 右下角缩放手柄命中：启动缩放（左上角为锚点，固定不动，向右下展开/收缩）
-    if (mx >= s.winW - s.handle && my >= s.winH - s.handle) {
+    ; 命中区用 s.hit（比视觉手柄大一圈，见 PinHitSize），不是 s.handle
+    if PinHitGrip(s, mx, my) {
         MouseGetPos &sx, &sy
         WinGetPos &wx, &wy, , , "ahk_id " hwnd
+        ; 工作区快照：锚点所在显示器的工作区，缩放期间不变（缩放中不会跨屏），
+        ; 存进会话后每帧封顶判断直接取用，不必反复查显示器
+        WorkAreaAt(wx, wy, &wl, &wt, &wr, &wb)
         ; mx/my：缩放起点鼠标屏幕坐标；anchorX/Y：左上角锚点（缩放时固定不动，右下角手柄拖动展开）
         ; cornerX/Y：初始右下角屏幕坐标；initScale：起始缩放系数（换算起始系数用）
-        s.resize := { mx: sx, my: sy, anchorX: wx, anchorY: wy, cornerX: wx + s.winW, cornerY: wy + s.winH, initScale: s.scale, txScale: s.scale, appliedScale: s.scale, active: true, previewed: false }
+        ; wl/wt/wr/wb：本次缩放的工作区快照（封顶用，见 PinCapScale）
+        s.resize := { mx: sx, my: sy, anchorX: wx, anchorY: wy, cornerX: wx + s.winW, cornerY: wy + s.winH
+            , initScale: s.scale, txScale: s.scale, appliedScale: s.scale, active: true, previewed: false
+            , wl: wl, wt: wt, wr: wr, wb: wb }
         DllCall("SetCapture", "Ptr", hwnd)
         SetTimer PinDragTick, 10
         return
@@ -303,9 +431,9 @@ PinLButtonDown(wParam, lParam, msg, hwnd) {
 }
 
 ; 鼠标移动：拖动/缩放中只记录目标（轻量），实际应用由 PinDragTick 定时器合并；
-; 非拖动状态悬停缩放手柄时切换为斜向缩放光标（IDC_SIZENWSE）
+; 非拖动状态：光标必须与命中状态一致（命中手柄=斜箭头，否则=箭头）
 PinMouseMove(wParam, lParam, msg, hwnd) {
-    global PinSessions
+    global PinSessions, PIN_CURSOR_ARROW, PIN_CURSOR_SIZENWSE
     s := PinSessions.Get(hwnd, 0)
     if !s
         return
@@ -319,8 +447,11 @@ PinMouseMove(wParam, lParam, msg, hwnd) {
             f := (s.resize.cornerX + dx - s.resize.anchorX) / s.imgW
         else
             f := (s.resize.cornerY + dy - s.resize.anchorY) / s.imgH
-        s.resize.txScale := PinClampScale(f)
-        DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", 32642))  ; IDC_SIZENWSE
+        ; 封顶：先按 1/4x~4x 钳制、再按工作区封顶。不封顶则窗口能比工作区还宽/高，
+        ; 右下角会连手柄一起被推出屏幕，用户再也抓不到（只能 Esc 关掉钉屏）
+        PinResizeWorkArea(s, &wl, &wt, &wr, &wb)
+        s.resize.txScale := PinCapScale(s.imgW, s.imgH, wl, wt, wr, wb, f)
+        PinSetCursorId(PIN_CURSOR_SIZENWSE)   ; 缩放中：全程斜向缩放光标
         return
     }
     if s.drag && s.drag.active {
@@ -329,11 +460,12 @@ PinMouseMove(wParam, lParam, msg, hwnd) {
         s.drag.ty := s.drag.wy + (my - s.drag.my)
         return
     }
-    ; 非拖动/缩放状态：悬停右下角手柄时切换斜向缩放光标
-    mx := lParam << 48 >> 48
-    my := lParam << 32 >> 48
-    if (mx >= s.winW - s.handle && my >= s.winH - s.handle)
-        DllCall("SetCursor", "Ptr", DllCall("LoadCursor", "Ptr", 0, "Ptr", 32642))  ; IDC_SIZENWSE
+    ; 非拖动/缩放状态：命中右下角手柄给斜向缩放光标，**不命中必须复位为箭头**。
+    ; SetCursor 设的是「当前光标」，不会自己恢复；旧实现「不命中什么都不做」，
+    ; 于是斜箭头会长期残留在窗口中间，用户看到箭头以为还在手柄上，按下去却是拖动整窗
+    mx := lParam << 48 >> 48   ; 客户区坐标 x（与 PinLButtonDown 同一取法）
+    my := lParam << 32 >> 48   ; 客户区坐标 y
+    PinSetCursorId(PinHitGrip(s, mx, my) ? PIN_CURSOR_SIZENWSE : PIN_CURSOR_ARROW)
 }
 
 ; 拖动/缩放合并定时器：10ms 合并应用一次，目标未变化时跳过冗余操作；
@@ -376,13 +508,65 @@ PinDragTick() {
         SetTimer PinDragTick, 0  ; 无残留拖动/缩放会话时自停
 }
 
-; 缩放系数钳制（对齐 Snipaste 范围：1/4x ~ 4x，相对原图）
+; 缩放系数区间钳制（对齐 Snipaste 范围：1/4x ~ 4x，相对原图）
 PinClampScale(x) {
-    return Min(4.0, Max(0.25, x))
+    global PIN_SCALE_MIN, PIN_SCALE_MAX
+    return Min(PIN_SCALE_MAX, Max(PIN_SCALE_MIN, x))
+}
+
+; 工作区内允许的最大缩放系数：窗口宽、高都不得超过工作区
+; 意义：钉屏放大到「比工作区还大」时，右下角连手柄会被推出屏幕，用户再也抓不到（只能 Esc 关）
+; 纯计算（无副作用），便于单测边界：极小工作区 / 超宽屏放大 / 极端长宽比图片
+PinMaxScaleInWork(imgW, imgH, wl, wt, wr, wb) {
+    availW := Max(1, wr - wl)   ; 兜底 ≥1px，杜绝除零
+    availH := Max(1, wb - wt)
+    return Min(availW / Max(1, imgW), availH / Max(1, imgH))
+}
+
+; 缩放系数封顶：先按 1/4x~4x 钳制，再按锚点所在工作区封顶（交互路径与提交路径共用同一口径）
+; 工作区封顶**优先于**区间下限：图极大时（如 8000px 宽塞进 1920 工作区）宁可小于 1/4x，
+; 也不能让右下角跑到屏幕外 —— 抓不到手柄等于钉屏只能关掉重来
+PinCapScale(imgW, imgH, wl, wt, wr, wb, scale) {
+    return Min(PinClampScale(scale), PinMaxScaleInWork(imgW, imgH, wl, wt, wr, wb))
+}
+
+; 取本次缩放的工作区：优先用启动缩放时缓存的快照（PinLButtonDown 存入，缩放中不会跨屏），
+; 缺该字段的 resize 对象（外部构造）则按锚点现查 WorkAreaAt
+PinResizeWorkArea(s, &wl, &wt, &wr, &wb) {
+    if s.resize.HasOwnProp("wl") {
+        wl := s.resize.wl, wt := s.resize.wt, wr := s.resize.wr, wb := s.resize.wb
+        return
+    }
+    WorkAreaAt(s.resize.anchorX, s.resize.anchorY, &wl, &wt, &wr, &wb)
+}
+
+; 由目标系数推导「实际应用的几何量」：工作区封顶 → 取整（再夹一次）→ 左上角锚点 → 位置钳制
+; 返回 { scale, w, h, x, y }；精渲与预览两条路径共用，避免两边算出不同的窗口尺寸/位置
+; 顺序说明：旧实现先由锚点算出 nx/ny、之后才 WorkAreaAt（等于「先用后取」），
+;   现在工作区一律先取，nx/ny 也用同一份工作区，逻辑上自洽
+PinResizeGeom(s, scale) {
+    PinResizeWorkArea(s, &wl, &wt, &wr, &wb)
+    scale := PinCapScale(s.imgW, s.imgH, wl, wt, wr, wb, scale)
+    newW := Max(1, Round(s.imgW * scale))
+    newH := Max(1, Round(s.imgH * scale))
+    ; 取整可能多出 1px（浮点误差），再按工作区夹一次，保证窗口绝不超出工作区
+    maxW := Max(1, wr - wl)
+    maxH := Max(1, wb - wt)
+    if (newW > maxW)
+        newW := maxW
+    if (newH > maxH)
+        newH := maxH
+    ; 实际系数以夹取后的整数尺寸为准（会话里 scale 的语义就是 winW/imgW）
+    appliedScale := Min(newW / s.imgW, newH / s.imgH)
+    ; 左上角为锚点：新位置由固定左上角推导（无需 WinGetPos，避免定时器线程 100ms 延迟）；
+    ; 再钳制在工作区内（左/上边不越界，右/下边由封顶保证不越界）
+    nx := Min(Max(s.resize.anchorX, wl), Max(wl, wr - newW))
+    ny := Min(Max(s.resize.anchorY, wt), Max(wt, wb - newH))
+    return { scale: appliedScale, w: newW, h: newH, x: nx, y: ny }
 }
 
 ; 应用缩放：以左上角为锚点等比重绘位图并更新窗口尺寸/位置/边框
-; 1) 新尺寸 = 原图尺寸 × 系数（保持宽高比）；新位置由固定左上角锚点推导，钳制在工作区内（放大超屏尽量可见）
+; 1) 新尺寸 = 原图尺寸 × 系数（保持宽高比，且不超过工作区）；新位置由固定左上角锚点推导并钳制在工作区
 ; 2) 重绘显示位图：缩放源（原图或编辑器合成图）等比缩放 + 右下角重画手柄，替换旧工作位图并释放
 ; 已知待验证项（DPI 上下文）：本函数由拖动定时器/消息线程调用，运行在进程默认 DPI 上下文；
 ;   而钉屏窗口是在截图线程临时切到 PMv2（SetThreadDpiAwarenessContext(-3)）时按物理像素建立的。
@@ -390,35 +574,31 @@ PinClampScale(x) {
 ;   工作区/鼠标坐标可能被系统虚拟化而与本窗口坐标系不一致 → 需实机验证后再统一上下文，
 ;   未经实机确认不贸然改动坐标口径（改错会让本来正常的移动/缩放出现偏移）
 PinApplyResize(s, hwnd, scale) {
-    scale := PinClampScale(scale)  ; 钳制缩放系数（1/4x ~ 4x）。交互路径已在 PinMouseMove 钳制，此处兜底防御
-    newW := Max(1, Round(s.imgW * scale))
-    newH := Max(1, Round(s.imgH * scale))
-    ; 左上角为锚点：新窗口位置由固定左上角推导（无需 WinGetPos，避免定时器线程 100ms 延迟）
-    nx := s.resize.anchorX
-    ny := s.resize.anchorY
-    ; 钳制在锚点所在显示器工作区内（放大超屏时尽量保持可见）
-    WorkAreaAt(s.resize.anchorX, s.resize.anchorY, &wl, &wt, &wr, &wb)
-    nx := Min(Max(nx, wl), Max(wl, wr - newW))
-    ny := Min(Max(ny, wt), Max(wt, wb - newH))
+    ; 几何推导（内含 1/4x~4x 钳制 + 工作区封顶 + 位置钳制）。交互路径已封顶，此处兜底防御
+    geo := PinResizeGeom(s, scale)
+    ; 封顶后的系数回写 txScale：否则松手（PinFinishDrag）会拿未封顶的值再提交一次，
+    ; 窗口又被打回「比工作区还大、右下角在屏幕外」
+    s.resize.txScale := geo.scale
     ; 重绘显示位图（缩放源 + 右下角手柄）
-    pNew := Gdip_CreateBitmap(newW, newH)
+    pNew := Gdip_CreateBitmap(geo.w, geo.h)
     G := Gdip_GraphicsFromImage(pNew)
     Gdip_SetSmoothingMode(G, 4)
-    Gdip_DrawImage(G, s.src, 0, 0, newW, newH, 0, 0, s.imgW, s.imgH)
-    PinDrawGrip(G, newW, newH, s.handle)
+    Gdip_DrawImage(G, s.src, 0, 0, geo.w, geo.h, 0, 0, s.imgW, s.imgH)
+    PinDrawGrip(G, geo.w, geo.h, s.handle)
     Gdip_DeleteGraphics(G)
     ; 更新会话状态与窗口（尺寸由 UpdateLayeredWindow 设置，位置用 SetWindowPos 移动）
     old := s.work
     s.work := pNew
-    s.winW := newW
-    s.winH := newH
-    s.scale := scale
+    s.winW := geo.w
+    s.winH := geo.h
+    s.hit := PinHitSize(s.handle, geo.w, geo.h)   ; 命中区随窗口尺寸重算（短边上限也跟着变）
+    s.scale := geo.scale
     _PinUpdateLayer(hwnd, pNew)
-    PinMoveWindow(hwnd, nx, ny)
-    BorderStripsMove(s.borders, nx, ny, newW, newH)
+    PinMoveWindow(hwnd, geo.x, geo.y)
+    BorderStripsMove(s.borders, geo.x, geo.y, geo.w, geo.h)
     if old
         Gdip_DisposeImage(old)
-    s.resize.appliedScale := scale
+    s.resize.appliedScale := geo.scale
 }
 
 ; 缩放预览（拖动中）：轻量重渲染，保证拖动手感流畅（参考 ShareX 钉屏思路：拖动按需轻量渲染、松手才精渲）
@@ -426,36 +606,31 @@ PinApplyResize(s, hwnd, scale) {
 ;   1) 采样源用「当前工作位图 s.work」（显示分辨率）而非原图 s.src —— 源更小，重采样开销大幅降低
 ;   2) 插值/平滑降级（NearestNeighbor + HighSpeed）—— 预览期画面略糊可接受，
 ;      鼠标松开由 PinLButtonUp 触发 PinApplyResize 从 src 全量精渲覆盖，清晰度最终到位
-; 位置/尺寸/边框更新逻辑与 PinApplyResize 一致（左上角锚点 + 工作区钳制 + 边框跟随）
+; 位置/尺寸/边框更新逻辑与 PinApplyResize 一致（同一份 PinResizeGeom：左上角锚点 + 工作区封顶 + 边框跟随）
 PinApplyResizePreview(s, hwnd, scale) {
-    scale := PinClampScale(scale)  ; 钳制缩放系数（1/4x ~ 4x）
-    newW := Max(1, Round(s.imgW * scale))
-    newH := Max(1, Round(s.imgH * scale))
-    ; 左上角为锚点：新窗口位置由固定左上角推导（与全量路径同一公式）
-    nx := s.resize.anchorX
-    ny := s.resize.anchorY
-    WorkAreaAt(s.resize.anchorX, s.resize.anchorY, &wl, &wt, &wr, &wb)
-    nx := Min(Max(nx, wl), Max(wl, wr - newW))
-    ny := Min(Max(ny, wt), Max(wt, wb - newH))
+    ; 几何推导（封顶口径与精渲完全一致，否则松手提交时窗口会「跳一下」）
+    geo := PinResizeGeom(s, scale)
+    s.resize.txScale := geo.scale   ; 回写封顶后的系数，避免定时器每拍重复预览同一结果
     ; 轻量重绘：从当前工作位图快速拉伸（低质量插值），叠加手柄
-    pNew := Gdip_CreateBitmap(newW, newH)
+    pNew := Gdip_CreateBitmap(geo.w, geo.h)
     G := Gdip_GraphicsFromImage(pNew)
     Gdip_SetSmoothingMode(G, 1)      ; HighSpeed：预览期低质量
     Gdip_SetInterpolationMode(G, 5)  ; NearestNeighbor：最快（大图时性能关键）
-    Gdip_DrawImage(G, s.work, 0, 0, newW, newH, 0, 0, s.winW, s.winH)
-    PinDrawGrip(G, newW, newH, s.handle)
+    Gdip_DrawImage(G, s.work, 0, 0, geo.w, geo.h, 0, 0, s.winW, s.winH)
+    PinDrawGrip(G, geo.w, geo.h, s.handle)
     Gdip_DeleteGraphics(G)
     ; 更新会话状态与窗口（复用全量路径的层更新/移动/边框逻辑）
     old := s.work
     s.work := pNew
-    s.winW := newW
-    s.winH := newH
+    s.winW := geo.w
+    s.winH := geo.h
+    s.hit := PinHitSize(s.handle, geo.w, geo.h)   ; 命中区随窗口尺寸重算
     _PinUpdateLayer(hwnd, pNew)
-    PinMoveWindow(hwnd, nx, ny)
-    BorderStripsMove(s.borders, nx, ny, newW, newH)
+    PinMoveWindow(hwnd, geo.x, geo.y)
+    BorderStripsMove(s.borders, geo.x, geo.y, geo.w, geo.h)
     if old
         Gdip_DisposeImage(old)
-    s.resize.appliedScale := scale
+    s.resize.appliedScale := geo.scale
     s.resize.previewed := true  ; 标记已预览，松手必须全量提交
 }
 
