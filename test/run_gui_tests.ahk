@@ -39,6 +39,7 @@ tests := [
     "Screenshot\test_editor_toolbar_zorder.ahk",   ; 编辑阶段两行工具栏不被编辑窗盖住
     "Screenshot\test_scroll_toolbar.ahk",
     "Screenshot\test_scroll_flow.ahk",
+    "Screenshot\test_scrollstrip_alpha.ahk",       ; 缩略进度条空白处真透明（抓屏读像素，防「白底」回归）
     "Screenshot\test_dblclick_copy.ahk",
     "Screenshot\test_window_visible_rect.ahk",
     "Screenshot\test_window_list.ahk",             ; 窗口列表缓存 / 过滤 / 候选链（悬停拾取）

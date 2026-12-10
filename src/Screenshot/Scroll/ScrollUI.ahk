@@ -248,8 +248,82 @@ ScrollStripDraw(strip, cv) {
         }
     }
     Gdip_DeleteGraphics(g)
-    LayeredWindowFromBitmap(strip.hwnd, pBmp)
+    ScrollStripPresent(strip.hwnd, pBmp)
     Gdip_DisposeImage(pBmp)
+}
+
+; ------------------------------------------------------------------
+; 把缩略条位图呈现到分层窗口 —— 逐像素 alpha，四周空白处真透明
+;
+; 为什么不能用共用的 LayeredWindowFromBitmap（Common\Overlay.ahk）：它走
+;   Gdip_CreateHBITMAPFromBitmap，而该 GDI+ 函数会把 alpha=0 的区域用 background
+;   参数**填成实色、同时丢掉 alpha**（默认 background 是 0xffffffff = 不透明白）。
+;   20261210 探针实测（源位图左上不透明、其余 Clear 成 0x00000000）：
+;     源位图 (7,7)=0x00000000（真透明）；
+;     默认背景转出后读回 0xFFFFFFFF，换绿底读回 0xFF00FF00，换零值读回 0xFF000000
+;   —— 也就是说空白处只会得到「background 那个颜色的不透明像素」。
+;   缩略条按整图等比缩放后，四周就是这种空白，于是整条看起来是一块白底。
+;
+; 这里的做法：先用 GDI+ 把位图转成 PARGB（格式转换时 GDI+ 自己做 premultiply），
+;   再按行拷进自建的 32bpp DIB section，原样交给 UpdateLayeredWindow ——
+;   ULW 要的正是 premultiplied alpha，alpha 于是逐像素保留。
+; 不用库里的 CreateDIBSection：它的 &ppvBits 实测写不回来（探针里读到 pBits=0），
+;   这里直接 DllCall 并取像素指针。
+; 负高度 = 自上而下，与 GDI+ 的 scan0 行序一致；用正高度整幅会上下颠倒。
+; 返回 true=已呈现；false=资源创建失败（调用方保持上一帧，不崩不闪）
+; ------------------------------------------------------------------
+ScrollStripPresent(hwnd, pBmp) {
+    Gdip_GetImageDimensions(pBmp, &w, &h)
+    if (w < 1 || h < 1)
+        return false
+    ; 0xE200B = PixelFormat32bppPArgb
+    pPar := Gdip_CreateBitmap(w, h, 0xE200B)
+    if !pPar
+        return false
+    g := Gdip_GraphicsFromImage(pPar)
+    Gdip_SetInterpolationMode(g, 7)
+    Gdip_DrawImage(g, pBmp, 0, 0, w, h, 0, 0, w, h)   ; 1:1，只为让 GDI+ 完成 ARGB→PARGB
+    Gdip_DeleteGraphics(g)
+
+    hdc := CreateCompatibleDC()
+    bi := Buffer(40, 0)
+    NumPut("uint", 40, bi, 0)     ; biSize
+    NumPut("int", w, bi, 4)       ; biWidth
+    NumPut("int", -h, bi, 8)      ; biHeight 取负 = 自上而下
+    NumPut("ushort", 1, bi, 12)   ; biPlanes
+    NumPut("ushort", 32, bi, 14)  ; biBitCount
+    NumPut("uint", 0, bi, 16)     ; biCompression = BI_RGB
+    pBits := 0
+    hbm := DllCall("CreateDIBSection", "Ptr", hdc, "Ptr", bi, "UInt", 0
+        , "Ptr*", &pBits, "Ptr", 0, "UInt", 0, "Ptr")
+    if (!hdc || !hbm || !pBits) {
+        if hbm
+            DllCall("DeleteObject", "Ptr", hbm)
+        if hdc
+            DeleteDC(hdc)
+        Gdip_DisposeImage(pPar)
+        return false
+    }
+    obm := SelectObject(hdc, hbm)
+
+    rowBytes := w * 4
+    stride := 0, scan0 := 0, bd := 0
+    if !Gdip_LockBits(pPar, 0, 0, w, h, &stride, &scan0, &bd, 1, 0xE200B) {
+        i := 0
+        while (i < h) {
+            DllCall("RtlMoveMemory", "Ptr", pBits + i * rowBytes
+                , "Ptr", scan0 + i * stride, "UPtr", rowBytes)
+            i++
+        }
+        Gdip_UnlockBits(pPar, &bd)
+    }
+    UpdateLayeredWindow(hwnd, hdc, , , w, h, 255)
+
+    SelectObject(hdc, obm)
+    DllCall("DeleteObject", "Ptr", hbm)
+    DeleteDC(hdc)
+    Gdip_DisposeImage(pPar)
+    return true
 }
 
 ScrollStripDestroy(strip) {
