@@ -53,6 +53,9 @@ global ScreenshotAdjustCtx := 0     ; 选区微调阶段上下文（{region, bor
 global ScreenshotHoverCtx := 0      ; 悬停预览阶段上下文（{state, region, borders, selGui, mask, selLast}），滚轮切层级时重画覆盖层用
 global ScreenshotSaveFilename := "" ; 选区保存确认的保存路径（SelectRegion 内确认后交外层落盘；取消保存不设置）
 global ScreenshotSaveBitmap := 0    ; 选区保存确认时已定格的截图位图（SelectRegion 内先抓图再弹框，交外层落盘并释放；取消保存不设置）
+global ScrollDialogOverlays := 0    ; 滚动截图弹系统保存框期间要临时藏起来的覆盖层 {mask, borders}
+                                    ; （由 SelectRegionToCapture 的 case "scroll" 在进入前挂上、finally 里摘掉；
+                                    ;   为 0 时 ScrollDialogHide/Show 空跑 —— GUI 用例直调 RunScrollCapture 即是此情形）
 global SelectionHud := 0            ; 选区 HUD 对象（尺寸/坐标徽标 + 首次提示条；Selection\Hud.ahk 创建，_DestroyOverlays 销毁）
 global SelectionHandles := []       ; 选区四角角标窗口数组（4 个；悬停预览时隐藏，按下后随矩形移动）
 
@@ -181,6 +184,49 @@ SelectSaveFilename() {
     return selected
 }
 
+; ------------------------------------------------------------------
+; 滚动截图弹系统保存框期间的覆盖层临时隐藏/恢复
+;
+; 为什么需要：ScrollResultSave 只在提示条上点「保存」时才弹 FileSelect("S")，而那一刻屏幕上
+;   还留着全屏置顶蒙版 + 4 条置顶边框（+AlwaysOnTop），另存为对话框既非置顶、也无 owner 窗口，
+;   因而被压在下面 —— 用户看不到也点不到。普通截图走 ConfirmSelectionSave，弹框前已隐藏同一批
+;   窗口（见该函数注释），滚动截图当初漏了这一步。
+;
+; 为什么用模块级变量而不是函数参数：RunScrollCapture 已有自己的调用契约（GUI 用例
+;   test_scroll_flow.ahk 直调 RunScrollCapture(region)），加参数会波及测试；而这批覆盖层的
+;   生命周期严格嵌在一次滚动截图内，用全局变量挂上/摘掉更省事。
+;   空值安全：is 0 时两个函数直接返回（GUI 用例直调 RunScrollCapture 就是这种情形）。
+; ------------------------------------------------------------------
+
+; 弹保存框前：藏掉蒙版与边框。它们都是 +AlwaysOnTop 的全屏/环屏窗口，
+;   不藏的话系统另存为对话框（既非置顶、也无 owner）会被压在下面 —— 与
+;   ConfirmSelectionSave 的做法一致。空值安全：GUI 用例直调 RunScrollCapture 时这里是 0
+ScrollDialogHide() {
+    global ScrollDialogOverlays
+    ovs := ScrollDialogOverlays
+    if !IsObject(ovs)
+        return
+    if IsObject(ovs.mask) && ovs.mask.hwnd
+        try ovs.mask.gui.Hide()
+    if IsObject(ovs.borders)
+        try BorderStripsHide(ovs.borders)
+}
+
+; 保存框关闭后恢复（用户取消保存时要回到「选区还在、可继续操作」的样子）
+;   恢复顺序必须是「先蒙版、再边框」：Show 会把窗口提到同层最前，反序的话蒙版会压到 4 条边框之上，
+;   边框（半透明天蓝）被半透明灰蒙版盖住，颜色立刻发闷 —— 与选区阶段的层次
+;   「… → 蒙版 → 4 条边框 → …」（见 Select.ahk 第 114 行）以及 ConfirmSelectionSave 的恢复顺序一致
+ScrollDialogShow() {
+    global ScrollDialogOverlays
+    ovs := ScrollDialogOverlays
+    if !IsObject(ovs)
+        return
+    if IsObject(ovs.mask) && ovs.mask.hwnd
+        try ovs.mask.gui.Show("NA")
+    if IsObject(ovs.borders)
+        try BorderStripsShow(ovs.borders)
+}
+
 ; 选区保存动作：先按当前选区定格画面，再弹系统保存对话框确认保存路径（对齐 ShareX 先定格再弹框）
 ; 1) 先隐藏选区拦截层（覆盖整个选区，抓图前必须移开，否则会进入画面），按当前 region 抓取定格位图；
 ;    蒙版/边框/工具栏均在选区矩形外，不影响抓图内容，弹框前统一隐藏（避免全屏置顶蒙版遮挡对话框）
@@ -265,6 +311,7 @@ CaptureRegionLive(region) {
 ; ------------------------------------------------------------------
 SelectRegionToCapture() {
     global ScreenshotEnabled, ScreenshotSelOverlays, ScreenshotSaveFilename, ScreenshotSaveBitmap
+    global ScrollDialogOverlays   ; 显式 global：函数内赋值未声明会静默变局部变量（本仓库老坑 LocalSameAsGlobal）
 
     ; 功能关闭时直接返回（不透传 F1）
     if !ScreenshotEnabled {
@@ -379,10 +426,14 @@ SelectRegionToCapture() {
                 ovs := ScreenshotSelOverlays
                 ScreenshotSelOverlays := 0
                 scrollResult := ""
+                ScrollDialogOverlays := ovs   ; 挂给 ScrollResultSave：点「保存」弹系统对话框前，由它藏掉蒙版/边框
                 try {
                     _DestroyOverlays(0, 0, ovs.selGui, ovs.toolbar, false)
                     scrollResult := RunScrollCapture(region)
                 } finally {
+                    ; ⚠️ 必须在 MaskOverlayDestroy / BorderStripsDestroy 之前清 0：销毁后那两个
+                    ;   对象就是悬空引用，留着会让下一次保存框的 Hide/Show 打在已销毁的 GUI 上
+                    ScrollDialogOverlays := 0
                     MaskOverlayDestroy(ovs.mask)
                     BorderStripsDestroy(ovs.borders)
                     ; ⚠️ 这里**不要**再 SuppressIndicator(false)：本次进 SelectRegionToCapture 只

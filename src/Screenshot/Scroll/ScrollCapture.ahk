@@ -260,14 +260,26 @@ ScrollResultCopy(bar, bmp) {
 ; 这里直接 Off 而不走 EscUnregister：EscNeed 是编辑/钉屏共享的**引用计数**，
 ;   多张钉屏共存时计数不会归零，EscUnregister 关不掉热键（与 Editor\Output.ahk 同一手法）。
 ; 恢复：Esc 在 EscNeeded() 为真时重新 On（本次只是 Off/On，**不动计数**），右键一律重新 On。
-;   顺序固定为「先 Off 两个 → try 弹框/写文件 → finally 先恢复 Esc 再恢复右键」，
-;   与注册顺序相反、成对出现，任何异常路径都不会把热键留在 Off 状态。
+;   顺序固定为「先 Off/摘置顶 → try 弹框/写文件 → finally 逆序全部还回去」，
+;   与注册顺序相反、成对出现，任何异常路径都不会把热键或置顶态留在坏状态。
+;
+; 对话框期间还必须临时摘掉三样 +AlwaysOnTop 的窗口，否则系统另存为对话框（既非置顶、
+;   也无 owner 窗口）会被压在下面 —— 用户看不到、也点不到：
+;     1) 提示条本身（本文件：bar.gui.Opt("-AlwaysOnTop")）；
+;     2) 全屏挖洞蒙版与 4 条选区边框（ScrollDialogHide / ScrollDialogShow，定义在
+;        Screenshot.ahk；本文件不持有覆盖层，覆盖层由 SelectRegionToCapture 的 case "scroll"
+;        挂到全局 ScrollDialogOverlays 上，RunScrollCapture 的调用契约因此不用改）。
+;   普通截图的 ConfirmSelectionSave 早就在弹框前隐藏同一批窗口，滚动截图当初漏了这一步。
 ; ------------------------------------------------------------------
 ScrollResultSave(bar, bmp, state) {
     global SCROLL_RESULT_DONE_MS
     try Hotkey "Esc", "Off"
     try Hotkey "*RButton", "Off"
+    ; 提示条自己也是 +AlwaysOnTop（见 ScrollUI.ahk 的 ScrollBarCreate），一样会压住系统另存为对话框；
+    ;   临时摘掉置顶（关框后必须恢复，否则提示条会被其他窗口盖住）
+    try bar.gui.Opt("-AlwaysOnTop")
     try {
+        ScrollDialogHide()   ; 藏掉全屏蒙版与选区边框（两个都是 +AlwaysOnTop，用户看不到也点不到保存框）
         filename := SelectSaveFilename()   ; 用户取消返回 ""（定义见 Screenshot.ahk）
         if (filename = "") {
             ; 取消保存 ≠ 取消整次滚动截图：留在结果态继续等（可再点复制/保存/取消）
@@ -295,7 +307,13 @@ ScrollResultSave(bar, bmp, state) {
         Sleep SCROLL_RESULT_DONE_MS   ; 与复制路径一致：让「已保存」看得见再收条
         return "save:" filename
     } finally {
-        ; 无论成功 / 取消 / 异常都要把热键还给用户，否则本次会话之后 Esc 与右键全废
+        ; 无论成功 / 取消 / 异常都要把热键还给用户，否则本次会话之后 Esc 与右键全废。
+        ; 覆盖层与置顶的恢复顺序与上面**相反**、且必须成对出现：
+        ;   1) 先把蒙版/边框放回来，再把提示条恢复置顶 —— 反过来的话 Show 会把覆盖层提到提示条之上；
+        ;   2) 这两步各自 try 住：后面两步是热键恢复，是唯一「不给用户就废掉」的状态，
+        ;      不能被前面任何一步的意外失败跳过。
+        try ScrollDialogShow()
+        try bar.gui.Opt("AlwaysOnTop")
         if EscNeeded()
             Hotkey "Esc", EditorEscDispatch, "On"
         try Hotkey "*RButton", (*) => (state.cancel := true), "On"
