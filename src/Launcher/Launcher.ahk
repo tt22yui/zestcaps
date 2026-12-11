@@ -21,7 +21,8 @@
 ;   - 索引：任务栏固定项 / 桌面 / 快速启动 / 开始菜单的 .lnk（按此优先级去重）
 ;           + config.ini [LauncherApps] 手写项 + AppsFolder 应用（UWP）
 ;   - 中文名支持拼音：全拼（weixin → 微信）与首字母（wx → 微信）
-;   - 空查询首页：单段「常用」网格（只收应用；按使用次数降序，门槛 = 用过 ≥2 次）
+;   - 空查询首页：单段「常用」网格（只收应用）。三档排序：真实用过的（半衰期衰减）→
+;     Windows 系统用量先验（冷启动铺满 12 格）→ 硬编码默认清单补齐；见 LauncherBlankBuild
 ;   - 窗口内容全部 Gdip 自绘（Layout.ahk 几何 + Paint.ahk 绘制）；输入框是原生 Edit（IME 必需）
 ;   - 窗口宽固定、高度随内容（少结果就矮），但不超过**光标所在屏幕**的工作区（见 LauncherMaxH）；
 ;     圆角 Win11 走 DWM、Win10 走区域裁剪
@@ -45,6 +46,7 @@
 #Include "Match.ahk"
 #Include "Index.ahk"
 #Include "Usage.ahk"
+#Include "Prior.ahk"       ; Windows 系统用量先验（冷启动铺满首页）
 
 ; ----- 输入框与文案（几何常量在 Layout.ahk）-----
 LAUNCHER_IDLE_MS   := 15000   ; 无任何交互多久自动关闭（防「浮窗没拿到键、Esc 也进不来」）
@@ -58,8 +60,9 @@ LAUNCHER_EDIT_H    := 22
 LAUNCHER_GRID_MAX   := LAUNCHER_COLS * 2   ; 网格最多展示几项（按列数派生：首页「常用」最多 2 行）
 LAUNCHER_HINT_TEXT  := "←→↑↓ 选择 · ↵ 运行 · esc 关闭"
 ; 首页「常用」段的空态引导（一段两行：t1「还没有常用应用」+ t2 这句）。
-; 措辞必须点明门槛：用过 1 次不进来，用户否则会疑惑「我明明用过」。
-LAUNCHER_IDLE_TEXT  := "输入应用名开始搜索，用过 2 次以上的应用会出现在这里"
+; 措辞不再提「用过 2 次」：现在首屏由系统用量先验铺满，空态只在**候选池里一个应用都匹配不到**
+; 时出现（索引为空 / 全部是卸载器），此时提示用户直接搜索即可。
+LAUNCHER_IDLE_TEXT  := "输入应用名开始搜索；常用应用会按使用习惯自动排到这里"
 
 ; ----- 开窗淡入（见 LauncherFadeInStart）-----
 ; 8 帧 × 15ms ≈ 125ms：SetTimer 的真实节拍就是 ≈15.6ms，写 15 才不会被凑成 23ms（见 Common\Anim.ahk）。
@@ -170,7 +173,7 @@ LauncherOpen() {
     global LauncherGui, LauncherEdit, LauncherCanvas, LauncherCanvasBitmap, LauncherCanvasHbm
     global LauncherItems, LauncherSel, LauncherPal
     global LauncherUsage, LauncherScale, LauncherBuilt, LauncherView, LauncherWinH, LauncherShownAt
-    global LauncherDpiCtx
+    global LauncherDpiCtx, LauncherPriorBuilt
     global LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC, LauncherLastQuery
     global LAUNCHER_FONT, LAUNCHER_FONT_PT, LAUNCHER_EDIT_X, LAUNCHER_EDIT_Y
     global LAUNCHER_EDIT_W, LAUNCHER_EDIT_H, LAUNCHER_W, LAUNCHER_MIN_H
@@ -190,6 +193,12 @@ LauncherOpen() {
     }
     ; UWP 清单缺失/过期时后台刷新；本轮成功后会回调重建索引并刷新列表
     LauncherUwpRefreshEnsure()
+    ; 系统用量先验（冷启动铺满首页用）：本会话只建一次 —— 重读 400 条注册表约 16ms，
+    ; 而它只影响「空位里放谁」，索引重建（含 UWP 刷新回调）时才需要重算，见 LauncherOnUwpRefreshed
+    ; `LauncherItems.Length` 那个条件是保险：万一本轮建索引抛错（索引为空），别把空先验表钉成
+    ;   「已建」，否则下次索引重建成功也补不回来（LauncherPriorBuilt 一旦为真就不再重算）
+    if (LauncherItems.Length && !LauncherPriorBuilt)
+        LauncherPriorEnsure(LauncherItems)
 
     pal := ThemeClipPal()
     LauncherPal := pal
@@ -1068,25 +1077,118 @@ LauncherRefresh() {
     LauncherPaintFrame()
 }
 
-; 首页单段「常用」的组装：按使用次数降序（门槛 2 次），最多 gridMax 项
+; 首页单段「常用」的组装：真实用过的（半衰期衰减）→ 系统用量先验 → 默认清单补齐
 ; gridMax = 最多几项（两行 = LAUNCHER_GRID_MAX，一行 = layout["cols"]）。
 ; 单独成函数是因为「两行放不下就收成一行」要按同一份代码重建一次：
 ; 能不能装下由 LauncherFlow 试算，不在这里手写「固定开销 + 行高」的估算公式。
 ; 任务栏固定项不再单独成段（用户口径：首页只留「常用」）：它们照旧进索引、能搜到、能启动，
 ; 启动后照样计入使用次数 —— 攒够次数才会出现在首页，钉过但不怎么用的项不再白占位置。
 LauncherBlankBuild(gridMax) {
-    global LauncherItems, LAUNCHER_IDLE_TEXT, LAUNCHER_USAGE_MIN_COUNT
+    global LauncherItems, LAUNCHER_IDLE_TEXT
     secs := []
     secItems := []
-    ; 常用 = 纯次数排序（门槛 LAUNCHER_USAGE_MIN_COUNT 次，同次数按最近一次使用降序，
-    ; 再按索引原序）；首页只有这一段，没有别的段可撞名，故满额取 gridMax 条、无需去重
-    frequent := LauncherRankFrequent(LauncherItems, gridMax
-        , LauncherItemUsageStat, LAUNCHER_USAGE_MIN_COUNT)
-    items := LauncherItemsFromApps(frequent)
+    ; 候选池：只收「应用」。setting（控制面板项 / Windows 设置页）是系统设置入口，
+    ; 用户口径里不算应用，不能因为系统先验命中就占掉首页格子（见 Index.ahk 的 LauncherKindIsApp）
+    pool := []
+    for item in LauncherItems {
+        if LauncherHomeEligible(item)
+            pool.Push(item)
+    }
+    picked := LauncherHomePick(pool, gridMax)
+    items := LauncherItemsFromApps(picked)
     empty := items.Length ? 0 : Map("t1", "还没有常用应用", "t2", LAUNCHER_IDLE_TEXT)
     secs.Push(Map("type", "grid", "title", "常用", "kind", "app", "count", items.Length, "empty", empty))
     secItems.Push(items)
     return Map("secs", secs, "items", secItems)
+}
+
+; 能不能进首页「常用」：.lnk 类应用 / UWP / 手写项；setting 与其它（命令、引擎）一律不进。
+; 额外排除「系统设置入口」的 .lnk 形态：开始菜单里确实存在 Control Panel.lnk 这类快捷方式，
+; 它会被当成普通 app 扫进来（kind=app），但口径与 shell 缓存里的 setting 项一致 ——
+; 用户明确要求设置不算应用，不能因为它被点过一次就占掉首页格子。
+LauncherHomeEligible(item) {
+    kind := LauncherItemProp(item, "kind")
+    if !(LauncherKindIsApp(kind) || kind = "uwp" || kind = "manual")
+        return false
+    return !LauncherHomeIsSettingsName(LauncherItemProp(item, "name"))
+}
+
+LauncherHomeIsSettingsName(name) {
+    return RegExMatch(name, "(?i)^(control panel|all control panel items|settings|控制面板|所有控制面板项|设置)$")
+}
+
+; 首页选品：先按「用过的在前、先验补位」排序（LauncherRankHome），**不够格数才用默认清单补**。
+;   为什么允许补默认清单（用户 2026-12-11 拍板）：全新机器上系统先验可能只命中三五个，
+;   空着的格子看着像坏了；默认清单是「多数人装着就会用」的常识兜底，宁可塞进一个用户
+;   暂时不用的应用，也不要让首页首屏出现大片空白。
+;   补位顺序永远在「先验」之后：默认清单只是垫底的，不会挤掉 Windows 记录里更常用的项。
+LauncherHomePick(pool, limit) {
+    out := LauncherRankHome(pool, limit, LauncherItemUsageStat, LauncherItemPrior)
+    if (out.Length >= limit)
+        return out
+    taken := Map()
+    for item in out
+        taken[LauncherItemProp(item, "key")] := true
+    for group in LauncherHomeDefaults() {
+        if (out.Length >= limit)
+            break
+        item := LauncherHomeDefaultFind(pool, group, taken)
+        if !item
+            continue
+        taken[LauncherItemProp(item, "key")] := true
+        out.Push(item)
+    }
+    return out
+}
+
+; 在一组候选名里找第一个「池子里有、且还没选过」的项；整组都没有就返回 0（跳过这一组）
+LauncherHomeDefaultFind(pool, names, taken) {
+    for want in names {
+        for item in pool {
+            if taken.Has(LauncherItemProp(item, "key"))
+                continue
+            if LauncherHomeNameMatches(item, want)
+                return item
+        }
+    }
+    return 0
+}
+
+; 默认清单的匹配口径：**全名相等**（显示名或中文别名），不做包含匹配 ——
+;   包含匹配会把「Visual Studio Code」误配到「Visual Studio Installer」这类名字上。
+LauncherHomeNameMatches(item, want) {
+    target := StrLower(Trim(want))
+    if (target = "")
+        return false
+    if (StrLower(Trim(LauncherItemProp(item, "name"))) = target)
+        return true
+    alias := LauncherItemProp(item, "alias", 0)
+    return IsObject(alias) && StrLower(Trim(LauncherItemProp(alias, "name"))) = target
+}
+
+; 默认清单：每组 = 同一个应用可能的几种名字（英文系统 / 中文系统 / 别名）。
+;   顺序即优先级；只在「先验 + 历史都不够格数」时按序补位（见 LauncherHomePick）。
+;   只列**随 Windows 或常见装机必备**、且几乎人人都会用的：浏览器 → 文件管理器 → 终端 →
+;   记事本 → 计算器 → 画图 → 命令行 → 截图 → 任务管理器 ……（后几组多数机器上匹配不到，
+;   匹配不到就跳过，不影响结果）
+LauncherHomeDefaults() {
+    return [
+        ["microsoft edge", "edge"],
+        ["google chrome", "chrome"],
+        ["文件资源管理器", "windows 资源管理器", "file explorer", "explorer"],
+        ["windows terminal", "terminal", "终端"],
+        ["记事本", "notepad"],
+        ["计算器", "calculator"],
+        ["画图", "paint"],
+        ["命令提示符", "command prompt"],
+        ["截图工具", "snipping tool"],
+        ["任务管理器", "task manager"],
+        ["写字板", "wordpad"],
+        ["照片", "photos"],
+        ["媒体播放器", "media player", "windows media player"],
+        ["时钟", "clock"],
+        ["相机", "camera"]
+    ]
 }
 
 ; 使用习惯加权：把 boost 计算包成具名函数再交给 Match.ahk
@@ -1095,7 +1197,7 @@ LauncherItemBoost(item) {
     return LauncherUsageBoost(item.name)
 }
 
-; 用量统计（次数 + 最后使用时刻）：交给 LauncherRankFrequent 做「常用」排序
+; 用量统计（次数 + 最后使用时刻）：交给 LauncherRankHome 做半衰期衰减与排序
 LauncherItemUsageStat(item) {
     return LauncherUsageStat(item.name)
 }
@@ -1905,6 +2007,8 @@ LauncherOnUwpRefreshed() {
         DebugLog("启动器: UWP 刷新后重建索引失败 - " err.Message)
         return
     }
+    ; 索引换了 → 先验表的键也跟着换（新建的 UWP 项才有机会命中系统记录）
+    LauncherPriorEnsure(LauncherItems)
     if LauncherGui
         LauncherRefresh()
 }

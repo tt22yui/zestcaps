@@ -10,17 +10,28 @@
 ;   最终分 = 匹配分 + boost。档位间距是 5~30，上限 30 只够把同一档里的常用项顶到前面，
 ;   不足以翻过更高的匹配档（例：包含档 60 + 30 = 90，仍压不过完全相同档 100）。
 ;   即「匹配质量优先、使用习惯只做同档位加权」。
-;   空查询（首页「常用」段）另有一套纯次数排序，见 Match.ahk 的 LauncherRankFrequent。
+; 空查询（首页「常用」段）另有一套排序：半衰期衰减的 own + Windows 系统用量先验，
+;   见本文件的 LauncherUsageDecay 与 Match.ahk 的 LauncherRankHome。
 ; 依赖：Config.ahk（IsIntText / IniReadText）、DebugLog.ahk（函数，加载顺序见 Main.ahk）
 ; ==================================================================
 
 ; ----- 存储位置与打分参数（硬编码；路径基于 A_ScriptDir，不依赖工作目录）-----
 LAUNCHER_USAGE_FILE          := A_ScriptDir "\Data\launcher_usage.ini"
 LAUNCHER_USAGE_SECTION       := "Usage"
-LAUNCHER_USAGE_MIN_COUNT     := 2      ; 进「常用」的次数门槛（只过 1 次不算常用）
 LAUNCHER_USAGE_COUNT_CAP     := 10     ; 次数封顶（再多也不给更多 boost，避免一次爆发刷满）
 LAUNCHER_USAGE_COUNT_WEIGHT  := 3      ; 每次使用的加分
 LAUNCHER_USAGE_BOOST_CAP     := 30     ; boost 上限（必须 ≤ 匹配档位的最小间距，见文件头）
+
+; ----- 首页「常用」的排序参数（见 LauncherUsageDecay / Match.ahk 的 LauncherRankHome）-----
+; 半衰期 10 天：两周不用 → 权重降到 ~0.38，三周 → ~0.23。
+;   选 10 天而不是 Firefox 的 30 天：桌面启动器的「常用」是**当下**的工作面，
+;   一个月前的习惯不该继续占 12 格里的位置；30 天更适合「历史记录」这种要长期可检索的列表。
+LAUNCHER_HOME_HALF_LIFE_DAYS := 10
+; 「真的用过」的下限：own < 0.05 ≈ 超过 4 个半衰期（≈6 周）没碰过 —— 视同没用过，
+;   把位置让给先验，否则「半年点过一次」的应用会永远压着一堆没用过的候选（tier 是硬隔离）。
+LAUNCHER_HOME_OWN_FLOOR      := 0.05
+; 先验在**同一 tier 内**只做微调（0.2 个半衰期点击当量），不会影响 tier 归属
+LAUNCHER_HOME_PRIOR_EPSILON  := 0.2
 
 ; 当前会话的内存快照（LauncherOpen 时读一次，避免每次按键都读盘）。
 ; 初始化必须早于任何顶层调用（见 lessons-learned「全局状态的初始化顺序」）。
@@ -78,10 +89,34 @@ LauncherUsageParseSection(text) {
 }
 
 ; 单项 boost 分数（纯函数，便于单测钉住权重与上限）。
-; 只按次数算：时间不参与打分，只在「常用」排序里做同次数的次序键（见 LauncherRankFrequent）。
+; 只按次数算：时间不参与 boost（同档位内的加权要稳定），只影响首页「常用」的排序
+; （见 Match.ahk 的 LauncherRankHome 与 LauncherUsageDecay）。
 LauncherUsageBoostFor(count) {
     return Min(Min(Max(count, 0), LAUNCHER_USAGE_COUNT_CAP) * LAUNCHER_USAGE_COUNT_WEIGHT
         , LAUNCHER_USAGE_BOOST_CAP)
+}
+
+; 首页「常用」的有效次数（纯函数）：次数按「距最后一次使用的天数」做半衰期衰减
+;   own = n · 0.5^(Δ天 / 半衰期)
+; 为什么用「n × 最后一次的时间」近似逐次衰减：落盘只存了次数与最后时刻（见文件头），
+;   没有逐次时间戳。这个近似把全部次数当成发生在最后一次 —— 对「最近还在用」的应用略保守
+;   （实际更近），对「很久没用」的应用略乐观，两个方向都不会改变 tier 归属（看的是量级）。
+; last / now 为 14 位时刻串；非法时**不做衰减**（Δ=0），宁可保留用户的历史记录也不静默清零。
+LauncherUsageDecay(n, last, now := "", halfLifeDays := 0) {
+    global LAUNCHER_HOME_HALF_LIFE_DAYS
+    if (n <= 0)
+        return 0.0
+    if (halfLifeDays <= 0)
+        halfLifeDays := LAUNCHER_HOME_HALF_LIFE_DAYS
+    if (now = "")
+        now := A_Now
+    days := 0.0
+    ; ⚠️ DateDiff 对非法入参**不抛错**（实测空串返回 -2889 这种鬼值），先自己校验格式
+    if (RegExMatch(now, "^\d{14}$") && RegExMatch(last, "^\d{14}$"))
+        days := DateDiff(now, last, "Seconds") / 86400
+    if (days < 0)
+        days := 0.0
+    return n * (0.5 ** (days / halfLifeDays))
 }
 
 ; ------------------------------------------------------------------
@@ -136,8 +171,8 @@ LauncherUsageBoost(name) {
 }
 
 ; 某个名称的用量统计 {n: 次数, last: 时刻}（无记录返回 {n:0, last:""}）。
-; 供 Match.ahk 的 LauncherRankFrequent 排序用：过滤 n >= LAUNCHER_USAGE_MIN_COUNT，
-; 同次数按 last 降序。这里只读本会话快照，不碰磁盘。
+; 供 Match.ahk 的 LauncherRankHome 排序（own = LauncherUsageDecay(n, last)）与
+; 首页先验判定用。这里只读本会话快照，不碰磁盘。
 LauncherUsageStat(name) {
     global LauncherUsage
     key := LauncherUsageKey(name)

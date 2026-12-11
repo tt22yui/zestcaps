@@ -2,13 +2,16 @@
 ; 单元测试：Launcher 模块 —— 打分档位 / 取前 N / 常用（次数）加权 / 落位锚点 / UWP 清单解析 /
 ;           中文拼音（查表、全拼与首字母派生、拼音打分档位）
 ; 覆盖纯函数：
-;   Match.ahk   —— LauncherScore、LauncherScoreText、LauncherScorePinyin、LauncherRank、LauncherRankFrequent
+;   Match.ahk   —— LauncherScore、LauncherScoreText、LauncherScorePinyin、LauncherRank、LauncherRankHome
 ;   Pinyin.ahk  —— LauncherPinyinEnsure / PinyinOf / HasCjk / IsPinyinQuery / PinyinFields
 ;   Index.ahk   —— LauncherApplyPinyin / LauncherUwpParse / LauncherUwpStampOf / LauncherUwpFresh
-;   Usage.ahk   —— LauncherUsageParseValue / ParseSection / BoostFor / Stat / Record / Load
+;   Usage.ahk   —— LauncherUsageParseValue / ParseSection / BoostFor / Stat / Record / Load /
+;                   LauncherUsageDecay（半衰期衰减，纯函数）
+;   Prior.ahk   —— LauncherPriorTokens（注册表键 / 索引项 → token）/ LauncherPriorBuild（对数归一化）
 ;   Launcher.ahk —— LauncherParse（关键字解析：blank/file/cmd/url/text）/ LauncherPlaceFit（落位与
 ;                   可用高度上限）/ LauncherAnchorPointPure（落位锚点：光标位置 / 后备点）/
 ;                   LauncherFlow 的行过滤与上界夹取 /
+;                   LauncherHomePick + LauncherHomeDefaults（默认清单补齐，只在不够格数时用）/
 ;                   LauncherIconBitmap（图标位图：正好 px×px / 惰性缓存 / 取不到只降级）/
 ;                   LauncherLinkTargetOf + LauncherCanRevealTarget（右键「打开目标」的可用性）/
 ;                   LauncherSourceLabel + LauncherUpdateStatus（设置项徽章与状态栏正文）/
@@ -57,8 +60,8 @@ TestBoostOf(item) {
     return TestBoostTable.Get(item.name, 0)
 }
 
-; 测试用的用量表（名 → {n: 次数, last: 时刻}）与统计函数，供 LauncherRankFrequent 用。
-; ⚠️ 返回的必须是**对象字面量**（LauncherRankFrequent 按 stat.n / stat.last 取字段，
+; 测试用的用量表（名 → {n: 次数, last: 时刻}）与统计函数，供 LauncherRankHome 用。
+; ⚠️ 返回的必须是**对象字面量**（LauncherRankHome 按 stat.n / stat.last 取字段，
 ;    对象字面量不支持 stat["n"]，见 lessons-learned）
 TestStatTable := Map()
 TestStatOf(item) {
@@ -66,6 +69,13 @@ TestStatOf(item) {
     if !TestStatTable.Has(item.name)
         return {n: 0, last: ""}
     return TestStatTable[item.name]
+}
+
+; 测试用的先验表（名 → 0..1），替代生产里的 LauncherItemPrior（那张表要读注册表）
+TestPriorTable := Map()
+TestPriorOf(item) {
+    global TestPriorTable
+    return TestPriorTable.Get(item.name, 0.0)
 }
 
 ; 造一个假索引项（字段与 Index.ahk 真实产出保持一致：key / initials / pyFull / pyInitials）
@@ -154,55 +164,174 @@ class LauncherUnitTest {
         Yunit.Assert(ranked2[1].name = "app", "完全匹配应仍排第一，实际 " ranked2[1].name)
     }
 
-    ; ---- 空查询 = 常用：只收次数 ≥ 2 的项，次数降序 → 最近使用降序 → 索引原序 ----
-    ; 用户口径：常用 = 用得多的（纯次数），不是「用得近的」；不做时间衰减。
-    test_空查询常用() {
-        global TestStatTable
+    ; ---- 首页常用：三档（真实用过的 → 系统先验 → 不参与），先验只补空位 ----
+    ;   ① tier 1 = own ≥ floor：按 own + ε·先验 降序 → 最近使用降序 → 索引原序；
+    ;   ② tier 0 = 没用过但系统里有记录：按先验降序（冷启动铺满 12 格靠它）；
+    ;   ③ 既没用过、也没有先验 → 不参与（空位留给默认清单，见 LauncherHomePick）
+    ;   own = n · 0.5^(距今天数 / 半衰期)，半衰期默认 10 天（LAUNCHER_HOME_HALF_LIFE_DAYS）
+    test_首页常用排序() {
+        global TestStatTable, TestPriorTable
+        opts := Map("now", "20261211120000", "halfLife", 10, "floor", 0.05, "epsilon", 0.2)
         a := MakeFakeItem("WeChat")
         b := MakeFakeItem("Terminal")
         c := MakeFakeItem("Typora")
-        d := MakeFakeItem("OnlyOnce")
+        d := MakeFakeItem("NeverUsed")
         TestStatTable := Map(
-            "WeChat", {n: 3, last: "20261120213000"},
-            "Terminal", {n: 7, last: "20261101213000"},
-            "Typora", {n: 3, last: "20261125213000"},
-            "OnlyOnce", {n: 1, last: "20261126000000"})
-        frequent := LauncherRankFrequent([a, b, c, d], 8, TestStatOf, LAUNCHER_USAGE_MIN_COUNT)
-        Yunit.Assert(frequent.Length = 3, "只收次数 ≥ 2 的项（OnlyOnce 应被排除），实际 " frequent.Length)
-        Yunit.Assert(frequent[1].name = "Terminal", "次数最多的应排第一，实际 " frequent[1].name)
-        ; 同为 3 次时按最近一次使用降序：Typora(1125) 比 WeChat(1120) 更近
-        Yunit.Assert(frequent[2].name = "Typora", "同次数应按最近使用降序，实际 " frequent[2].name)
-        Yunit.Assert(frequent[3].name = "WeChat", "同次数里较旧的应排后，实际 " frequent[3].name)
+            "WeChat", {n: 3, last: "20261211120000"},     ; 刚用过 → own ≈ 3.0
+            "Terminal", {n: 7, last: "20261121120000"},   ; 20 天前 → 7 × 0.25 = 1.75
+            "Typora", {n: 3, last: "20261210120000"},     ; 1 天前 → 3 × 0.933 ≈ 2.80
+            "NeverUsed", {n: 0, last: ""})
+        TestPriorTable := Map("NeverUsed", 1.0)           ; 系统里很常用，但本程序没用过
+        ranked := LauncherRankHome([a, b, c, d], 8, TestStatOf, TestPriorOf, opts)
+        Yunit.Assert(ranked.Length = 4, "四项都应参与（NeverUsed 有先验），实际 " ranked.Length)
+        Yunit.Assert(ranked[1].name = "WeChat", "刚用过的应排第一，实际 " ranked[1].name)
+        Yunit.Assert(ranked[2].name = "Typora", "1 天前的 3 次应排第二（≈2.80），实际 " ranked[2].name)
+        ; 7 次但 20 天前 → 1.75，被 1 天前的 3 次反超：这就是「半衰期」的意义（纯次数会排反）
+        Yunit.Assert(ranked[3].name = "Terminal", "20 天前的 7 次应排第三（≈1.75），实际 " ranked[3].name)
+        Yunit.Assert(ranked[4].name = "NeverUsed"
+            , "先验再高也排在真实用过的项之后（tier 硬隔离），实际 " ranked[4].name)
+
+        ; 先验降序：同为 tier 0 时先验高的在前
+        TestStatTable := Map()
+        TestPriorTable := Map("NeverUsed", 0.3, "WeChat", 0.9, "Typora", 0.0)
+        priorOnly := LauncherRankHome([a, d], 8, TestStatOf, TestPriorOf, opts)
+        Yunit.Assert(priorOnly.Length = 2, "有先验的两项都应参与，实际 " priorOnly.Length)
+        Yunit.Assert(priorOnly[1].name = "WeChat", "先验 0.9 应排前，实际 " priorOnly[1].name)
+
+        ; 既没用过、也没先验 → 不参与（否则首页会摊上「随机 12 个装了没碰过的应用」）
+        TestPriorTable := Map()
+        Yunit.Assert(LauncherRankHome([a, d], 8, TestStatOf, TestPriorOf, opts).Length = 0
+            , "全部无记录且无先验时应返回空数组")
+
+        ; 久到不算「用过」：120 天前的 50 次 → own = 50 × 2^-12 ≈ 0.012 < floor → 与先验一起判
+        old := MakeFakeItem("OldApp")
+        TestStatTable := Map("OldApp", {n: 50, last: "20260813120000"})
+        Yunit.Assert(LauncherRankHome([old], 8, TestStatOf, TestPriorOf, opts).Length = 0
+            , "≈4 个半衰期以前的记录应视同没用过（own < floor）")
+        TestPriorTable := Map("OldApp", 0.5)
+        Yunit.Assert(LauncherRankHome([old], 8, TestStatOf, TestPriorOf, opts).Length = 1
+            , "同样久但系统里有记录时，应作为先验项参与")
 
         ; 次数与时刻都相同 → 索引原序（稳定，不因遍历顺序抖动）
         TestStatTable := Map(
-            "WeChat", {n: 2, last: "20261120213000"},
-            "Terminal", {n: 2, last: "20261120213000"},
-            "Typora", {n: 2, last: "20261120213000"})
-        stable := LauncherRankFrequent([a, b, c], 8, TestStatOf, LAUNCHER_USAGE_MIN_COUNT)
-        Yunit.Assert(stable.Length = 3, "三项都应进常用，实际 " stable.Length)
+            "WeChat", {n: 2, last: "20261211120000"},
+            "Terminal", {n: 2, last: "20261211120000"},
+            "Typora", {n: 2, last: "20261211120000"})
+        TestPriorTable := Map()
+        stable := LauncherRankHome([a, b, c], 8, TestStatOf, TestPriorOf, opts)
         Yunit.Assert(stable[1].name = "WeChat" && stable[2].name = "Terminal" && stable[3].name = "Typora"
-            , "同次数同时刻应保持索引原序，实际 " stable[1].name "/" stable[2].name "/" stable[3].name)
+            , "同分同时刻应保持索引原序，实际 " stable[1].name "/" stable[2].name "/" stable[3].name)
 
-        ; 没有任何记录 → 空数组（空查询下不展示「全量列表」）
-        TestStatTable := Map()
-        Yunit.Assert(LauncherRankFrequent([a, b, c], 8, TestStatOf, LAUNCHER_USAGE_MIN_COUNT).Length = 0
-            , "全部无记录时应返回空数组")
-        ; 没有 statFn → 同样是空数组（与旧「没有 boostFn 返回空」的语义一致）
-        Yunit.Assert(LauncherRankFrequent([a, b, c], 8, 0, LAUNCHER_USAGE_MIN_COUNT).Length = 0
-            , "没有 statFn 时应返回空数组")
-        ; limit 同样生效
-        TestStatTable := Map(
-            "WeChat", {n: 3, last: "20261120213000"},
-            "Terminal", {n: 7, last: "20261101213000"},
-            "Typora", {n: 3, last: "20261125213000"})
-        Yunit.Assert(LauncherRankFrequent([a, b, c], 1, TestStatOf, LAUNCHER_USAGE_MIN_COUNT).Length = 1
+        ; limit 生效；没有 statFn → 空数组（空查询下不展示无意义的全量列表）
+        Yunit.Assert(LauncherRankHome([a, b, c], 1, TestStatOf, TestPriorOf, opts).Length = 1
             , "limit=1 应只返回 1 条")
-        ; LauncherRank 传空查询时也要走「常用」（不静默退化成空列表）
-        Yunit.Assert(LauncherRank([a, b, c], "", 8, 0, TestStatOf, LAUNCHER_USAGE_MIN_COUNT).Length = 3
-            , "LauncherRank 空查询应走常用排序，实际 "
-                . LauncherRank([a, b, c], "", 8, 0, TestStatOf, LAUNCHER_USAGE_MIN_COUNT).Length)
+        Yunit.Assert(LauncherRankHome([a, b, c], 8, 0).Length = 0
+            , "没有 statFn 时应返回空数组")
+        ; LauncherRank 传空查询时也要走首页常用（不静默退化成空列表）
+        Yunit.Assert(LauncherRank([a, b, c], "", 8, 0, TestStatOf).Length = 3
+            , "LauncherRank 空查询应走首页常用排序，实际 "
+                . LauncherRank([a, b, c], "", 8, 0, TestStatOf).Length)
         TestStatTable := Map()
+        TestPriorTable := Map()
+    }
+
+    ; ---- 半衰期衰减：纯函数，参数化 now 钉死数值 ----
+    test_衰减计算() {
+        Yunit.Assert(LauncherUsageDecay(4, "20261211120000", "20261211120000", 10) = 4
+            , "0 天应不衰减，实际 " LauncherUsageDecay(4, "20261211120000", "20261211120000", 10))
+        Yunit.Assert(Abs(LauncherUsageDecay(4, "20261201120000", "20261211120000", 10) - 2) < 1e-9
+            , "10 天应正好减半，实际 " LauncherUsageDecay(4, "20261201120000", "20261211120000", 10))
+        Yunit.Assert(Abs(LauncherUsageDecay(8, "20261121120000", "20261211120000", 10) - 2) < 1e-9
+            , "20 天应剩 1/4，实际 " LauncherUsageDecay(8, "20261121120000", "20261211120000", 10))
+        Yunit.Assert(LauncherUsageDecay(0, "20261211120000", "20261211120000", 10) = 0
+            , "0 次应是 0")
+        ; 非法时刻**不衰减**：宁可保留用户的历史记录，也不静默清零
+        Yunit.Assert(LauncherUsageDecay(3, "", "20261211120000", 10) = 3
+            , "时刻非法时应原样返回次数，实际 " LauncherUsageDecay(3, "", "20261211120000", 10))
+        ; 未来时刻（时钟回拨 / 时区问题）按 0 天处理，不放大
+        Yunit.Assert(LauncherUsageDecay(3, "20261220120000", "20261211120000", 10) = 3
+            , "未来时刻应按 0 天处理，实际 " LauncherUsageDecay(3, "20261220120000", "20261211120000", 10))
+    }
+
+    ; ---- 先验 token 归一化：注册表键与索引项各自生成 token，求交集 ----
+    test_先验token归一化() {
+        path := LauncherPriorTokens("D:\APP\Everything\Everything.exe")
+        Yunit.Assert(path.Has("everything"), "exe 裸文件名应作为 token")
+        Yunit.Assert(path.Has("everything.exe"), "带扩展名的文件名也应作为 token")
+        ; 回归：紧凑名只给「包名形状」用。若路径也加紧凑名，Notepad--.exe 会退化成
+        ;   notepad，把 Notepad 的次数错算到另一个应用头上（实测踩过）
+        minus := LauncherPriorTokens("D:\APP\Notepad\Notepad--.exe")
+        Yunit.Assert(minus.Has("notepad--"), "Notepad-- 的裸名应存在")
+        Yunit.Assert(!minus.Has("notepad"), "路径形状不得退化成 notepad")
+        pkg := LauncherPriorTokens("Microsoft.VisualStudioCode")
+        Yunit.Assert(pkg.Has("visualstudiocode"), "包名应紧凑成 visualstudiocode")
+        aumid := LauncherPriorTokens("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App")
+        Yunit.Assert(aumid.Has("terminal"), "去发布者词与包哈希后应剩 terminal")
+        ; Windows 自带的 UWP 全是「微软前缀 + CamelCase」这种粘连形状，不切词就删不掉 windows，
+        ;   紧凑名会变成 windowscalculator，永远对不上显示名 Calculator
+        calc := LauncherPriorTokens("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App")
+        Yunit.Assert(calc.Has("calculator"), "WindowsCalculator 应紧凑成 calculator")
+        Yunit.Assert(LauncherPriorCompact("com.electron.Feishu") = "feishu"
+            , "紧凑名应去掉 com/electron，实际 " LauncherPriorCompact("com.electron.Feishu"))
+        ; 索引项一侧：显示名 / 别名都要能生成同样的紧凑名
+        item := MakeFakeItem("Visual Studio Code")
+        itemToks := LauncherPriorItemTokens(item)
+        Yunit.Assert(itemToks.Has("visualstudiocode"), "显示名应紧凑成 visualstudiocode")
+        ; 无空格的名字也要能切词（否则对上包名侧的 calculator / terminal 全靠运气）
+        glued := LauncherPriorItemTokens(MakeFakeItem("WindowsTerminal"))
+        Yunit.Assert(glued.Has("terminal"), "粘连名字应切出 terminal")
+        ; UWP 项的 path 是 AUMID，与注册表键同形，必须复用同一套归一化
+        uwp := MakeFakeItem("计算器")
+        uwp.path := "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+        Yunit.Assert(LauncherPriorItemTokens(uwp).Has("calculator")
+            , "UWP 项的 path 应按 AUMID 归一化")
+    }
+
+    ; ---- 先验建表：注入假计数，对数归一化到 0..1 ----
+    test_先验建表() {
+        items := [MakeFakeItem("Visual Studio Code"), MakeFakeItem("Notepad"), MakeFakeItem("Unknown")]
+        counts := {counts: Map("visualstudiocode", 200.0, "notepad", 25.0), max: 200.0}
+        prior := LauncherPriorBuild(items, counts)
+        Yunit.Assert(prior.Count = 2, "应只有 2 项对上，实际 " prior.Count)
+        Yunit.Assert(Abs(prior["visual studio code"] - 1) < 1e-9
+            , "最大计数项应为 1，实际 " prior["visual studio code"])
+        ; 25/200 经对数压缩 = Ln26/Ln201 ≈ 0.6144（线性归一的话是 0.125，
+        ;   对数把长尾头部压平，才不至于「只有第一名有分」）
+        Yunit.Assert(Abs(prior["notepad"] - 0.6144) < 1e-3
+            , "Ln(1+25)/Ln(1+200) 应≈0.6144，实际 " prior["notepad"])
+        Yunit.Assert(!prior.Has("unknown"), "对不上的项不应进表")
+        ; 空计数（注册表读失败 / 全为 0）→ 空表，不抛错
+        Yunit.Assert(LauncherPriorBuild(items, {counts: Map(), max: 0}).Count = 0
+            , "没有计数时应返回空表")
+    }
+
+    ; ---- 默认清单补齐：只有「先验 + 历史」都不够格数时才用 ----
+    test_默认清单补齐() {
+        global LauncherUsage, LauncherPriorMap, TestStatTable
+        savedUsage := LauncherUsage
+        savedPrior := LauncherPriorMap
+        savedStat := TestStatTable
+        try {
+            LauncherUsage := Map()
+            LauncherPriorMap := Map()
+            ; 池子里只有一个「真用过」的 + 两个命中默认清单的
+            pool := [MakeFakeItem("我自己常用的"), MakeFakeItem("microsoft edge"), MakeFakeItem("记事本")]
+            LauncherUsage := LauncherUsageParseSection("我自己常用的=5|" A_Now)
+            picked := LauncherHomePick(pool, 5)
+            Yunit.Assert(picked.Length = 3, "3 个候选应全部选出，实际 " picked.Length)
+            Yunit.Assert(picked[1].name = "我自己常用的", "真实用过的应排第一，实际 " picked[1].name)
+            ; 默认清单按声明顺序补位：Edge 先于记事本
+            Yunit.Assert(picked[2].name = "microsoft edge", "默认清单第 1 组应是 Edge，实际 " picked[2].name)
+            Yunit.Assert(picked[3].name = "记事本", "默认清单里记事本应排在 Edge 之后，实际 " picked[3].name)
+            ; 一个都匹配不上时宁可少显示，也不拿「装了没碰过的应用」凑数
+            odd := [MakeFakeItem("某冷门工具"), MakeFakeItem("另一个冷门工具")]
+            Yunit.Assert(LauncherHomePick(odd, 12).Length = 0
+                , "既没用过、也不在默认清单里时，首页应为空")
+        } finally {
+            LauncherUsage := savedUsage
+            LauncherPriorMap := savedPrior
+            TestStatTable := savedStat
+        }
     }
 
     ; ---- usage 解析：格式化成对、非法段各自丢弃 ----
@@ -228,7 +357,8 @@ class LauncherUnitTest {
     }
 
     ; ---- usage 加分：纯次数（次数封顶 10 × 权重 3，上限 30），不看时间 ----
-    ; 签名只有次数：时间不参与打分（只在「常用」排序里做同次数的次序键，见 LauncherRankFrequent）
+    ; 搜索结果的 boost 只吃次数：时间只在首页「常用」排序里参与（半衰期衰减 + 同分次序键，
+    ; 见 LauncherRankHome / LauncherUsageDecay），两条路刻意分开，别把衰减混进搜索打分
     test_usage加分() {
         Yunit.Assert(LauncherUsageBoostFor(0) = 0, "没用过应是 0")
         Yunit.Assert(LauncherUsageBoostFor(1) = 3, "1 次 = 3，实际 " LauncherUsageBoostFor(1))
@@ -244,7 +374,12 @@ class LauncherUnitTest {
             , "同一次数（时刻相差多年）应得同一分数，实际 "
                 . LauncherUsageBoostFor(sameCount["typora"].count) " vs "
                 . LauncherUsageBoostFor(sameCount["微信"].count))
-        Yunit.Assert(LAUNCHER_USAGE_MIN_COUNT = 2, "常用门槛应为 2 次，实际 " LAUNCHER_USAGE_MIN_COUNT)
+        ; 首页的「常用门槛」不再是次数门槛（LAUNCHER_USAGE_MIN_COUNT 已删除），
+        ; 而是衰减后得分门槛 LAUNCHER_HOME_OWN_FLOOR：任何一次真实使用都远高于它（1 次 = 1.0），
+        ; 只有「久到衰减干净」的记录才会掉出去 —— 判据见 test_首页常用排序
+        Yunit.Assert(LAUNCHER_HOME_HALF_LIFE_DAYS > 0 && LAUNCHER_HOME_OWN_FLOOR > 0
+            , "半衰期与到达门槛都应 > 0，实际 "
+                . LAUNCHER_HOME_HALF_LIFE_DAYS " / " LAUNCHER_HOME_OWN_FLOOR)
     }
 
     ; ---- usage 统计：LauncherUsageStat 供「常用」排序用，只读内存快照 ----
@@ -389,18 +524,25 @@ class LauncherUnitTest {
     ; ---- 首页只有一段「常用」：任务栏固定项不再单独成段（用户口径：常驻去掉，只要常用）----
     ; 夹具直接把「次数|时刻」写进用量文件、再让会话快照重读一次：
     ; 走 LauncherUsageRecord 累加的话，次数只能靠循环堆、且同次数项只能靠 A_Now（秒级）定序，
-    ; 跨秒就翻转 —— 断言会偶发红。这里次数互不相同，顺序与时间无关。
+    ; 跨秒就翻转 —— 断言会偶发红。这里次数互不相同，顺序与时刻无关。
+    ; ⚠️ 时刻必须**相对 A_Now** 算：首页排序现在是半衰期衰减（LauncherUsageDecay），
+    ;    写死旧日期会让 own 衰减到 0 → tier 0 且无先验 → 直接不进首页，断言全红且看不出原因。
     test_首页只有常用一段() {
         global LauncherItems, LauncherUsage, LAUNCHER_USAGE_FILE, LAUNCHER_USAGE_SECTION
-        global LAUNCHER_GRID_MAX, LAUNCHER_IDLE_TEXT
+        global LAUNCHER_GRID_MAX, LAUNCHER_IDLE_TEXT, LauncherPriorMap
         savedItems := LauncherItems
         savedUsage := LauncherUsage
+        savedPrior := LauncherPriorMap
         try {
+            LauncherPriorMap := Map()      ; 先验表留空：本用例只钉「真实用量」这条线
             if FileExist(LAUNCHER_USAGE_FILE)
                 FileDelete LAUNCHER_USAGE_FILE
-            IniWrite LauncherUsageFormatValue(3, "20260101110000"), LAUNCHER_USAGE_FILE, LAUNCHER_USAGE_SECTION, LauncherUsageKey("常用样例")
-            IniWrite LauncherUsageFormatValue(2, "20260101120000"), LAUNCHER_USAGE_FILE, LAUNCHER_USAGE_SECTION, LauncherUsageKey("任务栏样例")
-            IniWrite LauncherUsageFormatValue(1, "20260101130000"), LAUNCHER_USAGE_FILE, LAUNCHER_USAGE_SECTION, LauncherUsageKey("一次样例")
+            recent3 := FormatTime(DateAdd(A_Now, -2, "Hours"), "yyyyMMddHHmmss")
+            recent2 := FormatTime(DateAdd(A_Now, -1, "Hours"), "yyyyMMddHHmmss")
+            stale1 := FormatTime(DateAdd(A_Now, -400, "Days"), "yyyyMMddHHmmss")
+            IniWrite LauncherUsageFormatValue(3, recent3), LAUNCHER_USAGE_FILE, LAUNCHER_USAGE_SECTION, LauncherUsageKey("常用样例")
+            IniWrite LauncherUsageFormatValue(2, recent2), LAUNCHER_USAGE_FILE, LAUNCHER_USAGE_SECTION, LauncherUsageKey("任务栏样例")
+            IniWrite LauncherUsageFormatValue(1, stale1), LAUNCHER_USAGE_FILE, LAUNCHER_USAGE_SECTION, LauncherUsageKey("一次样例")
             LauncherUsage := LauncherUsageLoad()
             LauncherItems := [MakeFakeItem("任务栏样例", "taskbar")
                 , MakeFakeItem("常用样例")
@@ -415,9 +557,10 @@ class LauncherUnitTest {
                 , "常用段应是应用网格，实际 [" blank["secs"][1]["type"] "/" blank["secs"][1]["kind"] "]")
             Yunit.Assert(blank["items"].Length = blank["secs"].Length
                 , "items 应与 secs 一一对应，实际 " blank["items"].Length " vs " blank["secs"].Length)
-            ; 门槛：只开过 1 次的不进（常驻段没了，也不许因此放宽门槛）
+            ; 门槛不再是「次数 ≥2」，而是衰减后得分：400 天前的 1 次 → own ≈ 0 → 不进
+            ; （常驻段没了，也不许因此放宽门槛；判据细节见 test_首页常用排序）
             Yunit.Assert(blank["secs"][1]["count"] = 2
-                , "常用只应收用过 ≥2 次的 2 项（一次样例只有 1 次），实际 " blank["secs"][1]["count"])
+                , "衰减干净的记录（400 天前 1 次）不应进首页，应收 2 项，实际 " blank["secs"][1]["count"])
             Yunit.Assert(blank["items"][1].Length = 2, "常用段应带 2 项，实际 " blank["items"][1].Length)
             Yunit.Assert(blank["items"][1][1]["name"] = "常用样例"
                 , "次数多（3 次）的应排第 1，实际 [" blank["items"][1][1]["name"] "]")
@@ -442,9 +585,22 @@ class LauncherUnitTest {
                 && none["secs"][1]["empty"]["t1"] = "还没有常用应用"
                 && none["secs"][1]["empty"]["t2"] = LAUNCHER_IDLE_TEXT
                 , "空态应给出「还没有常用应用」+ 门槛引导文案")
+
+            ; 新口径的另一半：**近期用过 1 次就够进首页**（1 次 = own 1.0 ≫ floor），
+            ; 旧口径的「≥2 次」门槛已随 LAUNCHER_USAGE_MIN_COUNT 一起删除
+            if FileExist(LAUNCHER_USAGE_FILE)
+                FileDelete LAUNCHER_USAGE_FILE
+            IniWrite LauncherUsageFormatValue(1, recent3), LAUNCHER_USAGE_FILE, LAUNCHER_USAGE_SECTION, LauncherUsageKey("一次样例")
+            LauncherUsage := LauncherUsageLoad()
+            once := LauncherBlankBuild(LAUNCHER_GRID_MAX)
+            Yunit.Assert(once["secs"][1]["count"] = 1
+                , "近期用过 1 次也应进首页，实际 " once["secs"][1]["count"] " 项")
+            Yunit.Assert(once["items"][1][1]["name"] = "一次样例"
+                , "唯一一项应是刚用过的那个，实际 [" once["items"][1][1]["name"] "]")
         } finally {
             LauncherItems := savedItems
             LauncherUsage := savedUsage
+            LauncherPriorMap := savedPrior
             if FileExist(LAUNCHER_USAGE_FILE)
                 try FileDelete LAUNCHER_USAGE_FILE
         }

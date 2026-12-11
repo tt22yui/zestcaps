@@ -9,8 +9,8 @@
 ; 同分时短名优先、再按名称字母序 —— 保证同一输入的结果顺序稳定可复现。
 ; 使用习惯（「常用」）只做**同档位内的加权**：最终分 = 基础分 + boost（boost 上限 30），
 ;   匹配质量永远优先，使用习惯只在匹配档位相同时把常用的顶上来。
-; 空查询走「常用」：只按使用次数降序（门槛次数，见 Usage.ahk 的 LAUNCHER_USAGE_MIN_COUNT），
-;   同次数按最近一次使用时刻降序，再按索引原序（稳定）——不做时间衰减。
+; 空查询走「首页常用」：own（半衰期衰减次数，见 Usage.ahk 的 LauncherUsageDecay）+ 系统
+;   用量先验（见 Prior.ahk），三档排序见 LauncherRankHome —— 先验只补空位，不挤真实用过的项。
 ; 这些函数都不读全局：boost / 用量统计都由调用方以函数对象传入（可为 0 = 不做加权），便于单测。
 ; 唯一的例外是拼音档位 —— 它按需向 Pinyin.ahk 查「汉字 → 音节」表（首次建表后只读，
 ; 不在这里缓存任何状态），所以本文件自身仍然没有状态，单测可以随便调。
@@ -181,13 +181,13 @@ LauncherScoreTotal(q, item, boostFn) {
 ; 取前 limit 名。⚠️ 不做全量排序：AHK v2 没有内置 sort，400 条全量插入排序
 ; 在每次按键时都要跑一遍；这里只维护一个长度 ≤ limit 的有序小数组（O(n·limit)）。
 ; boostFn：可选的「使用习惯加权」函数（见 Usage.ahk 的 LauncherUsageBoost），0 = 不用
-; statFn / minCount：只在空查询（「常用」）分支用得上，见 LauncherRankFrequent。
+; statFn：只在空查询（首页「常用」）分支用得上，见 LauncherRankHome。
 ;   未传 statFn 时空查询就返回空数组；生产路径的空查询由 LauncherBlankBuild 直接调
-;   LauncherRankFrequent（LauncherParse 把空输入判成 blank，不会走到这里）。
-LauncherRank(items, q, limit, boostFn := 0, statFn := 0, minCount := 2) {
+;   LauncherRankHome（LauncherParse 把空输入判成 blank，不会走到这里）。
+LauncherRank(items, q, limit, boostFn := 0, statFn := 0) {
     ; 空查询没有可匹配的文本，改走「常用」列表
     if q = ""
-        return LauncherRankFrequent(items, limit, statFn, minCount)
+        return LauncherRankHome(items, limit, statFn)
     best := []
     for item in items {
         score := LauncherScoreTotal(q, item, boostFn)
@@ -209,41 +209,68 @@ LauncherRank(items, q, limit, boostFn := 0, statFn := 0, minCount := 2) {
     return out
 }
 
-; a 是否应排在 b 之前：次数降序 → 最近一次使用时刻降序。
+; a 是否应排在 b 之前：tier 降序 → 有效分降序 → 最近使用时刻降序。
 ; ⚠️ AHK v2 的 < / > 只做数值比较（字符串会抛 "Expected a Number"），
 ;    时刻是 14 位数字串，用 StrCompare 比才有字典序语义（空串排在最末）。
-LauncherFrequentBefore(a, b) {
-    if a.n != b.n
-        return a.n > b.n
+LauncherHomeBefore(a, b) {
+    if (a.tier != b.tier)
+        return a.tier > b.tier
+    if (a.score != b.score)
+        return a.score > b.score
     return StrCompare(a.last, b.last) > 0
 }
 
-; 「常用」：只收使用次数 ≥ minCount 的项，取前 limit 条。
-;   排序：次数降序 → 最近一次使用时刻降序 → 索引原序（同键插入时排在已有等值项之后，天然稳定）。
-;   不做时间衰减：用户口径是「常用 = 用得多的」，最近用过的由「次数」与匹配分共同体现。
-;   statFn 必须接收索引项并返回带 n / last 两个属性的**对象字面量**（见 Usage.ahk 的
-;   LauncherUsageStat）。⚠️ 这里只能用 stat.n / stat.last 取字段：对象字面量不支持
-;   stat["n"]（会抛 "no property named __Item"，见 lessons-learned）。
-;   没有 statFn 时返回空数组 —— 空查询下不展示无意义的全量列表。
-LauncherRankFrequent(items, limit, statFn, minCount := 2) {
+; 首页「常用」排序（空查询）。三档，**tier 是硬隔离**：
+;   tier 1 = 真的用过（own ≥ floor）；tier 0 = 没用过 / 久到不算用过（own < floor）
+;   同 tier 内：score = own + ε·prior 降序 → 最近使用时刻降序 → 索引原序（稳定）
+; 为什么分层而不是把先验直接加进 own：
+;   直接相加时「Windows 里切过 5619 次、但本程序一次没点」的项会压过「本程序刚点过 1 次」
+;   的项，用户体感是「我刚用的应用被挤下去了」。分层之后先验只在**空位**里决定顺序：
+;   首次打开靠它铺满 12 格，之后每用一个新应用就顶掉一个纯先验项，直到 12 格全是自己用过的。
+; statFn(item) → {n, last}（见 Usage.ahk 的 LauncherUsageStat）；priorFn(item) → 0..1
+;   （见 Prior.ahk 的 LauncherItemPrior，可为 0 = 不用先验）。
+;   opts: Map("now","halfLife","floor","epsilon") 全部可选（单测用来钉参数）。
+; 既没用过、也没有先验的项**直接不参与**（返回的条数可能小于 limit）：首页空位由调用方的
+;   默认清单兜底，而不是拿「随机 12 个装了没碰过的应用」凑数。
+; 没有 statFn 时返回空数组 —— 空查询下不展示无意义的全量列表。
+LauncherRankHome(items, limit, statFn, priorFn := 0, opts := 0) {
+    global LAUNCHER_HOME_HALF_LIFE_DAYS, LAUNCHER_HOME_OWN_FLOOR, LAUNCHER_HOME_PRIOR_EPSILON
     best := []
     if (!statFn || limit < 1)
         return best
+    halfLife := LAUNCHER_HOME_HALF_LIFE_DAYS
+    ; ⚠️ 别把局部变量叫 floor：AHK v2 自带 Floor()，同名会触发
+    ;    「local variable has the same name as a global variable」警告
+    ownFloor := LAUNCHER_HOME_OWN_FLOOR
+    epsilon := LAUNCHER_HOME_PRIOR_EPSILON
+    now := ""
+    if IsObject(opts) {
+        halfLife := opts.Get("halfLife", halfLife)
+        ownFloor := opts.Get("floor", ownFloor)
+        epsilon := opts.Get("epsilon", epsilon)
+        now := opts.Get("now", now)
+    }
     for item in items {
         stat := statFn(item)
         if !IsObject(stat)
             continue
-        n := stat.n
-        if (n < minCount)
+        own := LauncherUsageDecay(stat.n, stat.last, now, halfLife)
+        prior := 0.0
+        if (priorFn)
+            prior := priorFn(item)
+        tier := (own >= ownFloor) ? 1 : 0
+        ; 既没用过、系统里也没有记录的项**不参与首页**：首页只有 12 格，把「随机 12 个装了
+        ;   但没碰过的应用」摊上去等于没排；空位留给调用方的默认清单兜底（见 LauncherHomePick）
+        if (tier = 0 && prior <= 0)
             continue
-        entry := {n: n, last: stat.last, item: item}
+        entry := {tier: tier, score: own + epsilon * prior, last: stat.last, item: item}
         ; 只维护一个长度 ≤ limit 的有序小数组：pos 之前的都比 entry 更该靠前
         pos := 1
-        while (pos <= best.Length && !LauncherFrequentBefore(entry, best[pos]))
+        while (pos <= best.Length && !LauncherHomeBefore(entry, best[pos]))
             pos += 1
         if (pos <= limit) {
             best.InsertAt(pos, entry)
-            if (best.Length > limit)
+            if best.Length > limit
                 best.Pop()
         }
     }
