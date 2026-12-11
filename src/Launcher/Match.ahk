@@ -4,6 +4,8 @@
 ;   100 完全相同 / 90 前缀 / 80 首字母串前缀 / 75 任一词前缀 / 60 包含 / 30 顺序字母（相邻最多隔 3 字符）
 ; 拼音（中文名）另开一路，只对纯小写字母查询生效：92 全拼相等 / 88 全拼前缀 /
 ;   87 首字母相等 / 85 首字母前缀 / 50 全拼包含；最终分取两路的最大值（见 LauncherScorePinyin）。
+; 中文别名再开一路（英文显示名的系统工具）：对 alias 辅助对象跑同样两路打分后**扣 2 分**
+;   （见 LauncherScore / LAUNCHER_ALIAS_PENALTY），保证真名命中始终压过别名命中。
 ; 同分时短名优先、再按名称字母序 —— 保证同一输入的结果顺序稳定可复现。
 ; 使用习惯（「常用」）只做**同档位内的加权**：最终分 = 基础分 + boost（boost 上限 30），
 ;   匹配质量永远优先，使用习惯只在匹配档位相同时把常用的顶上来。
@@ -68,10 +70,33 @@ LauncherIsSubsequence(q, text, gapMax := LAUNCHER_SUBSEQ_GAP_MAX) {
 ; 单项打分；q 与 item.key 均须已小写。0 表示不匹配（不进入结果）
 ; 两路取最大：文本分（打看得见的字）与拼音分（打中文的读音）。纯英文条目拼音分为 0，
 ; 于是 Max(文本分, 0) 与加拼音之前完全一致。
+;
+; 第三路是**中文别名**（英文显示名的系统工具，见 Index.ahk 的 LauncherApplyAlias）：
+;   item.alias 是与索引项同形的辅助对象（key / initials / pyFull / pyInitials），
+;   所以直接把 alias 传给下面两个打分函数即可 —— 它们只读这四个字段，
+;   不需要第二套打分逻辑（多一套就必然与主路径走偏）。
+;   别名命中固定扣 LAUNCHER_ALIAS_PENALTY 分（见下），保证「真名命中」永远压过「别名命中」：
+;   用户真按得出来的字优先（例如「计算器」这条 UWP 应用 100 分，Calculator 的别名只有 98 分）。
+; ⚠️ 没有 alias 的条目（HasProp 为假 / 挂的不是对象）得分必须与加别名之前**逐字节一致**。
 LauncherScore(q, item) {
     if q = ""
         return 1
-    return Max(LauncherScoreText(q, item), LauncherScorePinyin(q, item))
+    score := Max(LauncherScoreText(q, item), LauncherScorePinyin(q, item))
+    if !item.HasProp("alias")
+        return score
+    alias := item.alias
+    if !IsObject(alias)
+        return score
+    aliasScore := Max(LauncherScoreText(q, alias), LauncherScorePinyin(q, alias))
+    if (aliasScore <= 0)
+        return score
+    ; ⚠️ LAUNCHER_ALIAS_PENALTY 定义在 Index.ahk，而本文件可能**先于**它被 include
+    ;    （Launcher.ahk 与单测都是先 include Match.ahk）：全局作用域引用它会在加载期就抛
+    ;    「This global variable has not been assigned a value」，只能在函数里现取；
+    ;    用 IsSet 判一次、缺省兜底 2 分，保证「只 include Match.ahk」的探针也能跑。
+    global LAUNCHER_ALIAS_PENALTY
+    penalty := IsSet(LAUNCHER_ALIAS_PENALTY) ? LAUNCHER_ALIAS_PENALTY : 2
+    return Max(score, aliasScore - penalty)
 }
 
 ; 文本分六档：100 完全相同 / 90 前缀 / 80 首字母串前缀 / 75 任一词前缀 / 60 包含 / 30 顺序字母

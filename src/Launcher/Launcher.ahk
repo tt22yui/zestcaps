@@ -856,6 +856,9 @@ LauncherIconEligible(desc) {
         return false
     if (desc.kind = "uwp")
         return true                 ; 只有 AUMID，不判文件存在
+    if (desc.kind = "setting")
+        return true                 ; 设置项的 path 是 ms-settings: / ::{GUID}，不是文件，
+                                    ;   取图目标由 LauncherSettingIconSource 按「一类一图」映射（见下）
     ; app / manual：指向 exe / .lnk；engine：指向缓存下来的 favicon.ico
     ; url / cmd：path 是地址或命令文本，FileExist 为假 ⇒ 没有图标（行为与之前一致）
     return FileExist(desc.path) ? true : false
@@ -868,6 +871,16 @@ LauncherIconRender(desc, px) {
     if (desc.kind = "uwp") {
         hbm := LauncherUwpImageBitmap(desc.path, px)
         if !hbm
+            return 0
+    } else if (desc.kind = "setting") {
+        ; 设置项：path 不是文件（ms-settings: URI / ::{GUID} 解析名），先按「一类一图」映射到
+        ;   承载图标的本体程序，再走下面同一条 PrivateExtractIconsW 链路 —— 不新增任何 DllCall。
+        ;   实测 SystemSettings.exe 与 control.exe 都能取到 256px 图标，故清晰度与普通应用同档。
+        srcPath := LauncherSettingIconSource(desc.path)
+        if (srcPath = "")
+            return 0
+        hIcon := LauncherIconHicon(srcPath)
+        if !hIcon
             return 0
     } else {
         target := LauncherIconSourcePath(desc.path)
@@ -890,6 +903,35 @@ LauncherIconRender(desc, px) {
     out := LauncherIconScale(src, px)
     Gdip_DisposeImage(src)
     return out
+}
+
+; 设置项（控制面板项 / Windows 设置页）的取图目标：**一类一图**，不是逐项真图标。
+;   为什么不做逐项真图标（照两家主流开源实现的口径）：
+;     · PowerToys Run：所有设置项共用一张齿轮图 WindowsSettings.light/dark.png，
+;       显示名走 Resources.resx 的本地化字符串；
+;     · Flow Launcher：设置项用 WindowsSettings.light.png、控制面板项用 ControlPanel_Small.png，
+;       显示名走 Resources.zh-cn.resx。
+;   两家都没做「逐项取真图标」——设置项的诉求只是「别跟旁边应用的真图标摆一起显得突兀」，
+;   一类一图已经解决；而逐项取图要啃 IShellFolder / PIDL（还要分 32/64 位、ms-settings: 根本
+;   没有自己的图标资源），收益为零、风险不小。**别自己加 DllCall 去啃 PIDL。**
+;   ms-settings: → SystemSettings.exe（设置应用本体）；
+;   ::{GUID} 解析名 → control.exe（控制面板本体）。
+;   返回 "" = 本项没有可取图的目标（调用方退回「色块 + 首字」）；文件不存在同样降级。
+LauncherSettingIconSource(target) {
+    if (SubStr(target, 1, 12) = "ms-settings:")
+        srcPath := A_WinDir "\ImmersiveControlPanel\SystemSettings.exe"
+    else if (SubStr(target, 1, 2) = "::")
+        srcPath := A_WinDir "\System32\control.exe"
+    else
+        return ""
+    return FileExist(srcPath) ? srcPath : ""
+}
+
+; 设置项的目标 → 人话标签（「Windows 设置」/「控制面板」），"::{GUID}" 原样露出来非常难看。
+;   状态栏正文（LauncherUpdateStatus）与列表副标题（LauncherItemsFromApps）共用这一处：
+;   阈值 12 只写一次，否则两处各写一遍 SubStr，长度写错时必然一处对、一处错。
+LauncherSettingLabel(target) {
+    return (SubStr(target, 1, 12) = "ms-settings:") ? "Windows 设置" : "控制面板"
 }
 
 ; 提取用的真实文件路径：返回 "" 表示「这一项没有可取图的目标」，调用方退回「色块 + 首字」。
@@ -1131,8 +1173,29 @@ LauncherItemType(item) {
 
 LauncherItemsFromApps(apps) {
     items := []
-    for a in apps
-        items.Push(LauncherDisplayItem(a.name, "", a.kind, "", SubStr(a.name, 1, 1), "", "", a))
+    for a in apps {
+        ; 标题 / 副标题的分工（**只影响展示，不碰真名**）：
+        ;   · 挂了中文别名（Index.ahk 的 LauncherApplyAlias，如 Notepad → 记事本）：
+        ;       标题 = 中文别名，副标题 = 英文原名 —— 中文名本来就是给用户看的，标题才是视线落点，
+        ;       英文原名降为副标题，用户按英文名搜索时仍能对上号；
+        ;   · 没别名但是设置项（控制面板 / Windows 设置页）：标题 = 原名，
+        ;       副标题 = 它指向哪里（「控制面板」/「Windows 设置」，见 LauncherSettingLabel）；
+        ;   · 其余：标题 = 原名，副标题留空串。
+        ; ⚠️ 用 HasProp 兜底：历史索引项 / 测试夹具都没有 aliasName 字段，直接读会抛错。
+        ; ⚠️ 这里改的只是 name/sub 两个**展示字段**：索引项本体、去重键、匹配打分全都还用真名，
+        ;    所以「Calculator」绝不会因为改标题而挤掉 UWP 的「计算器」（去重与打分都不看别名）。
+        title := a.name
+        sub := ""
+        alias := IsObject(a) && a.HasProp("aliasName") ? a.aliasName : ""
+        if (alias != "") {
+            title := alias
+            sub := a.name
+        } else if (a.kind = "setting") {
+            sub := LauncherSettingLabel(a.path)
+        }
+        ; 色块首字跟着**标题**走：图标取不到时退回「色块 + 首字」，那块色块上写的该是用户看到的名字
+        items.Push(LauncherDisplayItem(title, sub, a.kind, "", SubStr(title, 1, 1), "", "", a))
+    }
     return items
 }
 
@@ -1450,6 +1513,12 @@ LauncherUpdateStatus(cur) {
                 badge := "命令"
                 text := cur["src"].path
                 hintKind := "cmd"
+            case "setting":
+                ; 不能落到 default（那个分支直接显示 src.path）：控制面板项的 path 是
+                ; ::{21EC2020-...}\::{GUID} 这种解析名，状态栏显示出来非常难看
+                badge := "设置"
+                text := LauncherSettingLabel(cur["src"].path)   ; 与列表副标题同源（阈值只写一处）
+                hintKind := "app"
             default:
                 badge := LauncherSourceLabel(cur["kind"])
                 text := cur["src"].path
@@ -1570,6 +1639,8 @@ LauncherSourceLabel(kind) {
             return "手写"
         case "uwp":
             return "UWP"
+        case "setting":
+            return "设置"
         case "cmd":
             return "命令"
     }
@@ -1600,6 +1671,14 @@ LauncherRun(item := 0, asAdmin := false) {
             Run(verb "`"" A_ComSpec "`" /c " item["src"].path)
         else if (kind = "uwp")
             LauncherRunUwp(src.path)                        ; shell:AppsFolder\<AppID>（UWP 不支持提权）
+        else if (kind = "setting" && SubStr(src.path, 1, 12) = "ms-settings:")
+            ; Windows 设置页：ms-settings: 是协议，交给 ShellExecute 按协议打开（与「设置」应用同一条路）
+            Run(verb src.path)
+        else if (kind = "setting")
+            ; 控制面板项（::{GUID} 解析名）：**统一走 explorer 中转**，与上面「管理员态用 explorer 启动」
+            ; 同一个理由 —— 本程序提权时 Run 出来的进程会继承管理员权限，而 shell 命名空间项只有
+            ; 普通权限的 explorer 能正确解析。这类目标也不该弹 UAC，故忽略 asAdmin。
+            Run("explorer.exe `"" src.path "`"")
         else if (A_IsAdmin && !asAdmin)
             ; 本程序以管理员身份运行时，Run 出来的子进程会继承管理员权限（网络驱动器不可见、拖放被拒）。
             ; 交给 explorer 走 shell（普通权限）启动，效果与在资源管理器里双击一致
@@ -1617,18 +1696,25 @@ LauncherRun(item := 0, asAdmin := false) {
     ; 使用记录（「常用」）只收「应用」：命令、网页搜索都不算
     ; 任务栏 / 桌面 / 快速启动 的快捷方式同样是应用，一并计入 —— 任务栏固定项不再单独成段，
     ; 只有在「常用」里攒够次数（≥2 次）才会出现在首页
+    ; ⚠️ setting（控制面板项 / Windows 设置页）**刻意不在**这里的条件里：它不是应用，
+    ;    用户明确要求设置项不计入「常用」（口径见 Index.ahk 的 LauncherKindIsApp 注释）。
+    ; ⚠️ 记的是 item["name"] —— 即**展示名**。挂了中文别名的项（Notepad）展示名是「记事本」，
+    ;    于是「常用」记录的键也从 Notepad 变成「记事本」。这是预期行为：同一个应用只记一份，
+    ;    改名后旧键自然弃用（历史计数会归零一次，可接受），故不改 Usage 的接口、也不做键迁移。
     if succeeded && (LauncherKindIsApp(kind) || kind = "uwp")
         LauncherUsageRecord(item["name"])
 }
 
-; 项菜单是否支持「用管理员打开」：网址 / 引擎 / UWP 都不成立
-;   网址由浏览器承接，提权没有意义；UWP 走 AppsFolder 激活，不接受 runas。
+; 项菜单是否支持「用管理员打开」：网址 / 引擎 / UWP / 设置项 都不成立
+;   网址由浏览器承接，提权没有意义；UWP 走 AppsFolder 激活，不接受 runas；
+;   设置项（ms-settings: URI / ::{GUID} 解析名）既不是可执行文件也不是文件路径，
+;   拼出 *RunAs 只会弹「找不到关联程序」，故一并置灰。
 ; 其余（.lnk / exe / 手写命令）走 ShellExecute 的 runas，由系统弹 UAC。
 LauncherCanRunAsAdmin(item) {
     if !IsObject(item)
         return false
     kind := item["kind"]
-    if (kind = "url" || kind = "web" || kind = "uwp")
+    if (kind = "url" || kind = "web" || kind = "uwp" || kind = "setting")
         return false
     return true
 }
@@ -1660,14 +1746,21 @@ LauncherLinkTargetOf(item) {
 }
 
 ; 项菜单是否支持「打开目标」：必须是 .lnk，且目标能解析成真实存在的文件（非目录）
+; setting（控制面板项 / Windows 设置页）显式判掉：它的 target 是 ::{GUID} 解析名或
+; ms-settings: URI，既不是文件也没有「指向的目标」，与「用管理员打开 / 打开目录」同一口径
+; 一并置灰。（.lnk 后缀规则本来也会让它落到 ""，这里是显式的第二道保险，别删。）
 LauncherCanRevealTarget(item) {
+    if !IsObject(item)
+        return false
+    if (LauncherItemProp(item, "kind") = "setting")
+        return false
     return LauncherLinkTargetOf(item) != ""
 }
 
 ; Ctrl+Enter / 右键「打开目录」：定位快捷方式文件 / 文件本身；应用打开所在文件夹
 ;   定位对象是**条目自己的路径** —— .lnk 应用定位到的就是那个 .lnk 文件；
 ;   要定位快捷方式指向的目标程序，用 LauncherRevealTarget（菜单里的「打开目标」）。
-; 网页类 / UWP 退化为普通打开（没有可定位的路径）
+; 网页类 / UWP / 设置项 退化为普通打开（没有可定位的路径）
 LauncherReveal(item := 0) {
     if !IsObject(item)
         item := LauncherCurItem()
@@ -1676,7 +1769,9 @@ LauncherReveal(item := 0) {
         return
     }
     kind := item["kind"]
-    if (kind = "url" || kind = "web" || kind = "uwp") {
+    ; setting 的 path 是 ::{GUID} / ms-settings: ——源管理器 /select 会直接弹错误框，
+    ; 故与网址 / UWP 一样退化成「普通打开」
+    if (kind = "url" || kind = "web" || kind = "uwp" || kind = "setting") {
         LauncherRun(item)
         return
     }
@@ -1733,9 +1828,9 @@ LauncherContextMenu(item) {
     if !IsObject(item)
         return
     canAdmin := LauncherCanRunAsAdmin(item)
-    ; 网址 / 网页搜索 / UWP 没有可定位的路径：「打开目录」同样置灰（置灰而不是点了没反应）
+    ; 网址 / 网页搜索 / UWP / 设置项 没有可定位的路径：「打开目录」同样置灰（置灰而不是点了没反应）
     kind := item["kind"]
-    canReveal := !(kind = "url" || kind = "web" || kind = "uwp")
+    canReveal := !(kind = "url" || kind = "web" || kind = "uwp" || kind = "setting")
     ; 「打开目标」只对「.lnk 且目标可解析」成立（判据在 LauncherLinkTargetOf 里，按路径后缀走）
     canRevealTarget := LauncherCanRevealTarget(item)
     ; 第一项的文案按**展示类别**走：引擎磁贴长着 app 的样子，但点它是「搜索」而不是「打开」
