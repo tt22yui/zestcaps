@@ -2,7 +2,7 @@
 
 > **简体中文 | [English](README.en.md)**
 
-> v0.5.14 — [AGPL-3.0](LICENSE)
+> v0.5.15 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -272,7 +272,8 @@ src\
 │   ├── PinyinData.ahk  拼音数据（GB2312 常用字 6763 个，按音节分组；由 scripts\gen-pinyin-data.ps1 生成）
 │   ├── Match.ahk       名称打分与取前 N（纯函数；文本档 + 拼音档 + 常用加权 / 常用排序）
 │   ├── Index.ahk       索引：任务栏 / 桌面 / 快速启动 / 开始菜单的 .lnk + [LauncherApps] 手写项 + UWP 缓存
-│   └── Usage.ahk       常用（使用次数）存储与加分（纯函数可单测）
+│   ├── Usage.ahk       常用（使用次数）存储与加分（纯函数可单测）
+│   └── Prior.ahk       Windows 自带启动/切换计数先验（FeatureUsage；只用于补首页空位，不与真用过的抢排名）
 ├── RecycleBin\
 │   └── RecycleBin.ahk  定时清空回收站（保留 N 天，每日固定时刻触发）
 ├── Hotkeys\
