@@ -41,7 +41,20 @@ SetStartup(Enabled) {
 ; ⚠️ 刻意不写在文件顶层：顶层执行意味着「单测 / 加载检查 include 本文件」也会去动真实的
 ;    启动文件夹（config.ini 一旦开着开机启动，测试机上就会凭空多出一个快捷方式）。
 InitStartupShortcut() {
-    global StartupEnabled
+    global StartupEnabled, AdminStartupEnabled, CONFIG_FILE
+    ; 两个开机启动同时开着 = 登录时起两个实例（一个普通权限、一个提权）。普通权限那个关不掉
+    ; 提权实例（UIPI 拦跨完整性级别的窗口消息），每次登录都会弹 #SingleInstance 的
+    ; 「Could not close the previous instance of this script.  Keep waiting?」（2026-12-11 实测）。
+    ; 以「开机以管理员启动」为准（它才解决 UIPI 收不到按键的问题），顺手把普通启动关掉并写回
+    ; 配置，让「先开管理员、后开普通启动」留下的存量脏配置自愈；新增的勾选冲突由
+    ; Settings\Apply.ahk 的 StartupConflictMessage 在设置页拦掉。
+    if (StartupEnabled && AdminStartupEnabled) {
+        RemoveStartupShortcut()
+        StartupEnabled := false
+        try IniWrite 0, CONFIG_FILE, "Features", "StartupEnabled"
+        DebugLog("开机启动: 与「开机以管理员启动」重复，已移除启动文件夹快捷方式")
+        return
+    }
     try {
         if StartupEnabled && !IsStartupEnabled()
             CreateStartupShortcut()

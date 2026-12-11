@@ -91,6 +91,17 @@ class SettingsUnitTest {
         Yunit.Assert(SettingsPageIndexByName("不存在的页") = 1, "未知页名应回退第 1 页")
     }
 
+    test_开机启动互斥() {
+        ; 回归（2026-12-11）：「开机以管理员启动」+「开机启动」同开 → 登录时两个实例，
+        ; 普通权限的新实例关不掉提权实例（UIPI）→ 每次都弹 #SingleInstance 的
+        ; 「Could not close the previous instance of this script.  Keep waiting?」。
+        ; 反方向检查曾缺失（SettingsApplyAdminStartup 那一半早就有），所以抽成纯函数守住。
+        Yunit.Assert(StartupConflictMessage(false, false) = "", "两个都没开：应放行")
+        Yunit.Assert(StartupConflictMessage(true, false) = "", "只开普通权限开机启动：应放行")
+        Yunit.Assert(StartupConflictMessage(false, true) = "", "只开管理员开机启动：应放行")
+        Yunit.Assert(StartupConflictMessage(true, true) != "", "两个都开：必须拒绝并给出可读提示")
+    }
+
     test_默认值表() {
         ; 「恢复默认设置」依赖这张表；默认值写错会把用户的开关/快捷键重置到错误状态
         d := SettingsDefaultValues()

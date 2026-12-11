@@ -127,9 +127,33 @@ SettingsApplyItemRaw(c, item) {
 ; ==================================================================
 ; 通用页
 ; ==================================================================
+; ------------------------------------------------------------------
+; 「开机启动」与「开机以管理员启动」互斥 —— 纯函数，返回拒绝文案（空串 = 放行）
+;
+; 为什么必须互斥：两者同开会在登录时起两个实例，而且一个是普通权限、一个是提权。
+;   普通权限的新实例关不掉提权实例（UIPI 会拦掉跨完整性级别的窗口消息），于是每次登录
+;   都弹 #SingleInstance 的「Could not close the previous instance of this script.
+;   Keep waiting?」（2026-12-11 实测；当时用户是「先开管理员启动、后开普通启动」踩到的，
+;   反方向检查此前一直缺失，而 SettingsApplyAdminStartup 那一半早就有）。
+;
+; 这里选「拒绝 + 提示」而不是自动删计划任务：删任务等于把程序降回普通权限，会让 CapsLock
+;   在提权窗口里失效（见 Elevation.ahk 头部），不能替用户悄悄做这个决定。
+;   抽成纯函数是为了能单测（与 Elevation.ahk 的命令行拼装同一思路）。
+; ------------------------------------------------------------------
+StartupConflictMessage(wantStartupOn, adminStartupOn) {
+    if (wantStartupOn && adminStartupOn)
+        return "已启用「开机以管理员启动」，两者只能选一个：要改回普通权限开机启动，请先取消上面那一项。"
+    return ""
+}
+
 SettingsApplyStartup(c) {
-    global StartupEnabled
+    global StartupEnabled, AdminStartupEnabled
     on := c.cbStartup.Value
+    msg := StartupConflictMessage(on, AdminStartupEnabled)
+    if (msg != "") {
+        c.cbStartup.Value := false      ; 勾要弹回去：界面不能显示一个没生效的状态
+        return msg
+    }
     err := SettingsWriteIni("Features", "StartupEnabled", on ? 1 : 0)
     if (err != "") {
         c.cbStartup.Value := !on
