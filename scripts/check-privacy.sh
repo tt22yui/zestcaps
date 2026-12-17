@@ -2,7 +2,7 @@
 # ==================================================================
 # ZestCaps 提交前隐私检查
 #
-# 执行体：供 AI 技能 .trae/skills/privacy-guard/SKILL.md 调用，
+# 执行体：供 AI 技能 AI/skills/privacy-guard/SKILL.md 调用，
 #         也是人工预检的入口。
 #
 # 用途：在 git commit 之前扫一遍「将要入库的内容」，命中隐私/敏感信息
@@ -21,7 +21,7 @@
 # 为什么用 bash 而不是 ps1：本脚本由 AI 在 Git Bash 里调用，
 # PowerShell 5.1 的中文输出走管道时会落到控制台代码页（中文系统 936），
 # 调用方按 UTF-8 解码就是乱码（同类「编码/输出通道」踩坑见
-# .trae/rules/lessons-learned.md）。bash 在 msys2 下全程 UTF-8，最省事。
+# AI/rules/lessons-learned.md）。bash 在 msys2 下全程 UTF-8，最省事。
 # ==================================================================
 
 set -u

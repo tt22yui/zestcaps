@@ -16,7 +16,7 @@
 ;   折算对齐原时长（10 帧 ≈ 156ms）。
 ; ⚠️ step 一律写 15ms：实测 SetTimer 的真实最小间隔就是系统时钟节拍 ≈15.6ms（请求 1 / 5 / 10 / 15ms
 ;   实测都落在 ≈15.5ms），而 16ms 会跨到下一个节拍变成 ≈23.4ms、20 / 30ms 变成 ≈31ms —— 差 1ms 就让
-;   整段动画慢一半，且「标称时长」与实际墙钟对不上（这条坑踩过一次，见 .trae\rules\lessons-learned.md）。
+;   整段动画慢一半，且「标称时长」与实际墙钟对不上（这条坑踩过一次，见 AI\rules\lessons-learned.md）。
 ;
 ; 依赖：无（仅 AHK 内置 SetTimer）。可被任意模块 include（同一路径只编译一次）。
 ;   ⚠️ 与 Common\UiKit.ahk / Common\Theme.ahk 同一取舍：只共享「手法」，不共享业务状态 ——

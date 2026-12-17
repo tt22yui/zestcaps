@@ -109,7 +109,7 @@ ClipColor(name) {
     return pal.Has(name) ? pal[name] : "FF00FF"
 }
 
-; ----- 帧间隔有个硬约束（实测，见 .trae\rules\lessons-learned.md）-----
+; ----- 帧间隔有个硬约束（实测，见 AI\rules\lessons-learned.md）-----
 ; SetTimer 的真实最小间隔 ≈ 15.6ms（系统时钟节拍）：请求 1 / 5 / 10 / 15ms 实测都落在 ≈15.5ms，
 ; 而 16ms 会跨到下一个节拍变成 ≈23.4ms、20 / 30ms 变成 ≈31ms。**帧间隔一律写 15，别写 16**：
 ; 差 1ms 就让整段动画慢一半。下面的「时长」都按 ≈15.6ms/帧 估（不是按标称值乘）。

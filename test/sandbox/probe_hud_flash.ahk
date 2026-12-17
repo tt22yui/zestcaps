@@ -16,7 +16,7 @@
 ;   C 点「复制」之后：该进程不再有可见窗口 → 期望通过
 ;
 ; ⚠️ 本脚本会驱动全屏截图覆盖层，**必须带看门狗**：60s 兜底发 Esc + 杀 app 再退出，
-;    否则一旦卡住会把 guest 桌面蒙住（见 .trae/rules/debug-workflow.md 的 GUI 看门狗要求）。
+;    否则一旦卡住会把 guest 桌面蒙住（见 AI/rules/debug-workflow.md 的 GUI 看门狗要求）。
 ; ==================================================================
 
 #Requires AutoHotkey v2.0

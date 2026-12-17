@@ -45,7 +45,7 @@ description: "Executes a software release prep workflow: update the changelog, b
 
 - **收录范围（硬性）**——只记用户可感知的变更：
   - ✅ 收录：新增功能、**bug 修复**、行为变更、**性能优化**、移除 / 废弃。
-  - ❌ 不收录：重构、测试（单测 / 回归）、CI / 构建、依赖升级、AI 技能（`.trae/` 等）、文档（README / 规则 / 注释等）、内部代码整理等**纯工程性内容**——这些只体现在 commit 里，不进发布日志。
+  - ❌ 不收录：重构、测试（单测 / 回归）、CI / 构建、依赖升级、AI 技能（`AI/` 等）、文档（README / 规则 / 注释等）、内部代码整理等**纯工程性内容**——这些只体现在 commit 里，不进发布日志。
 - 条目从 `[Unreleased]` 的未发布内容或近期提交中提取，语言与项目主流语言一致。
 - 版本号和日期先占位，第 3 步确定后再回填（日期用当前日期）。
 
@@ -61,7 +61,7 @@ description: "Executes a software release prep workflow: update the changelog, b
 ### 4. git 提交（本地）
 
 - 暂存本次改动（发布日志 + 版本号变更等相关文件）。
-- 提交前必须先执行 `bash scripts/check-privacy.sh`，拿到 `OK`（exit 0）才允许 `git commit`；命中即中止并按 `.trae/skills/privacy-guard/SKILL.md` 处理。
+- 提交前必须先执行 `bash scripts/check-privacy.sh`，拿到 `OK`（exit 0）才允许 `git commit`；命中即中止并按 `AI/skills/privacy-guard/SKILL.md` 处理。
 - 用 conventional commit 提交到**本地**：
 
   ```bash

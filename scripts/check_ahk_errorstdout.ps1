@@ -2,7 +2,7 @@
 # 检查「会被单独运行」的 .ahk 是否都带 #ErrorStdOut
 # 为什么：缺 #ErrorStdOut 时，加载期错误（#Include 找不到文件、#Requires 不满足、语法错）
 #         发生在脚本执行之前，OnError 兜不住，AHK 只能弹模态框打断用户桌面。
-#         只有 #ErrorStdOut 能让它改为写 stderr。详见 .trae\rules\lessons-learned.md。
+#         只有 #ErrorStdOut 能让它改为写 stderr。详见 AI\rules\lessons-learned.md。
 # 范围：test\ 下所有 .ahk，但**排除 test\lib\**（Yunit 等是被 #Include 的库，从不单独运行，
 #       写不写都不影响用户；算进来只会让门禁永远红）；
 #       tmp\ 下所有 .ahk（临时探针），但**排除 tmp\ahkcheck\**（上一轮 #Include 加载实验的留档，
@@ -43,7 +43,7 @@ foreach ($f in $targets) {
 if ($bad.Count -gt 0) {
     Write-Output "缺少 #ErrorStdOut 的 .ahk（$($bad.Count) 个）："
     $bad | ForEach-Object { Write-Output "  $_" }
-    Write-Output "修法：在 #Requires 行之后补一行 #ErrorStdOut（模板见 .trae\rules\lessons-learned.md）"
+    Write-Output "修法：在 #Requires 行之后补一行 #ErrorStdOut（模板见 AI\rules\lessons-learned.md）"
     exit 1
 }
 Write-Output "OK：$($targets.Count) 个会被单独运行的 .ahk 均带 #ErrorStdOut"

@@ -14,7 +14,7 @@ description: "Runs the pre-commit privacy gate for this public repository: scan 
 
 - 任何 `git commit` 之前（无论用户自己提交、还是 AI 代提交）。
 - 用户说「提交 / commit / 提交一下 / 提交前检查 / 隐私检查 / 敏感信息 / 发布前的检查」。
-- 发布流程（`.trae/skills/release/SKILL.md` 第 5 步「git 提交」）的前置动作。
+- 发布流程（`AI/skills/release/SKILL.md` 第 5 步「git 提交」）的前置动作。
 - 用户准备 `git push`、把仓库公开、或往 README/文档里贴示例之前，也可以跑 `--worktree` 预检。
 
 ## 流程
@@ -63,7 +63,7 @@ bash scripts/check-privacy.sh
 git commit -m "feat(module): 中文提交信息"
 ```
 
-提交信息规范见 `.trae/rules/git-commit-message.md`；「提交」不等于「推送」，推送仍须用户明确指示。
+提交信息规范见 `AI/rules/git-commit-message.md`；「提交」不等于「推送」，推送仍须用户明确指示。
 
 ## 硬门禁（不可协商）
 
