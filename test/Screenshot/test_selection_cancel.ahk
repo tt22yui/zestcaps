@@ -37,7 +37,7 @@ TestOnError(Thrown, Mode) {
     msg := Thrown is Error ? Thrown.Message " @" Thrown.Line : String(Thrown)
     try FileAppend "ERROR: " msg "`n", resultFile
     try FileAppend "ERROR: " msg "`n", "*"   ; 同步回显到 stdout，聚合器/CI 才能看到异常原因
-    try PinEscClose()
+    try PinCloseAll()
     ExitApp 2
     return 1
 }
@@ -46,7 +46,7 @@ TestOnError(Thrown, Mode) {
 SetTimer(Watchdog, -15000)
 Watchdog() {
     global resultFile, ScreenshotMaskHwnds, ScreenshotSelHwnd, ScreenshotBorderHwnds
-    try PinEscClose()
+    try PinCloseAll()
     try FreezeFrameEnd()   ; 兜底销毁冻结层，避免全屏定格窗口残留
     for h in ScreenshotMaskHwnds {
         if WinExist("ahk_id " h)

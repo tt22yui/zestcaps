@@ -1,6 +1,6 @@
 ; ==================================================================
 ; 截图钉屏（支持多实例）
-; 将截图（含标注）以置顶窗口显示，可拖动，右键关闭单个，Esc 关闭全部
+; 将截图（含标注）以置顶窗口显示，可拖动，右键关闭单个，Esc 从最顶层开始逐个关闭
 ;
 ; 多钉屏原理：每个钉屏窗口一个会话（PinSessions: hwnd → 状态对象），
 ; 拖动/关闭等消息钩子常驻注册，按 hwnd 查表分发，互不干扰。
@@ -88,7 +88,7 @@ PinGetSession(hwnd) {
 ;   0) OCR 结果窗 / 提示窗在册：活动则关它，非活动则吞掉，绝不落到下面的分流
 ;   1) 截图选区阶段：取消选区
 ;   2) 编辑窗存在：取消编辑
-;   3) 否则：关闭全部钉屏
+;   3) 否则：关闭最顶层的那个钉屏（一次只关一个，逐个退出）
 EditorEscDispatch(*) {
     global EditorHwnd, ScreenshotEscCancel, OcrEscClose
     ; OCR 结果窗 / 提示窗在册：Esc 一律归它，不再往下分流。
@@ -119,7 +119,7 @@ EditorEscDispatch(*) {
         EditorEscClose()             ; 编辑模式：取消当前编辑（Editor.ahk 定义）
         return
     }
-    PinEscClose()                    ; 钉屏模式：关闭全部钉屏
+    PinEscClose()                    ; 钉屏模式：关闭最顶层的那个钉屏
 }
 
 ; ------------------------------------------------------------------
@@ -671,11 +671,38 @@ PinRButtonDown(wParam, lParam, msg, hwnd) {
         try WinClose("ahk_id " hwnd)
 }
 
-; Esc：关闭全部钉屏窗口（右键支持逐个关）
+; Esc：从最顶层的钉屏开始，逐个关闭（按一次只退出一个）
+; 「最顶层」按系统 Z 序取（GetTopWindow → GW_HWNDNEXT 自上而下找第一个在册会话）：
+; 钉屏都是 AlwaysOnTop，Z 序最靠前的就是用户视觉上压在其它钉屏之上的那一张。
+; 不按创建顺序或 Map 遍历顺序挑 —— 用户把某张拖到/点到前面后，先关的必须是眼前这张。
+PinEscClose(*) {
+    h := PinTopSessionHwnd()
+    if h && WinExist("ahk_id " h)
+        try WinClose("ahk_id " h)   ; 关窗与存在性检查之间销毁（TargetError）不应中断 Esc 流程
+}
+
+; Z 序最顶端（用户看到的最上面）的钉屏会话 hwnd；无钉屏返回 0
+PinTopSessionHwnd() {
+    global PinSessions
+    if (PinSessions.Count = 0)
+        return 0
+    h := DllCall("GetTopWindow", "Ptr", 0, "Ptr")
+    while h {
+        if PinSessions.Has(h)
+            return h
+        h := DllCall("GetWindow", "Ptr", h, "UInt", 2, "Ptr")   ; GW_HWNDNEXT：下一个（更低层）窗口
+    }
+    ; 兜底：Z 序里没找到（例如会话建了但窗口尚未进入 Z 序）仍关一个，保证 Esc 不失效
+    for h in PinSessions
+        return h
+    return 0
+}
+
+; 关闭全部钉屏（测试/收尾清理用；Esc 走上面的 PinEscClose 逐个关闭）
 ; 先收集句柄列表再逐个关闭：WinClose 同步触发会话删除（PinRemove），
 ; 避免遍历 PinSessions 时修改 Map 导致漏关
 ; 注：列表可能残留已销毁窗口，关窗前须先确认存在，否则 WinClose 会一直等待
-PinEscClose(*) {
+PinCloseAll(*) {
     global PinSessions
     list := []
     for h in PinSessions

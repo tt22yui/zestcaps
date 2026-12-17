@@ -24,7 +24,7 @@ Gdip_Startup()
 ; 看门狗：15 秒强制关闭全部钉屏并退出（防止窗口残留/卡死打扰用户）
 SetTimer(Watchdog, -15000)
 Watchdog() {
-    PinEscClose()
+    PinCloseAll()
     try FileAppend "TIMEOUT 看门狗触发`n", A_Temp "\_tmp_pin_resize.txt"
     try FileAppend "TIMEOUT 看门狗触发`n", "*"   ; 同步回显到 stdout，聚合器/CI 才能看到超时原因
     ExitApp 1   ; 超时按失败计（非零退出，聚合器/CI 可见）

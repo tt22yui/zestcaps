@@ -39,7 +39,7 @@ TestOnError(Thrown, Mode) {
     msg := Thrown is Error ? Thrown.Message " @" Thrown.Line : String(Thrown)
     try FileAppend "ERROR: " msg "`n", resultFile
     try FileAppend "ERROR: " msg "`n", "*"   ; 同步回显到 stdout，聚合器/CI 才能看到异常原因
-    try PinEscClose()
+    try PinCloseAll()
     ExitApp 2
     return 1
 }
@@ -48,7 +48,7 @@ TestOnError(Thrown, Mode) {
 SetTimer(Watchdog, -20000)
 Watchdog() {
     global resultFile, EditorGui
-    try PinEscClose()
+    try PinCloseAll()
     if IsObject(EditorGui)
         try EditorGui.Destroy()
     try FileAppend "TIMEOUT 看门狗触发`n", resultFile
