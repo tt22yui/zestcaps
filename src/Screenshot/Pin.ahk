@@ -430,7 +430,7 @@ PinLButtonDown(wParam, lParam, msg, hwnd) {
     SetTimer PinDragTick, 10
 }
 
-; 鼠标移动：拖动/缩放中只记录目标（轻量），实际应用由 PinDragTick 定时器合并；
+; 鼠标移动：拖动时立刻落位（跟手），缩放只记录目标由 PinDragTick 定时器合并预览；
 ; 非拖动状态：光标必须与命中状态一致（命中手柄=斜箭头，否则=箭头）
 PinMouseMove(wParam, lParam, msg, hwnd) {
     global PinSessions, PIN_CURSOR_ARROW, PIN_CURSOR_SIZENWSE
@@ -458,6 +458,11 @@ PinMouseMove(wParam, lParam, msg, hwnd) {
         MouseGetPos &mx, &my
         s.drag.tx := s.drag.wx + (mx - s.drag.mx)
         s.drag.ty := s.drag.wy + (my - s.drag.my)
+        ; 立刻落位，不等 PinDragTick：旧实现只记目标、由 10ms 定时器统一应用，
+        ; 而 SetTimer 在 Windows 上实际粒度约 15.6ms，加上 DWM 合成一帧，
+        ; 等于给「光标→窗口」人为加了 1~2 帧延迟 —— 这就是拖动发黏、不跟手的根因。
+        ; WM_MOUSEMOVE 本身会被系统合并（队列里只留最新坐标），逐条即时应用不会堆积。
+        PinDragApply(hwnd, s)
         return
     }
     ; 非拖动/缩放状态：命中右下角手柄给斜向缩放光标，**不命中必须复位为箭头**。
@@ -491,12 +496,7 @@ PinDragTick() {
     for h, s in PinSessions {
         if s.drag && s.drag.active {
             active := true
-            if (s.drag.tx != s.drag.lastX || s.drag.ty != s.drag.lastY) {
-                PinMoveWindow(h, s.drag.tx, s.drag.ty)
-                BorderStripsMove(s.borders, s.drag.tx, s.drag.ty, s.winW, s.winH)  ; 边框跟随窗口（同一套天蓝框，拖动丝滑）
-                s.drag.lastX := s.drag.tx
-                s.drag.lastY := s.drag.ty
-            }
+            PinDragApply(h, s)   ; 正常拖动已在 PinMouseMove 即时应用，这里只兜底补帧
         }
         if s.resize && s.resize.active {
             active := true
@@ -643,15 +643,26 @@ PinLButtonUp(wParam, lParam, msg, hwnd) {
     PinFinishDrag(hwnd, s)
 }
 
+; 拖动落位：把当前目标位置应用到主窗口与 4 条边框（同一帧一起动），并记下已应用坐标
+; 供两处调用：PinMouseMove（即时跟手）与 PinDragTick / PinFinishDrag（兜底补最后一帧）
+PinDragApply(hwnd, s) {
+    if !(s.drag && s.drag.active)
+        return
+    if (s.drag.tx = s.drag.lastX && s.drag.ty = s.drag.lastY)
+        return   ; 目标没变：跳过冗余的 5 个窗口移动
+    PinMoveWindow(hwnd, s.drag.tx, s.drag.ty)
+    if IsObject(s.borders) && s.borders.Length >= 4   ; 测试夹具可能注册空 borders（只测光标），跳过
+        BorderStripsMove(s.borders, s.drag.tx, s.drag.ty, s.winW, s.winH)  ; 边框跟随窗口（同一套天蓝框）
+    s.drag.lastX := s.drag.tx
+    s.drag.lastY := s.drag.ty
+}
+
 ; 结束拖动/缩放：释放捕获并应用最后一帧（左键松开与「丢失松开消息」的自愈共用一套收尾）
 PinFinishDrag(hwnd, s) {
     DllCall("ReleaseCapture")
     if s.drag && s.drag.active {
+        PinDragApply(hwnd, s)
         s.drag.active := false
-        if (s.drag.tx != s.drag.lastX || s.drag.ty != s.drag.lastY) {
-            PinMoveWindow(hwnd, s.drag.tx, s.drag.ty)
-            BorderStripsMove(s.borders, s.drag.tx, s.drag.ty, s.winW, s.winH)  ; 最后一帧边框同步跟随
-        }
     }
     if s.resize && s.resize.active {
         s.resize.active := false

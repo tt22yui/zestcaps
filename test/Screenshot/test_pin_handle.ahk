@@ -452,9 +452,16 @@ s.resize := { active: true, anchorX: WX, anchorY: WY, wl: 0, wt: 0, wr: 4000, wb
 CheckCursorAt(cx0, cy0, true, "setscursor", "缩放进行中：光标即使在中间也保持斜向缩放")
 s.resize := 0
 
-; 拖动中：指针滑过角落也应保持箭头
-s.drag := { active: true, mx: 0, my: 0, wx: WX, wy: WY, tx: WX, ty: WY }
-CheckCursorAt(hx, hy, false, "setscursor", "整窗拖动中：光标经过角落也保持箭头（不再变斜箭头）")
+; 拖动中：指针经过角落也应保持箭头
+; 注意：拖动分支现在会当帧落位（跟手），真实移动光标会给 PinMouseMove 发 WM_MOUSEMOVE、
+; 窗口跟着光标走（正是新行为），所以这里不再走 CheckCursorAt 的坐标断言，只验光标形状：
+; 起拖点 = 当前光标（位移为零），再合成 WM_SETCURSOR（真正读光标形状的是它）。
+MouseGetPos &dcurX, &dcurY
+s.drag := { active: true, mx: dcurX, my: dcurY, wx: WX, wy: WY, tx: WX, ty: WY, lastX: WX, lastY: WY }
+MoveCursorTo(hx, hy)
+SetCursorSentinel()
+SendMessage(0x0020, g_hwnd, 1 | (0x0200 << 16), , "ahk_id " g_hwnd)
+Check(IsArrow(), "整窗拖动中：光标经过角落也保持箭头（不再变斜箭头；实际 " CursorName() "）")
 s.drag := 0
 
 ; ------------------------------------------------------------------

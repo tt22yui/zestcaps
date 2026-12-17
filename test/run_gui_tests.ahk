@@ -51,6 +51,7 @@ tests := [
     "Screenshot\test_pin_resize.ahk",
     "Screenshot\test_pin_handle.ahk",              ; 缩放手柄：光标一致性 / 命中区 / 放大封顶（GetCursorInfo 比对，不靠肉眼）
     "Screenshot\test_pin_esc_one.ahk",             ; Esc 逐个关闭钉屏：每次只关最顶层（按 Z 序，非创建顺序）
+    "Screenshot\test_pin_drag.ahk",                ; 拖动跟手：WM_MOUSEMOVE 当帧落位（不依赖 10ms 定时器）
     ; 设置窗口
     "Settings\test_settings_gui.ahk",
     "Settings\test_settings_recording.ahk",        ; 录制快捷键不触发已注册热键（含录完那一刻）

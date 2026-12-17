@@ -89,9 +89,11 @@ Check(WinExist("ahk_id " hA) && WinExist("ahk_id " hB), "A/B 仍存活")
 Check(PinSessions.Count = 2, "会话数 3 → 2 (实际 " PinSessions.Count ")")
 
 ; ---- 把最早创建的 A 抬到最前，再跑一次 Esc：必须关 A（按 Z 序，不按创建顺序）----
-try WinActivate("ahk_id " hA)
-Sleep 300
-Check(PinTopSessionHwnd() = hA, "激活后最上层变为 A")
+; 用 SetWindowPos(HWND_TOPMOST) 直接把 A 放到置顶带最上层（等价于用户点一下它把它调到最上面）；
+; 不用 WinActivate：沙箱/前台锁会偶发拒绝激活，测试会随机失败。
+DllCall("SetWindowPos", "Ptr", hA, "Ptr", -1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x0003)  ; SWP_NOSIZE|SWP_NOMOVE
+Sleep 150
+Check(PinTopSessionHwnd() = hA, "抬顶后最上层变为 A")
 PinEscClose()
 Check(WaitGone(hA), "第 2 次 Esc 关闭当前最顶层 A")
 Check(WinExist("ahk_id " hB), "B 仍存活")
