@@ -196,16 +196,19 @@ MASK_FADE_MS            := 120                            ; 截图蒙版淡入�
 SEL_ALPHA               := 1                              ; 选区内部透明拦截层透明度（1=几乎不可见，用于拦截洞内点击防穿透）
 SMALL_DELTA             := 5                              ; 鼠标移动超过该距离才刷新窗口高亮（像素）
 DRAG_THRESHOLD          := 5                              ; 单击与拖动的判定阈值（像素）
-RESIZE_GRAB             := 8                              ; 选区微调：沿选区外沿可拖拽改大小的抓取带宽（像素）
-RESIZE_GRAB_INNER       := 4                              ; 同上的**内侧**带宽：角标画在边框上（半内半外），只认外侧会让「抓角标内侧」变成平移
 MIN_SEL_SIZE            := 8                              ; 选区微调：改大小时的最小宽/高（像素）
-; ---- 选区 HUD：尺寸徽标 / 四角角标 / 首次使用提示条 ----
+; ---- 选区 HUD：尺寸徽标 / 8 个手柄（四角 + 四边中点）/ 首次使用提示条 ----
 SEL_PREVIEW_BORDER      := 1      ; 仅悬停预览（还没按下）时的边框宽度：细线 = 「预览中」，按下确认后升至 EDIT_BORDER_WIDTH
-SEL_HANDLE_SIZE         := 8      ; 四角角标边长（像素，随 DPI 缩放）：取 8 是为了在 3px 边框上仍压得住、又不遮住角上内容
+SEL_HANDLE_SIZE         := 8      ; 角手柄边长（像素，随 DPI 缩放）：取 8 是为了在 3px 边框上仍压得住、又不遮住角上内容
+SEL_HANDLE_MID_LEN      := 16     ; 四边中点手柄长边（像素，随 DPI 缩放）：上下为横条、左右为竖条（飞书式）
+SEL_HANDLE_MID_THICK    := 4      ; 四边中点手柄短边（像素，随 DPI 缩放）
+SEL_HANDLE_HIT_CORNER   := 12     ; 角手柄命中半边长（逻辑像素，随 DPI 缩放）：以角点为中心，比旧抓取带 8 外 4 内明显放宽
+SEL_HANDLE_HIT_EDGE     := 18     ; 边中点手柄命中半长（逻辑像素，沿边方向）
+SEL_HANDLE_HIT_THICK    := 12     ; 边中点手柄命中半厚（逻辑像素，垂直边方向）
 SEL_BADGE_GAP           := 6      ; 尺寸徽标距选区内缘的间距（像素）
 SEL_BADGE_MIN_W         := 140    ; 选区窄于该宽度时不显示徽标（否则徽标比选区还大）
 SEL_BADGE_MIN_H         := 44     ; 选区矮于该高度时不显示徽标
-SEL_HINT_TEXT           := "双击复制 · 拖动边角调整 · Esc / 右键取消"
+SEL_HINT_TEXT           := "双击复制 · 拖动手柄调整 · Esc / 右键取消"
 SEL_HINT_MAX_SHOWS      := 3      ; 提示条最多显示多少次（跨会话累计，计数写 config.ini 的 [Screenshot] HintShown）
 SEL_HINT_AUTO_HIDE_MS   := 4500   ; 提示条自动消失（毫秒）；首次拖框（按下鼠标）时也会立刻收掉
 SEL_HINT_BOTTOM_GAP     := 56     ; 提示条距工作区底边的距离（像素）

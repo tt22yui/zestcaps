@@ -89,7 +89,7 @@ _SelectionCreate(region, state) {
     MaskOverlayFadeIn(maskOv)   ; 启动过渡：蒙版由透明渐显（在首次 Show 前置 0，避免闪现）
     borders := BorderStripsCreate()
 
-    ; 选区 HUD 与四角角标（纯视觉，随选区移动；destroy 统一走 _DestroyOverlays）
+    ; 选区 HUD 与 8 个手柄（纯视觉，随选区移动；destroy 统一走 _DestroyOverlays）
     SelectionHud := SelHudCreate()
     SelectionHandles := BorderHandlesCreate()
 
@@ -111,7 +111,7 @@ _SelectionCreate(region, state) {
     ; 之后悬停是纯算术命中，不再每次鼠标位移 EnumWindows 一遍（见 WindowList.ahk）
     WindowListRefresh(_BuildOverlaySkipSet())
 
-    ; 初始即高亮鼠标下的窗口（z-order 从底到顶：拦截层 → 蒙版 → 4 条边框 → 角标 → 徽标）
+    ; 初始即高亮鼠标下的窗口（z-order 从底到顶：拦截层 → 蒙版 → 4 条边框 → 手柄 → 徽标）
     GetWindowRegionFromMouse(region)
     ; ⚠️ 必须带 NA：本窗口是挖洞内的透明拦截层，任何一次激活都会让别的窗口失活 ——
     ; 失活会触发 Electron/Chromium 类应用「被遮挡→恢复」的重绘（实测 WorkBuddy 窗口
@@ -216,7 +216,7 @@ _SelectionWaitPress(state, region, ovl, deadline) {
 
 ; 等待左键松开并落定最终选区：返回 true=正常松开，false=取消/超时
 _SelectionWaitDrag(state, region, ovl, deadline) {
-    global SEL_HANDLE_SIZE, SelectionHud, SelectionHandles
+    global SelectionHud, SelectionHandles
     dragFunc := 0
     try {
         ; 拖动更新：超过阈值即实时绘制矩形（10ms 高频刷新，蒙版/边框跟随更平滑）
@@ -228,13 +228,13 @@ _SelectionWaitDrag(state, region, ovl, deadline) {
                     MouseGetPos &tx, &ty
                     region.SetRegionByPos(tx, ty, state.dragStartX, state.dragStartY)
                 }
-                ; 松手即定稿：标准宽度边框 + 角标 + 徽标一起落到最终矩形。
+                ; 松手即定稿：标准宽度边框 + 手柄 + 徽标一起落到最终矩形。
                 ; 单击窗口（没拖、region 已是光标下窗口的矩形）也走这里 —— 预览阶段的细线边框要升级成
-                ; 标准边框并补出角标/徽标，否则两条路径进入微调时的选区外观不一致（单击那条只有细线）。
+                ; 标准边框并补出手柄/徽标，否则两条路径进入微调时的选区外观不一致（单击那条只有细线）。
                 _MoveSelectLayers(ovl.borders, ovl.selGui, region, ovl.selLast)
                 region.GetRegionRect(&rx, &ry, &rw, &rh)
                 MaskOverlayHole(ovl.mask, rx, ry, rw, rh)
-                BorderHandlesMove(SelectionHandles, rx, ry, rw, rh, HudDpi(SEL_HANDLE_SIZE))
+                _SelectionHandlesMove(rx, ry, rw, rh)
                 SelHudUpdate(SelectionHud, rx, ry, rw, rh)
                 ; 首次使用提示条：拖框路径在 _DragUpdate 里已显示过（hintShown 挡住重复），
                 ; 单击窗口路径没有拖动过程，只能在这里补上 —— 否则用户不知道「双击可复制」。
@@ -411,7 +411,7 @@ HoverLevelStep(d) {
 
 ; 拖动更新回调（已按下：标准宽度边框 + 四角角标 = 「正在定稿」）
 _DragUpdate(state, region, borders, selGui, maskOv, selLast) {
-    global DRAG_THRESHOLD, SEL_HANDLE_SIZE, SelectionHud, SelectionHandles
+    global DRAG_THRESHOLD, SelectionHud, SelectionHandles
     if state.canceled
         return
     MouseGetPos &tx, &ty
@@ -421,7 +421,7 @@ _DragUpdate(state, region, borders, selGui, maskOv, selLast) {
         _MoveSelectLayers(borders, selGui, region, selLast)
         region.GetRegionRect(&rx, &ry, &rw, &rh)
         MaskOverlayHole(maskOv, rx, ry, rw, rh)
-        BorderHandlesMove(SelectionHandles, rx, ry, rw, rh, HudDpi(SEL_HANDLE_SIZE))
+        _SelectionHandlesMove(rx, ry, rw, rh)
         SelHudUpdate(SelectionHud, rx, ry, rw, rh)
         ; 首次使用提示条改到「拖框真正开始」这一刻才出现（原来在按下热键时就整块显示，
         ; 用户一按下鼠标它又立刻消失 = 屏幕底部闪一整句话）。hintShown 保证一次截图只提示一次；
@@ -434,9 +434,19 @@ _DragUpdate(state, region, borders, selGui, maskOv, selLast) {
 }
 
 ; ------------------------------------------------------------------
+; 8 个手柄跟随选区（四角 + 四边中点）：统一按 DPI 换算后交给 Common\Overlay.ahk 定位
+; ------------------------------------------------------------------
+_SelectionHandlesMove(x, y, w, h) {
+    global SEL_HANDLE_SIZE, SEL_HANDLE_MID_LEN, SEL_HANDLE_MID_THICK, SelectionHandles
+    BorderHandlesMove(SelectionHandles, x, y, w, h
+        , HudDpi(SEL_HANDLE_SIZE), HudDpi(SEL_HANDLE_MID_LEN), HudDpi(SEL_HANDLE_MID_THICK))
+}
+
+; ------------------------------------------------------------------
 ; 选区微调阶段（仅拖出矩形后进入）：选区保持未固定，可继续调整
 ;  - 选区内部左键拖动：整体平移选区（钉屏合并手法：消息回调只记录目标矩形，定时器统一应用，移动顺滑）
-;  - 选区外侧边框/四角左键拖动：调整选区大小（保持 MIN_SEL_SIZE 最小宽高）
+;  - 拖拽 8 个手柄（四角 + 四边中点）：调整选区大小（保持 MIN_SEL_SIZE 最小宽高）；
+;    只有手柄本身（含放宽的命中区）能改形状，其余边框/空白不响应缩放
 ;  - 选区动作工具栏（标注工具 + 保存/钉屏/复制）：点击即确认并返回对应动作；
 ;    标注工具（arrow/rect/ellipse/mosaic）→ 自动选中第 1 色（红色）并返回 "editor"
 ;    （EditorTool 记初始工具、EditorColorIdx 记初始颜色，编辑器打开时同步该状态，无需再点颜色）；
@@ -600,7 +610,7 @@ AdjustDragTick() {
 ; 应用调整目标矩形：移动/缩放拦截层与 4 条边框、更新蒙版挖洞、跟随动作工具栏，并同步选区 region
 ; 目标未变化时跳过（去重，避免定时器高频触发冗余窗口移动/区域重设导致闪烁）
 _ApplyAdjustRect(ctx) {
-    global SEL_HANDLE_SIZE, SelectionHud, SelectionHandles
+    global SelectionHud, SelectionHandles
     d := ctx.drag
     if !d
         return
@@ -612,8 +622,8 @@ _ApplyAdjustRect(ctx) {
     BorderStripsMove(ctx.borders, l, t, w, h)
     MaskOverlayHole(ctx.mask, l, t, w, h)
     ctx.region.SetRegionRect(l, t, w, h)
-    ; HUD 与角标一起跟随（微调阶段角标常显：这是唯一能拖角的位置提示）
-    BorderHandlesMove(SelectionHandles, l, t, w, h, HudDpi(SEL_HANDLE_SIZE))
+    ; HUD 与手柄一起跟随（微调阶段手柄常显：这是唯一能拖拽缩放的位置提示）
+    _SelectionHandlesMove(l, t, w, h)
     SelHudUpdate(SelectionHud, l, t, w, h)
     ; 工具栏跟随选区（与选区微调同步定位）
     if ctx.toolbar {
@@ -631,40 +641,49 @@ _RaiseAdjustToolbar(ctx) {
         DllCall("SetWindowPos", "Ptr", ctx.toolbar.Hwnd, "Ptr", -1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
 }
 
-; 判定点击点相对选区矩形的命中区："move"（内部平移）| "resize:lt/rt/lb/rb/l/r/t/b"（边框带改大小）| "confirm"（空白，忽略）
-; 抓取带跨边框内外：外侧 RESIZE_GRAB、内侧 RESIZE_GRAB_INNER。
-; 为什么要有内侧：四角角标是画在边框上的（方块中心压在角上，一半在内一半在外），
-; 用户会直接抓角标本身；只认外侧那 8px 的话，抓角标朝内的那半会变成「平移选区」，手感完全不对。
-; 选区太小时不启用内侧带，否则整块都被边缘吃掉、没法平移。
+; 判定点击点相对选区矩形的命中区："move"（内部平移）| "resize:lt/rt/lb/rb/l/r/t/b"（手柄改大小）| "confirm"（空白，忽略）
+; 只有 8 个手柄（四角 + 四边中点）能触发缩放，其余边框（边中手柄以外的部分）不再响应缩放。
+; 命中区围绕手柄位置展开：角手柄 = 以角点为中心的方形（外侧/内侧同宽，比旧抓取带放宽一倍），
+; 边中点手柄 = 以中点为中心的矩形（沿边方向半长 SEL_HANDLE_HIT_EDGE，垂直边方向半厚 SEL_HANDLE_HIT_THICK）。
+; 为什么角手柄要同时覆盖内外：手柄方块压在边框上（一半在内一半在外），
+; 只认外侧会让「抓手柄朝内的那半」变成平移选区，手感完全不对。
+; 选区太小时不启用内侧命中区，否则整块被手柄吃掉、没法平移（与旧行为一致）。
 _AdjustHitTest(mx, my, l, t, r, b) {
-    global RESIZE_GRAB, RESIZE_GRAB_INNER
-    g := RESIZE_GRAB
-    gi := (r - l > 3 * (g + RESIZE_GRAB_INNER) && b - t > 3 * (g + RESIZE_GRAB_INNER)) ? RESIZE_GRAB_INNER : 0
-    ; 先限定在「矩形四周外扩 g」的范围内，避免贴着某条边延长线上的远处也被判成缩放手柄
-    inX := (mx >= l - g && mx <= r + g)
-    inY := (my >= t - g && my <= b + g)
-    nearL := inY && (mx >= l - g && mx <= l + gi)
-    nearR := inY && (mx >= r - gi && mx <= r + g)
-    nearT := inX && (my >= t - g && my <= t + gi)
-    nearB := inX && (my >= b - gi && my <= b + g)
-    ; 四角优先于四边
-    if nearL && nearT
+    global SEL_HANDLE_SIZE, SEL_HANDLE_MID_LEN
+    global SEL_HANDLE_HIT_CORNER, SEL_HANDLE_HIT_EDGE, SEL_HANDLE_HIT_THICK
+    w := r - l, h := b - t
+    g := HudDpi(SEL_HANDLE_HIT_CORNER)
+    gi := (w > 3 * g && h > 3 * g) ? g : 0
+    ; 四角手柄优先于四边
+    if (mx >= l - g && mx <= l + gi && my >= t - g && my <= t + gi)
         return "resize:lt"
-    if nearR && nearT
+    if (mx >= r - gi && mx <= r + g && my >= t - g && my <= t + gi)
         return "resize:rt"
-    if nearL && nearB
+    if (mx >= l - g && mx <= l + gi && my >= b - gi && my <= b + g)
         return "resize:lb"
-    if nearR && nearB
+    if (mx >= r - gi && mx <= r + g && my >= b - gi && my <= b + g)
         return "resize:rb"
-    if nearL
-        return "resize:l"
-    if nearR
-        return "resize:r"
-    if nearT
-        return "resize:t"
-    if nearB
-        return "resize:b"
-    ; 内部（且不在边缘带里）→ 平移
+    ; 四边中点手柄（与 BorderHandlesMove 同一显示门槛：选区过窄/过矮时该方向手柄不出现也不命中）
+    eh := HudDpi(SEL_HANDLE_HIT_EDGE)    ; 沿边方向半长
+    et := HudDpi(SEL_HANDLE_HIT_THICK)   ; 垂直边方向半厚
+    midLen := HudDpi(SEL_HANDLE_MID_LEN)
+    if (w >= midLen) {
+        cx := l + w // 2
+        eti := (h > 4 * et) ? et : 0     ; 选区过矮时不向内延伸，保证中间仍能平移
+        if (Abs(mx - cx) <= eh && my >= t - et && my <= t + eti)
+            return "resize:t"
+        if (Abs(mx - cx) <= eh && my >= b - eti && my <= b + et)
+            return "resize:b"
+    }
+    if (h >= midLen) {
+        cy := t + h // 2
+        eti := (w > 4 * et) ? et : 0     ; 选区过窄时不向内延伸，保证中间仍能平移
+        if (Abs(my - cy) <= eh && mx >= l - et && mx <= l + eti)
+            return "resize:l"
+        if (Abs(my - cy) <= eh && mx >= r - eti && mx <= r + et)
+            return "resize:r"
+    }
+    ; 内部（且不在手柄命中区里）→ 平移
     if (mx >= l && mx <= r && my >= t && my <= b)
         return "move"
     return "confirm"

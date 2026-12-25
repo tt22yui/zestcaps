@@ -257,18 +257,18 @@ BorderStripsDestroy(borders) {
 }
 
 ; ------------------------------------------------------------------
-; 四角角标（可选视觉件，仅选区阶段用）：4 个强调色小方块压在矩形四角
-;   解决的是「缩放入口不可见」：原实现的缩放手柄是选区**外侧** 8px 的隐形抓取带，
+; 8 个选区手柄（可选视觉件，仅选区阶段用）：四角强调色小方块 + 四边中点短条（飞书式）
+;   解决的是「缩放入口不可见」：原实现的缩放手柄是选区**外侧**隐形抓取带，
 ;   只有光标形状变化，四角没有任何标记，新用户基本发现不了能拖角改大小。
 ;   纯视觉：窗口带 +E0x20(WS_EX_TRANSPARENT) 点击穿透，不参与命中测试
-;   （命中仍走 Select.ahk 的 _AdjustHitTest 外侧抓取带，职责不重叠）。
-; size 由调用方按 DPI 换算后传入——本文件是 Common 层，不引入工具栏的 DPI 助手。
+;   （命中仍走 Select.ahk 的 _AdjustHitTest 按手柄位置判定，职责不重叠）。
+; size / midLen / midThick 由调用方按 DPI 换算后传入——本文件是 Common 层，不引入工具栏的 DPI 助手。
 ; ------------------------------------------------------------------
 BorderHandlesCreate() {
     global EDIT_BORDER_COLOR
     rgb := Format("{:06X}", EDIT_BORDER_COLOR & 0xFFFFFF)
     handles := []
-    loop 4 {
+    loop 8 {
         g := Gui("-Caption +ToolWindow +AlwaysOnTop -DPIScale +E0x20")
         g.BackColor := rgb
         handles.Push(g)
@@ -276,22 +276,50 @@ BorderHandlesCreate() {
     return handles
 }
 
-; 定位（并首次显示）四角角标：方块中心压在矩形四角上
-BorderHandlesMove(handles, x, y, w, h, size) {
+; 定位（并首次显示）8 个手柄：1 左上 2 右上 3 左下 4 右下（方块），
+; 5 上中 6 下中（横条），7 左中 8 右中（竖条）；中心都压在矩形边框上。
+; 选区过窄/过矮时对应方向的中点手柄隐藏（避免与角手柄叠在一起），命中判定同条件不启用。
+BorderHandlesMove(handles, x, y, w, h, size, midLen := 0, midThick := 0) {
     if !IsObject(handles)
         return
     half := size // 2
-    xs := [x - half, x + w - half + 1, x - half, x + w - half + 1]   ; 左上 / 右上 / 左下 / 右下
+    if (midLen <= 0)
+        midLen := size * 2
+    if (midThick <= 0)
+        midThick := Max(2, size // 2)
+    xs := [x - half, x + w - half + 1, x - half, x + w - half + 1]   ; 四角
     ys := [y - half, y - half, y + h - half + 1, y + h - half + 1]
+    ws := [size, size, size, size]
+    hs := [size, size, size, size]
+    mh := midThick // 2
+    ; 上 / 下中点：横条
+    xs.Push(x + (w - midLen) // 2), ys.Push(y - mh)
+    ws.Push(midLen), hs.Push(midThick)
+    xs.Push(x + (w - midLen) // 2), ys.Push(y + h - mh + 1)
+    ws.Push(midLen), hs.Push(midThick)
+    ; 左 / 右中点：竖条
+    xs.Push(x - mh), ys.Push(y + (h - midLen) // 2)
+    ws.Push(midThick), hs.Push(midLen)
+    xs.Push(x + w - mh + 1), ys.Push(y + (h - midLen) // 2)
+    ws.Push(midThick), hs.Push(midLen)
+    showTB := (w >= midLen)
+    showLR := (h >= midLen)
     for i, g in handles {
+        if (i > xs.Length)
+            break
+        if ((i = 5 || i = 6) && !showTB) || ((i = 7 || i = 8) && !showLR) {
+            if DllCall("IsWindowVisible", "Ptr", g.Hwnd)
+                try g.Hide()
+            continue
+        }
         if DllCall("IsWindowVisible", "Ptr", g.Hwnd)
-            g.Move(xs[i], ys[i], size, size)
+            g.Move(xs[i], ys[i], ws[i], hs[i])
         else
-            g.Show("NA x" xs[i] " y" ys[i] " w" size " h" size)
+            try g.Show("NA x" xs[i] " y" ys[i] " w" ws[i] " h" hs[i])
     }
 }
 
-; 隐藏四角角标（悬停预览态：还没按下，用细边框 + 无角标表示「预览中」）
+; 隐藏手柄（悬停预览态：还没按下，用细边框 + 无手柄表示「预览中」）
 BorderHandlesHide(handles) {
     if !IsObject(handles)
         return
@@ -299,7 +327,7 @@ BorderHandlesHide(handles) {
         try g.Hide()
 }
 
-; 销毁四角角标（幂等）
+; 销毁手柄窗口（幂等）
 BorderHandlesDestroy(handles) {
     if !IsObject(handles)
         return

@@ -26,6 +26,7 @@ tests := [
     "RecycleBin\test_unit_recyclebin.ahk",
     "Settings\test_unit_settings.ahk",
     "Screenshot\test_unit_dblclick.ahk",
+    "Screenshot\test_unit_selection_handles.ahk",   ; 选区 8 手柄命中判定：仅手柄可缩放、非手柄边框不触发
     "Screenshot\test_unit_scroll.ahk",
     "Screenshot\test_unit_scrollstrip.ahk",   ; 缩略进度条几何：等比整图入条 / 底部对齐 / 蓝框同一比例尺（纯函数）
     "Ocr\test_ocr.ahk",            ; 文字识别（双引擎：系统 OCR 打底 + 内置模块可选；无窗口）

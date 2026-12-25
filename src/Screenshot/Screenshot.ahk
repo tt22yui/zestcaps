@@ -57,7 +57,7 @@ global ScrollDialogOverlays := 0    ; 滚动截图弹系统保存框期间要临
                                     ; （由 SelectRegionToCapture 的 case "scroll" 在进入前挂上、finally 里摘掉；
                                     ;   为 0 时 ScrollDialogHide/Show 空跑 —— GUI 用例直调 RunScrollCapture 即是此情形）
 global SelectionHud := 0            ; 选区 HUD 对象（尺寸/坐标徽标 + 首次提示条；Selection\Hud.ahk 创建，_DestroyOverlays 销毁）
-global SelectionHandles := []       ; 选区四角角标窗口数组（4 个；悬停预览时隐藏，按下后随矩形移动）
+global SelectionHandles := []       ; 选区手柄窗口数组（8 个：四角 + 四边中点；悬停预览时隐藏，按下后随矩形移动）
 
 ; ------------------------------------------------------------------
 ; 抑制/恢复输入状态指示器：滚动截图等持续抓屏场景调用，避免指示器随光标被截进画面。
