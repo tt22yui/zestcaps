@@ -35,6 +35,13 @@ LAUNCHER_FS_KEY     := 9.5
 LAUNCHER_FS_KEYTXT  := 10.5
 LAUNCHER_FS_TAG     := 8.5
 
+; ----- 界面观感（与原型 docs/design/launcher-ui-prototype.html 对齐）-----
+LAUNCHER_BG_ALPHA   := 235   ; 窗口底不透明度（92% = 235/255；只透出背后画面一小部分）
+LAUNCHER_SEL_ALPHA  := 20    ; 选择框底浓度（8% 主文字色 = 20/255；零桌面同款透明底、无边框）
+LAUNCHER_HOVER_ALPHA := 12   ; 悬停底浓度（比选中更淡一档，避免与选中混淆）
+LAUNCHER_SEL_RADIUS  := 12   ; 网格/直达选择框圆角（逻辑像素；列表行用 LAUNCHER_SEL_RADIUS_ROW）
+LAUNCHER_SEL_RADIUS_ROW := 9 ; 列表行选择框圆角（行高 38，零桌面 24@300 等比缩小一档）
+
 ; ----- 资源缓存（进程内复用；窗口关闭时整体释放）-----
 LauncherPaintFamily  := 0
 LauncherPaintFonts   := Map()
@@ -337,6 +344,7 @@ LauncherDrawRowIcon(g, item, px, x, y, argbBg, argbFg, placeholder, scale, radiu
 ; 主绘制
 ; ------------------------------------------------------------------
 LauncherPaint(g, scale, view, pal, layout) {
+    global LauncherBackdropBitmap, LauncherBackdropW, LauncherBackdropH
     if !g
         return
     LauncherPaintEnsure()
@@ -360,15 +368,21 @@ LauncherPaint(g, scale, view, pal, layout) {
     argbDim     := LauncherArgb(pal["text_dim"])
     argbBorder  := LauncherArgb(pal["border"])
     argbAccent  := LauncherArgb(pal["accent"])
-    argbSel     := LauncherArgbA(pal["accent"], 36)
-    argbHover   := LauncherArgbA(pal["text"], 14)
+    ; 选择框：主文字色 8% 的透明底（深色主题≈白 8%，浅色主题≈黑 8%），无边框
+    argbSel     := LauncherArgbA(pal["text"], LAUNCHER_SEL_ALPHA)
+    argbHover   := LauncherArgbA(pal["text"], LAUNCHER_HOVER_ALPHA)
     argbStatus  := LauncherArgbA(pal["text"], 6)
     argbWeak    := LauncherArgbA(pal["text_dim"], LauncherIsLightColor(pal["surface"]) ? 215 : 180)
     argbPlaceholderBg := LauncherArgbA(pal["text"], 22)
 
-    ; 底色 + 外描边（外描边压住 Win10 区域裁剪的整像素阶梯）
-    Gdip_FillRectangle(g, LauncherPaintBrush(argbBg), 0, 0, W, H)
-    LauncherStrokeRoundRect(g, argbBorder, 0.5 * scale, 0.5 * scale
+    ; 底：有本次会话的半透明底（开场截屏 + 88% 主题色预混）就整张贴上；
+    ;     没有（离屏绘制 / 截屏失败 / 尺寸超出）退回不透明底色，功能不受影响
+    if (LauncherBackdropBitmap && LauncherBackdropW >= Round(W) && LauncherBackdropH >= Round(H))
+        Gdip_DrawImage(g, LauncherBackdropBitmap, 0, 0, W, H, 0, 0, W, H)
+    else
+        Gdip_FillRectangle(g, LauncherPaintBrush(argbBg), 0, 0, W, H)
+    ; 外描边：半透明底上的一圈细亮边（浅色主题即深色细边），也压住 Win10 区域裁剪的整像素阶梯
+    LauncherStrokeRoundRect(g, LauncherArgbA(pal["text"], 28), 0.5 * scale, 0.5 * scale
         , W - scale, H - scale, (layout["cornerRadius"] - 1) * scale, Max(1, Round(scale)))
 
     ; ----- 搜索区 -----
@@ -407,7 +421,8 @@ LauncherPaint(g, scale, view, pal, layout) {
                 LauncherDrawGridRow(g, scale, row, isSel, view, pal, layout
                     , argbText, argbDim, argbSel, argbHover, argbPlaceholderBg, argbAccent)
             } else if (sec["kind"] = "url") {
-                LauncherDrawDirect(g, scale, row, isSel, layout, pal, argbAccent, argbText, argbWeak)
+                LauncherDrawDirect(g, scale, row, isSel, hovered, layout, pal
+                    , argbAccent, argbText, argbWeak, argbSel, argbHover)
             } else {
                 LauncherDrawListRow(g, scale, row, isSel, hovered, layout, pal
                     , argbText, argbWeak, argbSel, argbHover, argbAccent, argbPlaceholderBg)
@@ -470,14 +485,15 @@ LauncherDrawGridRow(g, scale, row, isSel, view, pal, layout
         padTop := row["y"] + 2
         cellSel := isSel && LauncherCellSelected(row["gi"], col, view)
         hovered := (row["gi"] = view["hoverR"] && col = view["hoverC"])
+        ; 选择框（零桌面同款）：整个单元（图标 + 名称）铺 8% 透明底圆角框，无描边；
+        ; 左右各收 4px，相邻两格的框不会贴在一起
         if cellSel {
-            LauncherFillRoundRect(g, argbSel, padLeft * scale, padTop * scale, padSize * scale, padSize * scale, 14 * scale)
-            ; 焦点框：只靠 14% 填充在深色下几乎看不出来，再补一圈强调色描边
-            LauncherStrokeRoundRect(g, LauncherArgbA(pal["accent"], 170)
-                , padLeft * scale, padTop * scale, padSize * scale, padSize * scale, 14 * scale
-                , Max(1, Round(1.5 * scale)))
-        } else if hovered
-            LauncherFillRoundRect(g, argbHover, padLeft * scale, padTop * scale, padSize * scale, padSize * scale, 14 * scale)
+            LauncherFillRoundRect(g, argbSel, (cellX + 4) * scale, row["y"] * scale
+                , (cellW - 8) * scale, layout["cellH"] * scale, LAUNCHER_SEL_RADIUS * scale)
+        } else if hovered {
+            LauncherFillRoundRect(g, argbHover, (cellX + 4) * scale, row["y"] * scale
+                , (cellW - 8) * scale, layout["cellH"] * scale, LAUNCHER_SEL_RADIUS * scale)
+        }
 
         ix := cellX + (cellW - iconSize) / 2
         iy := padTop + (padSize - iconSize) / 2
@@ -496,7 +512,7 @@ LauncherDrawGridRow(g, scale, row, isSel, view, pal, layout
         ; 名称区顶边：cellH(104) 已经包含背板下方的 2px 间隙，这里不再额外 +2
         ; （多加会让两行名称的下沿溢出单元高、被裁掉 2px）
         nameY := padTop + padSize
-        nameColor := cellSel ? argbAccent : argbText
+        nameColor := argbText                     ; 选中项不改文字颜色（零桌面同款）
         LauncherDrawText(g, item["name"], LauncherPaintFont("cell", scale)
             , LauncherPaintFormat(1, 3, false, 0), nameColor
             , cellX * scale, nameY * scale, cellW * scale, layout["cellNameH"] * scale)
@@ -504,16 +520,20 @@ LauncherDrawGridRow(g, scale, row, isSel, view, pal, layout
 }
 
 ; ---- 网页直达：整条大卡片 ----
-LauncherDrawDirect(g, scale, row, isSel, layout, pal, argbAccent, argbText, argbWeak) {
+LauncherDrawDirect(g, scale, row, isSel, hovered, layout, pal
+    , argbAccent, argbText, argbWeak, argbSel, argbHover) {
     padX := layout["padX"]
     padW := layout["w"] - padX * 2
     item := row["items"][1]
     if !IsObject(item)
         return
-    LauncherFillRoundRect(g, LauncherArgbA(pal["accent"], isSel ? 30 : 16)
-        , padX * scale, row["y"] * scale, padW * scale, row["h"] * scale, 12 * scale)
-    LauncherStrokeRoundRect(g, LauncherArgbA(pal["accent"], isSel ? 160 : 80), padX * scale, row["y"] * scale
-        , padW * scale, row["h"] * scale, 12 * scale, Max(1, Round(scale)))
+    ; 选择框：8% 透明圆角底（无边框）；悬停更淡一档，未选中不铺底
+    if isSel
+        LauncherFillRoundRect(g, argbSel, padX * scale, row["y"] * scale
+            , padW * scale, row["h"] * scale, LAUNCHER_SEL_RADIUS * scale)
+    else if hovered
+        LauncherFillRoundRect(g, argbHover, padX * scale, row["y"] * scale
+            , padW * scale, row["h"] * scale, LAUNCHER_SEL_RADIUS * scale)
 
     box := 40
     bx := padX + 16
@@ -546,12 +566,13 @@ LauncherDrawListRow(g, scale, row, isSel, hovered, layout, pal
     item := row["items"][1]
     if !IsObject(item)
         return
+    ; 选择框：8% 透明圆角底（无边框、无左侧竖条）；悬停更淡一档
     if isSel {
-        LauncherFillRoundRect(g, argbSel, padX * scale, row["y"] * scale, padW * scale, row["h"] * scale, 8 * scale)
-        LauncherFillRoundRect(g, argbAccent, padX * scale, (row["y"] + (row["h"] - 20) / 2) * scale
-            , 3 * scale, 20 * scale, 1.5 * scale)
+        LauncherFillRoundRect(g, argbSel, padX * scale, row["y"] * scale
+            , padW * scale, row["h"] * scale, LAUNCHER_SEL_RADIUS_ROW * scale)
     } else if hovered {
-        LauncherFillRoundRect(g, argbHover, padX * scale, row["y"] * scale, padW * scale, row["h"] * scale, 8 * scale)
+        LauncherFillRoundRect(g, argbHover, padX * scale, row["y"] * scale
+            , padW * scale, row["h"] * scale, LAUNCHER_SEL_RADIUS_ROW * scale)
     }
 
     iconSize := layout["rowIcon"]

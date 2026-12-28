@@ -105,6 +105,11 @@ LauncherCanvas   := 0     ; 画布控件（Picture，SS_BITMAP：整窗自绘内
 LauncherCanvasBitmap := 0 ; Gdip 位图（与画布同尺寸，物理像素）
 LauncherCanvasScale := 1  ; 建上面那张位图时用的缩放（LauncherApplySize 判断「要不要重建」用）
 LauncherCanvasHbm := 0    ; 最近一次交给画布的 HBITMAP（换新后删旧的）
+; 半透明底片：开场截取的窗口背后画面 + 88% 主题色混合结果（见 LauncherBackdropBuild）。
+; 0 = 没有（离屏绘制 / 截屏失败），此时绘制层退回不透明底色。
+LauncherBackdropBitmap := 0
+LauncherBackdropW := 0
+LauncherBackdropH := 0
 LauncherScale    := 1     ; 本次会话的 DPI 缩放（**光标所在屏幕**那一档，见 LauncherAnchorPoint + DpiScaleAt）
 LauncherDpiCtx   := 0     ; 切 PMv2 之前的线程 DPI 上下文（0 = 没切过；关窗时成对恢复，见 LauncherOpen）
 LauncherView     := Map() ; 当前视图模型（绘制与测试共用，见 LauncherBuildView）
@@ -133,7 +138,8 @@ LauncherShell    := 0     ; WScript.Shell（解析 .lnk 用，惰性创建）
 LauncherIconBitmaps := Map()
 LauncherPal      := Map() ; 本次打开时的调色板快照
 LauncherEditBrush := 0    ; 输入框底色画刷（WM_CTLCOLOREDIT 返回它；关窗 DeleteObject）
-LauncherEditBk   := 0     ; 输入框背景色（COLORREF）
+LauncherEditPatternBmp := 0 ; 图案刷源位图（底片在输入框位置的裁片；关窗 DeleteObject）
+LauncherEditBk   := 0     ; 输入框背景色（COLORREF；无底片时作实心刷色）
 LauncherEditFg   := 0     ; 输入框文字色（COLORREF）
 LauncherBuilt    := false ; 控件是否已建好（窗口对象存在 ≠ 可以绘制）
 ; 右键菜单打开中：菜单弹出会让窗口失活，若不屏蔽，WM_ACTIVATE 会立刻把启动器关掉
@@ -259,7 +265,7 @@ LauncherOpen() {
     if !LauncherCanvasBitmap
         DebugLog("启动器: 创建画布位图失败（会退化为纯色窗口）")
 
-    ; 输入框：去掉 3D 边框与滚动条，底色由 WM_CTLCOLOREDIT 交给主题色
+    ; 输入框：去掉 3D 边框与滚动条，背景由 WM_CTLCOLOREDIT 换成与底片同纹的图案刷
     LauncherEdit := g.Add("Edit", "x" LauncherPx(LAUNCHER_EDIT_X) " y" LauncherPx(LAUNCHER_EDIT_Y)
         . " w" LauncherPx(LAUNCHER_EDIT_W) " h" LauncherPx(LAUNCHER_EDIT_H) " -E0x200 -VScroll", "")
     try {
@@ -280,11 +286,13 @@ LauncherOpen() {
     ;    症状就是「不管焦点在哪块屏，启动器永远出现在主屏正中」（实测 1920 主屏 →
     ;    x = (1920-950)/2 = 485，与锚点算出的 2405 无关）。
     g.Move(LauncherPx(x), LauncherPx(y), LauncherPx(LAUNCHER_W), LauncherPx(LAUNCHER_MIN_H))
+    ; 半透明底片要在 Show 之前截（窗口此刻还不可见，截到的才是「背后」）；失败则退回不透明底
+    LauncherBackdropBuild(x, y)
 
     ; ---- 首帧前置：Show 之前把窗口做成「成品」，用户看到的第一帧就是最终画面 ----
     ; 之前「打开时一条白色横框闪一下」有三个来源，都是「Show 之后才做」造成的：
     ;   ① 输入框是原生 Edit，默认白底。WM_CTLCOLOREDIT 原先在 Show 之后注册、画刷也在 Show 之后
-    ;      才建，于是 Show 触发的第一次绘制只能用系统白底 —— 深色主题下就是一条白色横条；
+    ;      才备好，于是 Show 触发的第一次绘制只能用系统白底 —— 深色主题下就是一条白色横条；
     ;   ② 画布若在 Show 之后才画，窗口会先以 BackColor 露一帧（浅色主题 = 纯白）再被位图盖住；
     ;   ③ 内容高度与圆角也在 Show 之后才应用，观感是「先出直角小框，再长高、变圆」。
     ; 隐藏窗口同样能 GDI+ 绘制、Gui.Move、SetWindowRgn、DwmSetWindowAttribute，所以全部前置。
@@ -396,6 +404,7 @@ LauncherIndexDeferredRefresh() {
 LauncherClose() {
     global LauncherGui, LauncherEdit, LauncherCanvas, LauncherCanvasBitmap, LauncherCanvasHbm
     global LauncherResults, LauncherSel, LauncherIdle, LauncherEditBrush, LauncherEditBk
+    global LauncherEditPatternBmp
     global LauncherEditFg, LauncherBuilt, LauncherView, LauncherSections, LauncherRows
     global LauncherSelRow, LauncherSelCol, LauncherHoverR, LauncherHoverC, LauncherWinH
     global LauncherStatusLeftText, LauncherStatusRightText, LauncherLastQuery, LauncherMaxH
@@ -417,10 +426,14 @@ LauncherClose() {
     OnMessage(WM_MOUSELEAVE, LauncherOnMouseLeave, 0)
     OnMessage(WM_ERASEBKGND, LauncherOnEraseBkgnd, 0)
     LauncherBuilt := false
-    ; 画刷是本会话创建的 GDI 对象，关窗必须释放（否则每次打开泄漏一个）
+    ; 画刷与图案刷位图是本会话创建的 GDI 对象，关窗必须释放（否则每次打开泄漏一个）
     if LauncherEditBrush {
         try DllCall("gdi32\DeleteObject", "ptr", LauncherEditBrush)
         LauncherEditBrush := 0
+    }
+    if LauncherEditPatternBmp {
+        try DllCall("gdi32\DeleteObject", "ptr", LauncherEditPatternBmp)
+        LauncherEditPatternBmp := 0
     }
     LauncherEditBk := 0
     LauncherEditFg := 0
@@ -435,6 +448,7 @@ LauncherClose() {
     LauncherEdit := 0
     LauncherCanvas := 0
     LauncherCanvasRelease()
+    LauncherBackdropRelease()
     LauncherPaintRelease()
     LauncherResults := []
     LauncherSections := []
@@ -609,18 +623,60 @@ LauncherApplyTheme() {
     LauncherPaintFrame()
 }
 
-; 输入框配色（底色画刷 + 文字色）。单独成函数是因为它必须能早于 Show 调用：
+; 输入框配色（背景画刷 + 文字色）。单独成函数是因为它必须能早于 Show 调用：
 ; Edit 是原生控件、默认白底，画刷不先备好，窗口第一次绘制就会看到一条白色横条。
+;
+; 背景为什么用「图案刷」而不是实心刷 / 透明刷：
+;   · 实心刷：搜索区会是一条约 566×22 的不透明色块，压在半透明底片上明显更实；
+;   · 空心刷（NULL_BRUSH）：Edit 不擦除背景，但 Win32 子控件的透明洞露出的是空白表面
+;     （实测整块黑），并不会露出下层 Picture 控件；
+;   · 图案刷（CreatePatternBrush）：把半透明底片在输入框位置的裁片做成刷子，
+;     Edit 的 566×22 客户区就被刷成与周围完全一致的 88% 底 —— 无缝、无黑块，
+;     同时保留原生 Edit（IME、光标、ClearType）不换实现。
+; 底片不存在（截屏失败）时退回实心主题色刷，行为与旧版一致。
 LauncherApplyEditColors() {
     global LauncherPal, LauncherEditBrush, LauncherEditBk, LauncherEditFg
+    global LauncherEditPatternBmp, LauncherBackdropBitmap, LauncherBackdropW, LauncherBackdropH
+    global LAUNCHER_EDIT_X, LAUNCHER_EDIT_Y, LAUNCHER_EDIT_W, LAUNCHER_EDIT_H
     pal := LauncherPal
-    ; 输入框文字 = 主文字、底色 = 卡片表面（与绘制层窗口底同色，看不出接缝）
     LauncherEditBk := LauncherColorRef(pal["surface"])
     LauncherEditFg := LauncherColorRef(pal["text"])
     if LauncherEditBrush {
         try DllCall("gdi32\DeleteObject", "ptr", LauncherEditBrush)
         LauncherEditBrush := 0
     }
+    if LauncherEditPatternBmp {
+        try DllCall("gdi32\DeleteObject", "ptr", LauncherEditPatternBmp)
+        LauncherEditPatternBmp := 0
+    }
+    ; 优先：底片在输入框位置的裁片 → 图案刷
+    if LauncherBackdropBitmap {
+        ex := LauncherPx(LAUNCHER_EDIT_X), ey := LauncherPx(LAUNCHER_EDIT_Y)
+        ew := LauncherPx(LAUNCHER_EDIT_W), eh := LauncherPx(LAUNCHER_EDIT_H)
+        if (ex >= 0 && ey >= 0 && ew > 0 && eh > 0
+            && ex + ew <= LauncherBackdropW && ey + eh <= LauncherBackdropH) {
+            crop := 0, hbm := 0
+            try {
+                crop := Gdip_CloneBitmapArea(LauncherBackdropBitmap, ex, ey, ew, eh, 0x26200A)
+                if crop
+                    hbm := Gdip_CreateHBITMAPFromBitmap(crop, 0)
+            } catch as err
+                DebugLog("启动器: 输入框背景裁片失败 - " err.Message)
+            if crop
+                try Gdip_DisposeImage(crop)
+            if hbm {
+                brush := 0
+                try brush := DllCall("gdi32\CreatePatternBrush", "ptr", hbm, "ptr")
+                if brush {
+                    LauncherEditPatternBmp := hbm
+                    LauncherEditBrush := brush
+                    return
+                }
+                try DllCall("gdi32\DeleteObject", "ptr", hbm)
+            }
+        }
+    }
+    ; 退路：实心主题色刷（截屏失败 / 离屏场景）
     try LauncherEditBrush := DllCall("gdi32\CreateSolidBrush", "uint", LauncherEditBk, "ptr")
 }
 
@@ -667,6 +723,82 @@ LauncherDwmRound(hwnd, pref) {
     } catch {
         return false
     }
+}
+
+; ------------------------------------------------------------------
+; 半透明底片（窗口底 88% 不透明度，见 Paint.ahk 的 LAUNCHER_BG_ALPHA）
+;   为什么不用分层窗口 / UpdateLayeredWindow 做真透明：
+;     · 顶层 WinSetTransparent 会把整个窗口（含原生输入框文字）一起变半透明，
+;       失去 ClearType 发虚（淡入结束后必须 Off 的同一原因）；
+;     · UpdateLayeredWindow 是逐像素真透明，但不渲染子控件，原生 Edit 会整个消失。
+;   启动器打开后拦在前台、失焦即关，背后画面在会话内基本静止 —— 所以开场（Show 之前）
+;   按「可用高度上限」截一次背后画面，把 88% 主题色叠上去存成底片；绘制时直接贴底片。
+;   显示后再长高/变矮只需从底片取上面一段，不能也不需要在显示后再截（会截到自己）。
+;   截取失败（锁屏 / 无桌面会话等）返回 false，绘制层自动退回不透明底色。
+; ------------------------------------------------------------------
+LauncherBackdropBuild(x, y) {
+    global LauncherBackdropBitmap, LauncherBackdropW, LauncherBackdropH
+    global LauncherPal, LauncherMaxH, LauncherWinH
+    global LAUNCHER_W, LAUNCHER_MIN_H, LAUNCHER_BG_ALPHA
+    LauncherBackdropRelease()
+    if (!IsObject(LauncherPal) || !LauncherPal.Count)
+        return false
+    pw := LauncherPx(LAUNCHER_W)
+    capLogical := (LauncherMaxH > 0) ? Max(LauncherMaxH, LAUNCHER_MIN_H) : Max(LauncherWinH, LAUNCHER_MIN_H)
+    capLogical := Min(capLogical, 4000)       ; 上限保险丝：异常大的上限不截整屏
+    ph := LauncherPx(capLogical)
+    if (pw < 1 || ph < 1)
+        return false
+    px := LauncherPx(x), py := LauncherPx(y)
+    snap := 0
+    try snap := Gdip_BitmapFromScreen(px "|" py "|" pw "|" ph, 0x40CC0020)
+    catch as err
+        DebugLog("启动器: 背景截屏失败 - " err.Message)
+    if (!snap || snap = -1 || snap = -2) {
+        if IsNumber(snap) && snap > 0
+            try Gdip_DisposeImage(snap)
+        return false
+    }
+    LauncherPaintEnsure()
+    bmp := 0, g := 0, ok := false
+    try {
+        bmp := Gdip_CreateBitmap(pw, ph, 0x26200A)
+        if bmp
+            g := Gdip_GraphicsFromImage(bmp)
+        if g {
+            Gdip_DrawImage(g, snap, 0, 0, pw, ph, 0, 0, pw, ph)
+            brush := Gdip_BrushCreateSolid(LauncherArgbA(LauncherPal["surface"], LAUNCHER_BG_ALPHA))
+            if brush {
+                Gdip_FillRectangle(g, brush, 0, 0, pw, ph)
+                Gdip_DeleteBrush(brush)
+                ok := true
+            }
+        }
+    } catch as err {
+        DebugLog("启动器: 背景预混失败 - " err.Message)
+    }
+    if g
+        try Gdip_DeleteGraphics(g)
+    try Gdip_DisposeImage(snap)
+    if !ok {
+        if bmp
+            try Gdip_DisposeImage(bmp)
+        return false
+    }
+    LauncherBackdropBitmap := bmp
+    LauncherBackdropW := pw
+    LauncherBackdropH := ph
+    return true
+}
+
+LauncherBackdropRelease() {
+    global LauncherBackdropBitmap, LauncherBackdropW, LauncherBackdropH
+    if LauncherBackdropBitmap {
+        try Gdip_DisposeImage(LauncherBackdropBitmap)
+        LauncherBackdropBitmap := 0
+    }
+    LauncherBackdropW := 0
+    LauncherBackdropH := 0
 }
 
 ; ------------------------------------------------------------------
@@ -779,6 +911,10 @@ LauncherOnCtlColor(wParam, lParam, msg, hwnd) {
     try {
         DllCall("gdi32\SetTextColor", "ptr", wParam, "uint", LauncherEditFg)
         DllCall("gdi32\SetBkColor", "ptr", wParam, "uint", LauncherEditBk)
+        ; TRANSPARENT(1)：字形底下不填实心主题色，让图案刷的底连续透出来
+        DllCall("gdi32\SetBkMode", "ptr", wParam, "int", 1)
+        ; 图案刷原点对齐客户区左上角，裁片与画布逐像素对齐
+        DllCall("gdi32\SetBrushOrgEx", "ptr", wParam, "int", 0, "int", 0, "ptr", 0)
     }
     return LauncherEditBrush
 }
