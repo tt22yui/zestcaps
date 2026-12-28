@@ -1551,9 +1551,9 @@ LauncherBuildView(text) {
         apps := LauncherRank(LauncherItems, LauncherNormalizeQuery(q), LAUNCHER_GRID_MAX, LauncherItemBoost)
         if apps.Length {
             ; C：应用与引擎**同一段**网格 —— 两个引擎磁贴并排垫在应用项之后
-            ;   为什么合并（2026-11 用户拍板）：单独成段时引擎要多占一个段头（26px）+ 段间（6px），
+            ;   为什么合并（2026-11 用户拍板）：单独成段时引擎要多占一个段头（当时 26px）+ 段间（6px），
             ;   1366×768@150% 那档可用高度只有 331，两段要 376 装不下 → 引擎被高度过滤掉，
-            ;   「换引擎入口」在界面上直接消失。并进同一段后 1 行只要 240，装得下。
+            ;   「换引擎入口」在界面上直接消失。并进同一段后 1 行只要 240（现段头已隐藏为 214），装得下。
             ;   顺序：应用在前、引擎垫底 —— 默认选中第一格仍是匹配最好的应用，回车不会变成搜索；
             ;   两个引擎（默认引擎在前，见 LauncherEnginesOrdered）永远成对出现、永远垫底。
             appItems := LauncherItemsFromApps(apps)
@@ -1615,7 +1615,7 @@ LauncherBuildView(text) {
 
     ; 高度预算：几何只有 LauncherFlow 一个口径 —— 放不下的行由它直接不生成（行过滤是主机制），
     ; 这里只把「实际留下的条数」回写到段与 items，让 countText / 结果条数 / flat 顺序三者一致
-    ; （否则段标题会写「12 项」而只显示 6 行，比不截断更误导）。
+    ; （段标题行已隐藏不绘制，但 countText 仍是段模型/单测的数据口径，保持一致）。
     geom := LauncherFlow(layout, secs, LauncherMaxH)
     if (LauncherMaxH > 0) {
         ; 被截断的尾部段：LauncherFlow 不会为它生成任何行，段整体丢弃（免得剩一个空标题）

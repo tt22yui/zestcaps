@@ -328,7 +328,7 @@ Check(LauncherSections[1]["countText"] = SecItemCount(1) " 项"
 Check(LauncherRows.Length = 1, "3 项应排成 1 行（每行 6 列），实际 " LauncherRows.Length " 行")
 Check(LauncherSelRow = 0 && LauncherSelCol = 0, "默认应选中第一行第一列")
 lgCHeight := LauncherWinH
-; 单段 1 行 = contentTop 66 + 段头 26 + 单元 104 + bottomPad 10 + statusH 34 = 240，被 minH 夹到 250
+; 单段 1 行 = contentTop 66 + 段头 0 + 单元 104 + bottomPad 10 + statusH 34 = 214，被 minH 夹到 250
 ; （引擎从 1 项变成并排 2 项后仍是 1 行，所以这条几何不动）
 Check(lgCHeight = LAUNCHER_MIN_H
     , "C 分支 1 行应落到最小高度 " LAUNCHER_MIN_H "（内容 240 < minH），实际 " lgCHeight)
@@ -610,13 +610,13 @@ PinMaxH()                                    ; 复原：固定上限
 
 ; 行过滤：放不下的行必须「根本不生成」（不是画在状态栏底下、更不许键盘选中）
 ;   首页现在是**单段多行**（只有「常用」）：注入 12 条各用过 ≥2 次的假应用 → 满额时正好排满 2 行
-;   （6 列 × 2）。几何：contentTop 66 + 段头 26 = bodyY 92 → 第 1 行底 196、第 2 行底 300，
-;   两行内容的窗口高 = 300 + bottomPad 10 + 状态栏 34 = 344。
-;   注入上限 340（< 344）→ 首页必须收起第 2 行（LauncherBlankBuild 的「两行放不下就重建一行」
-;   与 LauncherFlow 的行过滤任一条生效都得到同一结果），窗口高落到 240 再被 minH 夹成 250。
-;   ⚠️ 「bodyLimit 漏 bottomPad」这个变异**已无法由首页的几何咬住**（单段两行时 344 ≤ maxH
+;   （6 列 × 2）。几何（段标题行已隐藏，段头高 0）：contentTop 66 直接是 bodyY 66 →
+;   第 1 行底 170、第 2 行底 274，两行内容的窗口高 = 274 + bottomPad 10 + 状态栏 34 = 318。
+;   注入上限 300（< 318）→ 首页必须收起第 2 行（LauncherBlankBuild 的「两行放不下就重建一行」
+;   与 LauncherFlow 的行过滤任一条生效都得到同一结果），窗口高落到 214 再被 minH 夹成 250。
+;   ⚠️ 「bodyLimit 漏 bottomPad」这个变异**已无法由首页的几何咬住**（单段两行时 318 ≤ maxH
 ;   等价于第二行必然装得下，见 Layout.ahk 的 LauncherFlow 注释），那条钉子放在
-;   test_unit_launcher.ahk 的 test_高度上限行过滤（maxH=370 + 两段夹具）里，别在此处假装有。
+;   test_unit_launcher.ahk 的 test_高度上限行过滤（maxH=318 + 两段夹具）里，别在此处假装有。
 Step("行过滤断言")
 LauncherEdit.Value := ""
 lgSavedItemCount := LauncherItems.Length
@@ -634,11 +634,11 @@ Check(LauncherSections.Length = 1, "首页仍应是单段，实际 " LauncherSec
 Check(SecItemCount(1) = 12, "上限宽裕时 12 条都应在「常用」段里，实际 " SecItemCount(1))
 Check(LauncherSections[1]["rows"].Length = 2
     , "12 条应排满 2 行（每行 6 项），实际 " LauncherSections[1]["rows"].Length " 行")
-PinMaxH(340)                                 ; 收缩到装不下两行
-Check(LauncherWinH <= 340, "注入 340 后窗口高不应超过上限，实际 " LauncherWinH)
+PinMaxH(300)                                 ; 收缩到装不下两行
+Check(LauncherWinH <= 300, "注入 300 后窗口高不应超过上限，实际 " LauncherWinH)
 Check(LauncherWinH = LAUNCHER_MIN_H
-    , "收起第 2 行后内容高 240 < minH，窗口应停在最小高 " LAUNCHER_MIN_H "（实际 " LauncherWinH
-    . "；若为 340，说明第 2 行仍被排出来、只靠上界夹取兜住了）")
+    , "收起第 2 行后内容高 214 < minH，窗口应停在最小高 " LAUNCHER_MIN_H "（实际 " LauncherWinH
+    . "；若为 300，说明第 2 行仍被排出来、只靠上界夹取兜住了）")
 ; ① 不许留下「只有标题、没有行」的空段（整段放不下时应整段丢弃）
 lgEmptySec := 0
 for lgSec in LauncherSections

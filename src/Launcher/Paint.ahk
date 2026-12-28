@@ -398,6 +398,7 @@ LauncherPaint(g, scale, view, pal, layout) {
 
     ; ----- 各段 -----
     for sec in view["secs"] {
+        ; 段标题行：LAUNCHER_SEC_HEAD_H=0（已隐藏）时 headH 为 0，整块跳过；保留分支便于日后恢复
         if (sec["headH"] > 0) {
             LauncherDrawText(g, sec["title"], LauncherPaintFont("sec", scale), LauncherPaintFormat(0, 3)
                 , LauncherArgb(pal["text_dim"]), (padX + 4) * scale, sec["headY"] * scale

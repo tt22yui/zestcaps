@@ -466,40 +466,40 @@ class LauncherUnitTest {
 
     ; ---- 流速布局：行过滤（主机制）+ 上界夹取（保险丝）----
     ; 夹具用两段**通用**网格（与首页无关，首页现在是单段「常用」）：
-    ; 段标题只影响「有没有 26px 段头」，用假名即可，别借产品文案当夹具
+    ; 段标题行已隐藏（LAUNCHER_SEC_HEAD_H = 0），title 只作段数据保留、不再产生段头高度
     test_高度上限行过滤() {
         layout := LauncherLayout()
-        ; 两段各 1 行 = 66 + (26+104) + 6 + (26+104) + 10 + 34 = 376
+        ; 两段各 1 行 = 66 + 104 + 6 + 104 + 10 + 34 = 324（段头高 0）
         ; ⚠️ Flow 的段是 Map（不是对象字面量）：用 {..} 会让 sec["title"] 抛 "no property named __Item"
         secs := [Map("type", "grid", "count", 6, "kind", "app", "title", "段一", "empty", 0)
             , Map("type", "grid", "count", 6, "kind", "app", "title", "段二", "empty", 0)]
-        Yunit.Assert(LauncherFlow(layout, secs)["h"] = 376
-            , "两段各 1 行应算出 376，实际 " LauncherFlow(layout, secs)["h"])
-        Yunit.Assert(LauncherFlow(layout, secs, 0)["h"] = 376, "maxH=0 表示不限制，不应过滤")
-        ; 注入 353（≈800×480 屏的可用高度）：第二段的第一行底 332 + bottomPad 10 + statusH 34
-        ; = 376 > 353 → 该行放不下 → 整段丢弃（不留只有标题的空段），高度落到最小高度
-        tight := LauncherFlow(layout, secs, 353)
+        Yunit.Assert(LauncherFlow(layout, secs)["h"] = 324
+            , "两段各 1 行应算出 324，实际 " LauncherFlow(layout, secs)["h"])
+        Yunit.Assert(LauncherFlow(layout, secs, 0)["h"] = 324, "maxH=0 表示不限制，不应过滤")
+        ; 注入 300：第二段第一行底 280（第二段 y=176 + 104）+ bottomPad 10 + statusH 34 = 324 > 300
+        ; → 该行放不下 → 整段丢弃（不留空段），高度落到最小高度
+        tight := LauncherFlow(layout, secs, 300)
         Yunit.Assert(tight["secs"].Length = 1
             , "放不下的段应整段丢弃，实际剩 " tight["secs"].Length " 段")
         Yunit.Assert(tight["h"] = layout["minH"]
-            , "丢弃后内容只有 246（196 + 段间 6 + 留白 10 + 状态栏 34，被丢弃的段仍先加了 secGap），"
+            , "丢弃后内容只有 220（170 + 段间 6 + 留白 10 + 状态栏 34，被丢弃的段仍先加了 secGap），"
                 . "应被最小高度夹到 " layout["minH"] "，实际 " tight["h"])
 
         ; bodyLimit 必须含 bottomPad（这道钉子已无法由首页几何咬住：首页现在是单段，
-        ; 「两行 = 344」与「第二行底 300 ≤ bodyLimit」在 maxH ≥ 344 时等价）。
-        ; 370：正确实现 bodyLimit = 370−34−10 = 326 < 332（第二段那行底）→ 整段丢弃 → h = 246 → minH；
-        ;      漏掉 10px 留白的实现得 336 ≥ 332 → 保留 → h = 376 被夹到 370。终值差 120px。
-        ; ⚠️ 246 而不是 240：被丢弃的段**先**执行了 y += secGap 才被 break，那 6px 留在 total 里
+        ; 「两行 = 318」与「第二行底 274 ≤ bodyLimit」在 maxH ≥ 318 时等价）。
+        ; 318：正确实现 bodyLimit = 318−34−10 = 274 < 280（第二段那行底）→ 整段丢弃 → h = 220 → minH；
+        ;      漏掉 10px 留白的实现得 284 ≥ 280 → 保留 → h = 324 被夹到 318。终值差 68px。
+        ; ⚠️ 220 而不是 214：被丢弃的段**先**执行了 y += secGap 才被 break，那 6px 留在 total 里
         ;    （见 Layout.ahk 的 LauncherFlow 注释）。这是既有行为，靠 minH 兜住，无可视影响。
-        padCase := LauncherFlow(layout, secs, 370)
+        padCase := LauncherFlow(layout, secs, 318)
         Yunit.Assert(padCase["secs"].Length = 1
-            , "maxH=370 时第二段应整段丢弃（bodyLimit 必须含 bottomPad），实际剩 "
+            , "maxH=318 时第二段应整段丢弃（bodyLimit 必须含 bottomPad），实际剩 "
                 . padCase["secs"].Length " 段")
         Yunit.Assert(padCase["h"] = layout["minH"]
-            , "丢弃第二段后高 246 < minH，应夹到 " layout["minH"]
-                . "（若为 370，说明 bodyLimit 漏了 bottomPad），实际 " padCase["h"])
+            , "丢弃第二段后高 220 < minH，应夹到 " layout["minH"]
+                . "（若为 318，说明 bodyLimit 漏了 bottomPad），实际 " padCase["h"])
 
-        ; B 分支（只有两个引擎磁贴并排一行）：271。引擎磁贴占一格 104；
+        ; B 分支（只有两个引擎磁贴并排一行）：214。引擎磁贴占一格 104；
         ;   2 个引擎并排仍只占 1 行，几何与只有 1 个引擎时完全一致。
         bSecs := [Map("type", "grid", "title", "网页搜索", "kind", "web", "count", 2, "empty", 0)]
         bFit := LauncherFlow(layout, bSecs, 320)
@@ -508,7 +508,7 @@ class LauncherUnitTest {
         Yunit.Assert(bFit["secs"][1]["rows"].Length = 1
             , "两个引擎磁贴应排在同一行（只占 1 行），实际 " bFit["secs"][1]["rows"].Length " 行")
         Yunit.Assert(bFit["h"] = layout["minH"]
-            , "引擎一行内容高 240 < minH，窗口高应夹到 " layout["minH"] "，实际 " bFit["h"])
+            , "引擎一行内容高 214 < minH，窗口高应夹到 " layout["minH"] "，实际 " bFit["h"])
         ; 最后一行不许越过上限：行底 + 底部留白 + 状态栏都在 maxH 内
         lastRow := bFit["secs"][1]["rows"][1]
         Yunit.Assert(lastRow["y"] + lastRow["h"] + layout["bottomPad"] + layout["statusH"] <= 320
@@ -626,7 +626,7 @@ class LauncherUnitTest {
                 fakeItems.Push(MakeFakeItem("合并样例" Format("{:02d}", A_Index)))
             LauncherItems := fakeItems
 
-            ; ① 不限高：单段；总数按两行封顶 12 项（10 应用 + 2 引擎）；h = 344
+            ; ① 不限高：单段；总数按两行封顶 12 项（10 应用 + 2 引擎）；h = 318
             LauncherMaxH := 0
             LauncherLastQuery := ""
             LauncherBuildView("合并样例")
@@ -656,10 +656,10 @@ class LauncherUnitTest {
             Yunit.Assert(LauncherItemType(LauncherResults[11]) = "engine"
                 , "封顶后第 11 项就该是第一个引擎（12 格 = 10 应用 + 2 引擎），实际 ["
                     . LauncherItemType(LauncherResults[11]) "]")
-            Yunit.Assert(LauncherView["h"] = 344, "两行网格应算出 344，实际 " LauncherView["h"])
+            Yunit.Assert(LauncherView["h"] = 318, "两行网格应算出 318，实际 " LauncherView["h"])
 
-            ; ② 1366×768@150% 的 maxH=331：两行（344）装不下 → 收成一行；两个引擎都必须在
-            LauncherMaxH := 331
+            ; ② 矮屏 maxH=300：两行（318）装不下 → 收成一行；两个引擎都必须在
+            LauncherMaxH := 300
             LauncherBuildView("合并样例")
             secs := LauncherView["secs"]
             Yunit.Assert(secs.Length = 1, "收行后仍应是 1 段（不许整段消失），实际 " secs.Length " 段")
@@ -674,7 +674,7 @@ class LauncherUnitTest {
                 , "收行后默认引擎仍必须可见（宁可少两个应用），实际倒数第 2 项 ["
                     . LauncherItemType(LauncherResults[LauncherResults.Length - 1]) "]")
             Yunit.Assert(LauncherView["h"] = LAUNCHER_MIN_H
-                , "1 行内容 240 应被夹到最小高度 " LAUNCHER_MIN_H "，实际 " LauncherView["h"])
+                , "1 行内容 214 应被夹到最小高度 " LAUNCHER_MIN_H "，实际 " LauncherView["h"])
         } finally {
             LauncherItems := savedItems
             LauncherMaxH := savedMaxH
@@ -712,9 +712,9 @@ class LauncherUnitTest {
         Yunit.Assert(fit["y"] + tight["h"] <= 352
             , "窗口底边不得越过工作区底 352，实际 " (fit["y"] + tight["h"]))
         ; 上限充裕时下限照旧生效（别把 minH 一起废掉）
-        Yunit.Assert(LauncherFlow(layout, secs, 400)["h"] = 376
+        Yunit.Assert(LauncherFlow(layout, secs, 400)["h"] = 324
             , "上限充裕时不应夹取，实际 " LauncherFlow(layout, secs, 400)["h"])
-        Yunit.Assert(LauncherFlow(layout, secs, 0)["h"] = 376
+        Yunit.Assert(LauncherFlow(layout, secs, 0)["h"] = 324
             , "maxH=0（不限）时也不应夹取，实际 " LauncherFlow(layout, secs, 0)["h"])
         shortSecs := [Map("type", "list", "count", 1, "kind", "cmd", "title", "", "empty", 0)]
         Yunit.Assert(LauncherFlow(layout, shortSecs)["h"] = layout["minH"]

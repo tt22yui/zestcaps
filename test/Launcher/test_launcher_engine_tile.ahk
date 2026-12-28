@@ -9,7 +9,7 @@
 ;        同时钉「引擎不该支持用管理员打开」（LauncherCanRunAsAdmin=false）。
 ;     b) 引擎图标：内嵌官方 logo 必须能解出位图（LauncherEngineIconBitmap 非 0、尺寸正好），
 ;        未知 id 返回 0 且窗口重绘不崩 —— 图标不再读文件、不再联网。
-;     c) C 分支几何：1 行 = 250（被 minH 夹）、2 行 = 344；注入 LauncherMaxHOverride=331
+;     c) C 分支几何：1 行 = 250（被 minH 夹）、2 行 = 318；注入 LauncherMaxHOverride=300
 ;        （模拟 1366×768@150%）后**两个**引擎磁贴**都还在**（末两格 type=engine），
 ;        这正是合并的理由。
 ;     d) 回归面：首页「常用」不含引擎、B / A 分支段结构与 kind 不变。
@@ -160,7 +160,7 @@ EtPinMaxH()
 EtCheck(IsObject(LauncherGui) && WinExist("ahk_id " LauncherGui.Hwnd), "启动器窗口已打开")
 
 ; ==================================================================
-; c) C 分支几何：1 行 250 / 2 行 344，注入 331 后两个引擎都还在
+; c) C 分支几何：1 行 250 / 2 行 318，注入 300 后两个引擎都还在
 ; ==================================================================
 EtStep("C 分支几何")
 EtQuery("磁贴样例01")
@@ -172,7 +172,7 @@ EtCheck(EtSecItemCount(1) = 3, "1 个应用 + 2 个引擎应共 3 项，实际 "
 EtCheck(LauncherSections[1]["rows"].Length = 1
     , "3 项应排成 1 行，实际 " LauncherSections[1]["rows"].Length " 行")
 EtCheck(LauncherWinH = LAUNCHER_MIN_H
-    , "1 行内容 240 应被 minH 夹到 " LAUNCHER_MIN_H "，实际 " LauncherWinH)
+    , "1 行内容 214 应被 minH 夹到 " LAUNCHER_MIN_H "，实际 " LauncherWinH)
 ; 末两格是并排的两个引擎：末格 = 第二个引擎（Google），倒数第 2 格 = 默认引擎（Bing）
 EtCheck(LauncherItemType(LauncherResults[LauncherResults.Length]) = "engine"
     , "末格应是引擎磁贴（第二个引擎），实际 ["
@@ -184,25 +184,25 @@ EtCheck(LauncherItemType(LauncherResults[1]) != "engine"
     , "第 1 格不许是引擎（默认回车必须是打开应用），实际 ["
     . LauncherItemType(LauncherResults[1]) "]")
 
-; 8 个应用 + 2 个引擎 = 10 项 → 两行（6 + 4）；不限高时内容高 = 344
+; 8 个应用 + 2 个引擎 = 10 项 → 两行（6 + 4）；不限高时内容高 = 318
 EtQuery("磁贴样例")
 EtCheck(EtSecItemCount(1) = 10, "8 个应用 + 2 个引擎应共 10 项，实际 " EtSecItemCount(1))
 EtCheck(LauncherSections[1]["rows"].Length = 2
     , "10 项应排成 2 行，实际 " LauncherSections[1]["rows"].Length " 行")
-EtCheck(LauncherWinH = 344, "两行网格高度应为 344，实际 " LauncherWinH)
+EtCheck(LauncherWinH = 318, "两行网格高度应为 318，实际 " LauncherWinH)
 
-; 1366×768@150%：可用高度只有 331 < 344 → 必须收成 1 行，但**两个引擎都不许被牺牲**
-EtStep("注入 331 高度的 C 分支")
-LauncherMaxHOverride := 331
+; 矮屏：可用高度只有 300 < 318 → 必须收成 1 行，但**两个引擎都不许被牺牲**
+EtStep("注入 300 高度的 C 分支")
+LauncherMaxHOverride := 300
 etPlX := 0
 etPlY := 0
 LauncherPlace(&etPlX, &etPlY)
-EtCheck(LauncherMaxH = 331, "高度上限开关应生效（期望 331），实际 " LauncherMaxH)
+EtCheck(LauncherMaxH = 300, "高度上限开关应生效（期望 300），实际 " LauncherMaxH)
 LauncherRefresh()
 Sleep 150
 EtCheck(LauncherSections.Length = 1, "收行后仍应是 1 段（整段不许消失），实际 " LauncherSections.Length)
 EtCheck(LauncherSections[1]["rows"].Length = 1
-    , "331 下 2 行装不下 → 应收成 1 行，实际 " LauncherSections[1]["rows"].Length " 行")
+    , "300 下 2 行装不下 → 应收成 1 行，实际 " LauncherSections[1]["rows"].Length " 行")
 EtCheck(LauncherResults.Length = 6
     , "收成 1 行应是 4 应用 + 2 引擎共 6 项，实际 " LauncherResults.Length)
 EtCheck(LauncherItemType(LauncherResults[LauncherResults.Length]) = "engine"
