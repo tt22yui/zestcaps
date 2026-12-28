@@ -1,10 +1,12 @@
-; 验证钉屏边框可见性与最小化同步：
+; 验证钉屏边框可见性、最小化同步与多钉屏 Z 序：
 ;   - PinCreateAsync 新建/接管的 4 条边框必须真实可见（回归：Gui.Move 不会显示隐藏窗口，
 ;     此前「新建边框后只 Move」的路径导致钉屏后看不到边框）
 ;   - 钉屏窗口最小化 → 边框隐藏（回归：边框是独立顶层窗口，此前最小化后残留在桌面上）
 ;   - 还原 → 边框重新显现且位置不变
+;   - 多钉屏重叠：每张的 4 条边框都在自己窗口之上；新钉屏整组压在旧钉屏之上；
+;     点击/抬升旧钉屏后整组（窗口+边框+徽章）回到最前（回归：重叠时边框缺失/错乱）
 ;   - 关闭 → 边框随会话销毁
-; 带看门狗（8 秒强制关闭全部钉屏并非零退出），结果写入 %TEMP%\_tmp_pin_borders.txt（用完即删）
+; 带看门狗（12 秒强制关闭全部钉屏并非零退出），结果写入 %TEMP%\_tmp_pin_borders.txt（用完即删）
 #Requires AutoHotkey v2.0
 #SingleInstance Force
 #ErrorStdOut
@@ -22,8 +24,8 @@ if FileExist(resultFile)
 
 Gdip_Startup()
 
-; 看门狗：8 秒强制关闭全部钉屏并退出（非零退出，超时视为失败）
-SetTimer(Watchdog, -8000)
+; 看门狗：12 秒强制关闭全部钉屏并退出（非零退出，超时视为失败）
+SetTimer(Watchdog, -12000)
 Watchdog() {
     PinCloseAll()
     try FileAppend "TIMEOUT 看门狗触发`n", A_Temp "\_tmp_pin_borders.txt"
@@ -42,6 +44,20 @@ Check(cond, label) {
     }
 }
 Vis(hwnd) => DllCall("IsWindowVisible", "Ptr", hwnd) ? 1 : 0
+
+; 顶层窗口 Z 序表：hwnd → 序号（0=最顶层；越小越靠前）
+TopZMap() {
+    m := Map()
+    h := DllCall("GetTopWindow", "Ptr", 0, "Ptr")
+    i := 0
+    while h {
+        m[h] := i
+        i++
+        h := DllCall("GetWindow", "Ptr", h, "UInt", 2, "Ptr")   ; GW_HWNDNEXT
+    }
+    return m
+}
+ZAbove(zm, a, b) => zm.Get(a, 999999) < zm.Get(b, 999999)
 
 ; 从边框窗口缓存位置推导钉屏主窗口位置/尺寸（分层窗口不做 WinGetPos，理由见 test_pin_resize.ahk 注释）
 MainGeom(s, &x, &y, &w, &h) {
@@ -123,13 +139,65 @@ if s {
     Check(wx2 = wx1 && wy2 = wy1 && ww2 = ww1 && wh2 = wh1, "自愈收尾不应改变窗口位置尺寸")
 }
 
+; ---- 多钉屏重叠 Z 序：边框永远跟着自己的窗口，新钉屏整组压在旧钉屏之上 ----
+hwnd2 := 0, s2 := 0
+if s {
+    pBmp2 := Gdip_CreateBitmap(200, 140)
+    G2 := Gdip_GraphicsFromImage(pBmp2)
+    pBrush2 := Gdip_BrushCreateSolid("0xFF33AA66")
+    Gdip_FillRectangle(G2, pBrush2, 0, 0, 200, 140)
+    Gdip_DeleteBrush(pBrush2)
+    Gdip_DeleteGraphics(G2)
+    ; 与第一张部分重叠（第一张在 wx1,wy1，240×160；第二张放在其右下方）
+    hwnd2 := PinCreateAsync(pBmp2, wx1 + 60, wy1 + 40, "topleft")
+    s2 := PinSessions.Get(hwnd2, 0)
+    Sleep 300
+    zm := TopZMap()
+    b1AbovePin1 := true, b2AbovePin2 := true, pin2AboveB1 := true, pin2AbovePin1 := false
+    for b in s.borders
+        b1AbovePin1 := b1AbovePin1 && ZAbove(zm, b.Hwnd, hwnd)
+    if s2 {
+        for b in s2.borders
+            b2AbovePin2 := b2AbovePin2 && ZAbove(zm, b.Hwnd, hwnd2)
+        for b in s.borders
+            pin2AboveB1 := pin2AboveB1 && ZAbove(zm, hwnd2, b.Hwnd)
+        pin2AbovePin1 := ZAbove(zm, hwnd2, hwnd)
+    }
+    Check(b1AbovePin1, "第一张钉屏的 4 条边框都在其窗口之上")
+    Check(IsObject(s2) && b2AbovePin2, "第二张钉屏的 4 条边框都在其窗口之上")
+    Check(IsObject(s2) && pin2AboveB1, "新钉屏窗口压在第一张钉屏的边框之上（旧框不会横穿新图）")
+    Check(IsObject(s2) && pin2AbovePin1, "新钉屏整组压在旧钉屏之上")
+    if IsObject(s2) {
+        ; 抬升旧钉屏 → 旧钉屏整组（窗口→边框→徽章）回到最前，反压新钉屏
+        PinRaiseSession(s)
+        Sleep 100
+        zm := TopZMap()
+        oldB1AbovePin1 := true, oldB1AbovePin2 := true, oldPin1AboveB1 := false
+        for b in s.borders {
+            oldB1AbovePin1 := oldB1AbovePin1 && ZAbove(zm, b.Hwnd, hwnd)
+            oldB1AbovePin2 := oldB1AbovePin2 && ZAbove(zm, b.Hwnd, hwnd2)
+        }
+        oldPin1AboveB1 := ZAbove(zm, hwnd, hwnd2)
+        Check(oldB1AbovePin1, "抬升后旧钉屏的边框仍在自身窗口之上")
+        Check(oldPin1AboveB1, "抬升旧钉屏后整组压在新钉屏之上（Z 序随点击切换）")
+        Check(oldB1AbovePin2, "抬升旧钉屏后其边框也压在新钉屏之上（不留半截旧框）")
+        if s.badge && IsObject(s.badge)
+            Check(ZAbove(zm, s.badge.hwnd, hwnd), "抬升后图钉徽章仍在旧钉屏窗口之上")
+    }
+}
+
 ; ---- 关闭：边框随会话销毁 ----
 firstHwnd := s ? s.borders[1].Hwnd : 0
+secondHwnd := hwnd2
 WinClose("ahk_id " hwnd)
-Sleep 300
-Check(!PinSessions.Has(hwnd), "关闭后会话注销")
+if hwnd2
+    WinClose("ahk_id " hwnd2)
+Sleep 400
+Check(!PinSessions.Has(hwnd) && (!hwnd2 || !PinSessions.Has(hwnd2)), "关闭后两张钉屏会话均注销")
 if firstHwnd
     Check(!WinExist("ahk_id " firstHwnd), "关闭后边框窗口已销毁")
+if secondHwnd
+    Check(!WinExist("ahk_id " secondHwnd), "关闭后第二张钉屏窗口已销毁")
 
 FileAppend "DONE failCount=" failCount "`n", resultFile
 ; 回显结果到 stdout（重定向/CI 可见）并清理一次性结果文件

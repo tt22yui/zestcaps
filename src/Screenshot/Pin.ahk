@@ -51,6 +51,7 @@ PinSizeChanged(wParam, lParam, msg, hwnd) {
     }
     ; 还原/最大化：按缓存坐标重新显现（最小化不改窗口位置，无需再查询分层窗口位置）
     BorderStripsShow(s.borders)
+    PinRaiseSession(s)   ; 边框 Show 可能改变置顶组顺序，按「窗口→边框→徽章」重新排好
 }
 
 ; ------------------------------------------------------------------
@@ -133,7 +134,28 @@ PinRegister(hwnd, gui, borders, winW, winH, srcBmp, work, imgW, imgH, handle, hi
     if !hit
         hit := PinHitSize(handle, winW, winH)
     PinSessions[hwnd] := { hwnd: hwnd, gui: gui, borders: borders, winW: winW, winH: winH, drag: 0, resize: 0, src: srcBmp, work: work, imgW: imgW, imgH: imgH, scale: winW / imgW, handle: handle, hit: hit, badge: 0 }
+    ; 边框属主改为钉屏窗口（就地钉屏时从编辑器接管过来也要改）：边框始终压在钉屏之上，Z 序随宿主
+    BorderStripsSetOwner(borders, hwnd)
     EscRegister()
+}
+
+; 把某张钉屏的「窗口 → 4 条边框 → 图钉徽章」整体抬到置顶组最前（保持组内自下而上的顺序）
+; 为什么要整体抬：图像、边框、徽章是三组独立顶层窗口，点击/新建/还原后若不按序重排，
+;   会出现新钉屏的边框被旧钉屏图片盖住、或旧钉屏边框横穿新钉屏画面的 Z 序错乱。
+; 统一用 SetWindowPos(HWND_TOPMOST=-1, SWP_NOSIZE|NOMOVE|NOACTIVATE=0x13) 不抢焦点。
+PinRaiseSession(s) {
+    if !IsObject(s)
+        return
+    if DllCall("IsWindow", "Ptr", s.hwnd)
+        DllCall("SetWindowPos", "Ptr", s.hwnd, "Ptr", -1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
+    if IsObject(s.borders) {
+        for b in s.borders {
+            if DllCall("IsWindow", "Ptr", b.Hwnd)
+                DllCall("SetWindowPos", "Ptr", b.Hwnd, "Ptr", -1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
+        }
+    }
+    if s.HasOwnProp("badge") && IsObject(s.badge) && DllCall("IsWindow", "Ptr", s.badge.hwnd)
+        DllCall("SetWindowPos", "Ptr", s.badge.hwnd, "Ptr", -1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)
 }
 PinRemove(hwnd) {
     global PinSessions, PIN_CURSOR_ARROW
@@ -489,6 +511,8 @@ PinAttachBadge(s, x, y) {
         badge.startFn := () => PinBadgeIntroStart(badge)
         SetTimer badge.startFn, -PIN_TRANSITION_BADGE_DELAY
     }
+    ; 新钉屏（或就地钉住的编辑窗）整体抬到最前：窗口 → 边框 → 徽章 依次置顶
+    PinRaiseSession(s)
 }
 
 ; 入场动画起播（延迟到期后由定时器触发）
@@ -635,6 +659,7 @@ PinLButtonDown(wParam, lParam, msg, hwnd) {
     s := PinSessions.Get(hwnd, 0)
     if !s
         return
+    PinRaiseSession(s)   ; 点击哪张钉屏就把「窗口+边框+徽章」整组抬到最前（多钉屏重叠时框不乱）
     SetWinDelay(-1)  ; 消除 WinGetPos 自带的 100ms 延迟（仅当前线程）
     mx := lParam << 48 >> 48   ; 客户区坐标 x（与编辑窗取法一致）
     my := lParam << 32 >> 48   ; 客户区坐标 y

@@ -149,6 +149,8 @@ ShowEditor(pBitmap, region := 0, leftoverCleanup := 0, initialTool := "", initia
         EditorGui.MarginX := 0
         EditorGui.MarginY := 0
         EditorHwnd := EditorGui.Hwnd
+        ; 边框属主编缉窗：边框始终压住编辑窗并随其 Z 序；就地钉住时 PinRegister 会改属主为钉屏窗口
+        BorderStripsSetOwner(EditorBorders, EditorHwnd)
 
         ; 鼠标事件：左键按下/移动/松开（绘制），右键（取消进行中标注）
         OnMessage(0x201, EditorLButtonDown)

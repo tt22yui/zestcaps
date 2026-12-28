@@ -336,6 +336,25 @@ BorderStripsMove(borders, x, y, w, h, thick := 0) {
     }
 }
 
+; 把 4 条边框的属主设为宿主窗口（钉屏 / 编辑窗）
+; 作用：边框窗口与宿主形成 owner 关系后，始终压在宿主之上、随宿主最小化隐藏、随宿主销毁，
+; 多张钉屏重叠时各自边框跟随各自窗口的 Z 序，不会出现「后一张图的边框被前一张图盖住」的错乱。
+; 改属主后按文档要求发一次 SWP_FRAMECHANGED 刷新窗口缓存（不改位置/尺寸/Z 序/不激活）
+BorderStripsSetOwner(borders, ownerHwnd) {
+    if !IsObject(borders) || !ownerHwnd
+        return
+    for b in borders {
+        try {
+            if (A_PtrSize = 8)
+                DllCall("SetWindowLongPtrW", "Ptr", b.Hwnd, "Int", -8, "Ptr", ownerHwnd)
+            else
+                DllCall("SetWindowLongW", "Ptr", b.Hwnd, "Int", -8, "Int", ownerHwnd)
+            ; SWP_NOSIZE(1)|NOMOVE(2)|NOZORDER(4)|NOACTIVATE(0x10)|FRAMECHANGED(0x20)
+            DllCall("SetWindowPos", "Ptr", b.Hwnd, "Ptr", 0, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x37)
+        }
+    }
+}
+
 ; 显示 4 条边框（保持当前位置；已显示的跳过）
 ; 用于宿主窗口还原/恢复显示时复原边框——最小化不改窗口位置，沿用缓存坐标即可，
 ; 不必对分层窗口查询位置（WinGetPos 对刚 UpdateLayeredWindow 过的分层窗口有卡死风险，见测试脚本注释）
