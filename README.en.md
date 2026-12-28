@@ -54,7 +54,7 @@ The CapsLock-based input method switching on macOS has always been a great exper
 - **Freeze frame**: the whole desktop (all monitors) is frozen the moment F1 is pressed; selection happens on the frozen image and the live view resumes immediately after confirming (built in and on by default)
 - Double-click the selection to copy it to the clipboard and close, or annotate/save/pin/copy via the toolbar; `Esc` or right-click to cancel, auto-cancel on timeout
 - After confirming, an **annotation editor** opens automatically: six tools — rectangle / arrow / ellipse / text / mosaic / pen — plus undo and clear, and copy/save/pin
-- One-key **pin** (always-on-top, draggable, right-click to close), copy, or save as PNG
+- One-key **pin** (always-on-top, draggable, resizable from all four corners, top-right pin badge, no taskbar entry, right-click to close) with a soft fade/pop transition from editing, or copy/save as PNG
 - Toggleable in the settings window (off by default)
 
 ### 5. Text Recognition (OCR)

@@ -27,9 +27,9 @@ EditorEscClose(*) {
 
 ; ------------------------------------------------------------------
 ; 关闭编辑窗的悬浮工具栏与相关回调，保留编辑窗本身（蒙版/边框由 EditorOverlayCleanup 处理）
-; 幂等，可安全重复调用
+; 幂等，可安全重复调用；fadeMs>0 时工具栏渐隐后再销毁（编辑 → 钉住过渡用），调用立即返回
 ; ------------------------------------------------------------------
-EditorCloseOverlays() {
+EditorCloseOverlays(fadeMs := 0) {
     global EditorToolbar, EditorColorToolbar
     global EditorToolButtons, EditorColorSwatches, EditorSwatchFrames
     global ToolbarHoverActive, ToolbarHoverAux
@@ -39,25 +39,24 @@ EditorCloseOverlays() {
     ; 悬停提示条是全局单例窗，与工具栏生命周期无关：点按钮的那一刻鼠标正悬停在按钮上，
     ; 提示条可见；不先收掉就会在工具栏消失后残留一拍（同样的残留问题见 Select.ahk _DestroyOverlays）
     ToolbarTipHide()
+    tbList := []
     if EditorToolbar {
         ; 工具栏销毁后悬停分发不再转发到其状态实例（防止 ToolbarHoverActive 悬空引用）
         if IsObject(EditorToolbar.HoverState) && ToolbarHoverActive = EditorToolbar.HoverState
             ToolbarHoverActive := 0
         try EditorToolbar.HoverState.ClearTransient()  ; 先取消渐变/清理暂存，避免 Map 残存控件引用
-        try EditorToolbar.Destroy()
-        catch
-            WinClose("ahk_id " EditorToolbar.Hwnd)  ; Destroy 失败时强制关闭窗口
+        tbList.Push(EditorToolbar)
         EditorToolbar := 0
     }
     if EditorColorToolbar {
         if IsObject(EditorColorToolbar.HoverState) && ToolbarHoverAux = EditorColorToolbar.HoverState
             ToolbarHoverAux := 0
         try EditorColorToolbar.HoverState.ClearTransient()
-        try EditorColorToolbar.Destroy()
-        catch
-            WinClose("ahk_id " EditorColorToolbar.Hwnd)
+        tbList.Push(EditorColorToolbar)
         EditorColorToolbar := 0
     }
+    for tb in tbList
+        ToolbarFadeOutDestroy(tb, fadeMs)
     EditorToolButtons := Map()
     EditorColorSwatches := []
     EditorSwatchFrames := []
@@ -140,6 +139,7 @@ EditorPinInPlace() {
     global EditorAnnotations, EditorPending, EditorMaskOv, EditorBorders
     global EditorWinW, EditorWinH, EditorImgW, EditorImgH
     global EditorCircleCursor, EditorResult
+    global PIN_TRANSITION_MASK_MS, PIN_TRANSITION_TOOLBAR_MS
 
     ; 防御：文本输入会话若仍活跃（正常点击工具栏会先触发 KILLFOCUS 提交），
     ; 必须先提交再合成钉屏图，否则这段文字不进画面、Edit 覆盖窗可能残留在钉屏上
@@ -171,27 +171,34 @@ EditorPinInPlace() {
     EditorPending := 0
     EditorBorders := []
 
-    ; 关闭工具栏，销毁蒙版（绘制消息钩子已在主循环 finally 中移除），编辑窗画面 + 边框保留
+    ; 记录编辑窗屏幕位置：钉屏图钉徽章要贴在右上角（编辑窗与钉屏同坐标，原地不动）
+    ex := 0, ey := 0
+    try WinGetPos &ex, &ey, , , "ahk_id " localHwnd
+    maskOv := EditorMaskOv
+    EditorMaskOv := 0
+
+    ; 过渡：工具栏渐隐、蒙版淡出（异步销毁，立即返回），图钉徽章随后弹入；画面本体原地保留
     try {
-        EditorCloseOverlays()
-        MaskOverlayDestroy(EditorMaskOv)
-        EditorMaskOv := 0
+        EditorCloseOverlays(PIN_TRANSITION_TOOLBAR_MS)
+        MaskOverlayFadeOutDestroy(maskOv, PIN_TRANSITION_MASK_MS)
 
         ; 原图已并入缩放源（resSource 含全部内容），就地释放，不再随会话保留
         Gdip_DisposeImage(baseBmp)
 
-        ; 在画面右下角叠加缩放手柄并刷新分层窗口（画面本身原地保留，无感切换）
+        ; 就地钉屏后不再占据任务栏 / Alt+Tab（编辑窗此前是普通窗口，这里摘掉任务栏入口）
+        PinStripTaskbar(localHwnd)
+        ; 刷新分层窗口（画面内容不变，不再叠加右下角斜线）
         handle := PinHandleSize(localHwnd)
-        PinDrawGripOnto(workBmp, handle)
         _PinUpdateLayer(localHwnd, workBmp)
 
         ; 注册为钉屏会话（消息钩子常驻按 hwnd 分发，Esc 需求 +1），边框随会话移交
         PinRegister(localHwnd, localGui, borders, winW, winH, resSource, workBmp, imgW, imgH, handle)
+        ; 右上角图钉徽章（方案 A）+ 入场过渡
+        PinAttachBadge(PinSessions.Get(localHwnd, 0), ex, ey)
     } catch as e {
         ; 交接中断：释放尚未被钉屏会话接管的本地位图/边框，避免编辑窗与资源泄漏（全局已清 0）
         EditorCloseOverlays()
-        try MaskOverlayDestroy(EditorMaskOv)
-        EditorMaskOv := 0
+        try MaskOverlayDestroy(maskOv)
         BorderStripsDestroy(borders)
         try Gdip_DisposeImage(baseBmp)
         try Gdip_DisposeImage(bgBmp)

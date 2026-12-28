@@ -37,6 +37,9 @@ MoveWindowFast(hwnd, x, y, w, h) {
 ; ------------------------------------------------------------------
 ; 分层窗口刷新：把 GDI+ 位图呈现到分层窗口（钉屏 / 编辑窗共用，P1-4 去重）
 ; 尺寸取位图自然尺寸；alpha 默认 255（不透明，由层内像素 alpha 决定圆角/透明）
+; ⚠️ 仅适用于全不透明位图（钉屏图片 / 编辑窗画面）：走 Gdip_CreateHBITMAPFromBitmap，
+;    该函数会把 alpha=0 的区域用默认白色 background 填成不透明方块并丢弃 alpha。
+;    含透明/半透明像素的位图必须用 LayeredWindowFromBitmapAlpha（PARGB + DIB section）。
 ; 返回 true=已更新；false=GDI 句柄创建失败（调用方保持上一帧内容，不崩不闪）
 ; ------------------------------------------------------------------
 LayeredWindowFromBitmap(hwnd, pBmp, alpha := 255) {
@@ -61,6 +64,69 @@ LayeredWindowFromBitmap(hwnd, pBmp, alpha := 255) {
 }
 
 ; ------------------------------------------------------------------
+; 分层窗口刷新（保留逐像素 alpha）：用于圆徽等带透明/半透明像素的位图
+; 为什么不能走 LayeredWindowFromBitmap：Gdip_CreateHBITMAPFromBitmap 会用 background 参数
+;   （默认 0xffffffff 白）把 alpha=0 区域填成不透明实色并丢掉 alpha → 透明圆徽变成白底方块
+;   （同款坑见 ScrollUI.ahk 的 ScrollStripPresent）。
+; 做法：GDI+ 把位图转成 PARGB（顺带正确 premultiply）→ 逐行拷进自建 32bpp DIB section
+;   → UpdateLayeredWindow（ULW 要的正是 premultiplied alpha，逐像素透明得以保留）。
+; alpha：整层统一不透明度（0-255，入场淡入用）；逐像素透明由位图自身 alpha 决定。
+; 返回 true=已呈现；false=资源创建失败（调用方保持上一帧，不崩不闪）
+; ------------------------------------------------------------------
+LayeredWindowFromBitmapAlpha(hwnd, pBmp, alpha := 255) {
+    Gdip_GetImageDimensions(pBmp, &w, &h)
+    if (w < 1 || h < 1)
+        return false
+    ; 0xE200B = PixelFormat32bppPArgb
+    pPar := Gdip_CreateBitmap(w, h, 0xE200B)
+    if !pPar
+        return false
+    G := Gdip_GraphicsFromImage(pPar)
+    Gdip_SetInterpolationMode(G, 7)
+    Gdip_DrawImage(G, pBmp, 0, 0, w, h, 0, 0, w, h)   ; 1:1，只为让 GDI+ 完成 ARGB→PARGB
+    Gdip_DeleteGraphics(G)
+
+    hdc := CreateCompatibleDC()
+    bi := Buffer(40, 0)
+    NumPut("uint", 40, bi, 0)      ; biSize
+    NumPut("int", w, bi, 4)        ; biWidth
+    NumPut("int", -h, bi, 8)       ; biHeight 取负 = 自上而下（与 GDI+ scan0 行序一致）
+    NumPut("ushort", 1, bi, 12)    ; biPlanes
+    NumPut("ushort", 32, bi, 14)   ; biBitCount
+    NumPut("uint", 0, bi, 16)      ; biCompression = BI_RGB
+    pBits := 0
+    hbm := DllCall("CreateDIBSection", "Ptr", hdc, "Ptr", bi, "UInt", 0
+        , "Ptr*", &pBits, "Ptr", 0, "UInt", 0, "Ptr")
+    if (!hdc || !hbm || !pBits) {
+        if hbm
+            DllCall("DeleteObject", "Ptr", hbm)
+        if hdc
+            DeleteDC(hdc)
+        Gdip_DisposeImage(pPar)
+        return false
+    }
+    obm := SelectObject(hdc, hbm)
+    rowBytes := w * 4
+    stride := 0, scan0 := 0, bd := 0
+    if !Gdip_LockBits(pPar, 0, 0, w, h, &stride, &scan0, &bd, 1, 0xE200B) {
+        i := 0
+        while (i < h) {
+            DllCall("RtlMoveMemory", "Ptr", pBits + i * rowBytes
+                , "Ptr", scan0 + i * stride, "UPtr", rowBytes)
+            i++
+        }
+        Gdip_UnlockBits(pPar, &bd)
+    }
+    UpdateLayeredWindow(hwnd, hdc, , , w, h, alpha)
+
+    SelectObject(hdc, obm)
+    DllCall("DeleteObject", "Ptr", hbm)
+    DeleteDC(hdc)
+    Gdip_DisposeImage(pPar)
+    return true
+}
+
+; ------------------------------------------------------------------
 ; 蒙版：全屏单窗口挖洞
 ; 灰色半透明盖住全屏，矩形处挖洞露出下层（选区 / 编辑窗内容），并拦截非矩形区点击
 ; 单窗口挖洞仅需 SetWindowRgn 换 region（实测 0.63ms/次），远快于 4 块窗口的
@@ -79,7 +145,7 @@ MaskOverlayCreate() {
     g := Gui("-Caption +ToolWindow +AlwaysOnTop -DPIScale +E0x08000000")
     g.BackColor := MASK_COLOR
     WinSetTransparent MASK_TRANSPARENCY, g
-    return { gui: g, hwnd: g.Hwnd, shown: false, faded: false, last: {x: -1, y: -1, w: -1, h: -1}, mx: mx, my: my, mw: mw, mh: mh }
+    return { gui: g, hwnd: g.Hwnd, shown: false, faded: false, fadeOut: false, last: {x: -1, y: -1, w: -1, h: -1}, mx: mx, my: my, mw: mw, mh: mh }
 }
 
 ; 蒙版淡入：把蒙版由全透明渐变到 MASK_TRANSPARENCY（约 MASK_FADE_MS），给截图启动一个明确过渡
@@ -97,6 +163,7 @@ MaskOverlayFadeIn(ov) {
     try WinSetTransparent 0, ov.gui
     fade := { start: A_TickCount }
     fade.tick := () => _MaskFadeTick(ov, fade)
+    ov.fadeInTimer := fade.tick
     ; 15ms 而不是 16ms：SetTimer 的真实节拍 ≈15.6ms，写 16 会跨到下一拍变成 ≈23.4ms
     ;（渐进本身就是按 elapsed 算的，时长不受影响，但帧数会少一半、观感发顿）。见 lessons-learned。
     SetTimer fade.tick, 15
@@ -105,6 +172,11 @@ MaskOverlayFadeIn(ov) {
 ; 淡入步进：按已用时间线性推进透明度，到达时长即定为目标值并停表（窗口已销毁时静默停止）
 _MaskFadeTick(ov, fade) {
     global MASK_TRANSPARENCY, MASK_FADE_MS
+    ; 淡入途中被淡出接管：立刻停掉自己的表，避免两套定时器抢透明度
+    if ov.fadeOut {
+        SetTimer fade.tick, 0
+        return
+    }
     elapsed := A_TickCount - fade.start
     if (elapsed >= MASK_FADE_MS) {
         SetTimer fade.tick, 0
@@ -112,6 +184,44 @@ _MaskFadeTick(ov, fade) {
         return
     }
     a := Max(1, Round(MASK_TRANSPARENCY * elapsed / MASK_FADE_MS))
+    try WinSetTransparent a, ov.gui
+}
+
+; 蒙版淡出后销毁（编辑/选区 → 钉住过渡用）：由当前透明度渐隐到 0 再销毁窗口，不阻塞调用方
+; durationMs<=0 时等价于立即销毁；幂等，可安全重复调用
+MaskOverlayFadeOutDestroy(ov, durationMs := 0) {
+    global MASK_TRANSPARENCY
+    if !ov || !IsObject(ov) || !IsObject(ov.gui)
+        return
+    if ov.fadeOut
+        return
+    ov.fadeOut := true
+    if ov.HasOwnProp("fadeInTimer") && ov.fadeInTimer
+        try SetTimer ov.fadeInTimer, 0
+    if (durationMs <= 0) {
+        MaskOverlayDestroy(ov)
+        return
+    }
+    fade := { start: A_TickCount, ms: durationMs }
+    fade.tick := () => _MaskFadeOutTick(ov, fade)
+    ov.fadeOutTimer := fade.tick
+    SetTimer fade.tick, 15
+}
+
+; 淡出步进：透明度线性收到 0 后销毁窗口；窗口已提前销毁则静默停表
+_MaskFadeOutTick(ov, fade) {
+    global MASK_TRANSPARENCY
+    if !DllCall("IsWindow", "Ptr", ov.hwnd) {
+        SetTimer fade.tick, 0
+        return
+    }
+    p := (A_TickCount - fade.start) / fade.ms
+    if (p >= 1) {
+        SetTimer fade.tick, 0
+        MaskOverlayDestroy(ov)
+        return
+    }
+    a := Max(0, Round(MASK_TRANSPARENCY * (1 - p)))
     try WinSetTransparent a, ov.gui
 }
 

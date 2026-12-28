@@ -160,8 +160,12 @@ A_Clipboard := savedClip              ; 还原用户剪贴板
 Rec2 := {}
 Drive2() {
     global Rec2
-    global EditorHwnd, EditorCircleCursor, EditorTool
+    global EditorHwnd, EditorCircleCursor, EditorTool, EditorMaskOv, EditorToolbar, EditorColorToolbar
     Rec2.hwnd := EditorHwnd
+    ; 过渡是异步销毁：记录蒙版/工具栏窗口句柄，稍后验证淡出后确实销毁
+    Rec2.maskHwnd := IsObject(EditorMaskOv) ? EditorMaskOv.hwnd : 0
+    Rec2.tbHwnd := IsObject(EditorToolbar) ? EditorToolbar.Hwnd : 0
+    Rec2.ctbHwnd := IsObject(EditorColorToolbar) ? EditorColorToolbar.Hwnd : 0
     ToolbarToolClick("mosaic")           ; 真实回调：切马赛克并应用圆环光标
     Rec2.tool := EditorTool
     Rec2.cursorAfterBrush := EditorCircleCursor ? 1 : 0
@@ -193,13 +197,27 @@ Check(IsObject(pin) && pin.hit = PinHitSize(pin.handle, pin.winW, pin.winH)
         . (IsObject(pin) ? pin.hit " handle=" pin.handle " win=" pin.winW "×" pin.winH : "无会话") "）")
 borderHwnd := 0
 visAfterPin := 0
+badgeHwnd := 0
 if IsObject(pin) {
     borderHwnd := pin.borders[1].Hwnd
     ; 循环变量刻意不叫 b：脚本顶层赋值会成为全局，与库内各处 `for b in ...` 的局部同名并触发告警
     for bd in pin.borders
         visAfterPin += DllCall("IsWindowVisible", "Ptr", bd.Hwnd) ? 1 : 0
+    badgeHwnd := IsObject(pin.badge) ? pin.badge.hwnd : 0
 }
 Check(visAfterPin = 4, "交接后 4 条边框仍全部可见（实际 " visAfterPin "/4）")
+; 右上角图钉徽章（方案 A）：就地钉屏后挂上独立小窗，且不占任务栏
+Check(badgeHwnd && DllCall("IsWindowVisible", "Ptr", badgeHwnd), "就地钉屏已显示右上角图钉徽章")
+exPin := DllCall("GetWindowLongPtrW", "Ptr", Rec2.hwnd, "Int", -20, "Ptr")
+Check((exPin & 0x80) && !(exPin & 0x40000), "就地钉屏窗口带 WS_EX_TOOLWINDOW 且无 WS_EX_APPWINDOW（不占任务栏）")
+; 过渡为异步销毁：给淡出定时器留足时间（蒙版 180ms / 工具栏 140ms）
+Sleep 400
+if Rec2.maskHwnd
+    Check(!WinExist("ahk_id " Rec2.maskHwnd), "过渡结束后蒙版窗口已销毁（淡出而非瞬切）")
+if Rec2.tbHwnd
+    Check(!WinExist("ahk_id " Rec2.tbHwnd), "过渡结束后编辑工具栏已销毁")
+if Rec2.ctbHwnd
+    Check(!WinExist("ahk_id " Rec2.ctbHwnd), "过渡结束后颜色工具栏已销毁")
 
 ; ---- 关闭钉屏：会话与边框一并清理 ----
 WinClose("ahk_id " Rec2.hwnd)
@@ -207,6 +225,8 @@ Sleep 400
 Check(!PinSessions.Has(Rec2.hwnd), "关闭后钉屏会话注销")
 if borderHwnd
     Check(!WinExist("ahk_id " borderHwnd), "关闭后边框窗口已销毁")
+if badgeHwnd
+    Check(!WinExist("ahk_id " badgeHwnd), "关闭后图钉徽章窗口已销毁")
 Check(EscNeed = 0, "关闭后 Esc 热键需求归零")
 
 ; ==================================================================

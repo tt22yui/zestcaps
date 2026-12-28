@@ -634,6 +634,46 @@ _ToolbarFadeTick(fade) {
 }
 
 ; ------------------------------------------------------------------
+; 工具栏淡出后销毁（编辑 → 钉住过渡用）：由不透明渐隐到 0 再 Destroy，不阻塞调用方
+; durationMs<=0 时等价于立即销毁；调用方须已把全局引用清 0（本函数只持有局部引用）
+; 窗口被提前销毁/隐藏时静默停表，不弹错
+; ------------------------------------------------------------------
+ToolbarFadeOutDestroy(gui, durationMs := 0) {
+    if !IsObject(gui)
+        return
+    hwnd := 0
+    try hwnd := gui.Hwnd
+    if !hwnd
+        return
+    if (durationMs <= 0) {
+        try gui.Destroy()
+        catch
+            try WinClose("ahk_id " hwnd)
+        return
+    }
+    fade := { gui: gui, hwnd: hwnd, start: A_TickCount, ms: durationMs }
+    fade.step := () => _ToolbarFadeOutTick(fade)
+    try WinSetTransparent 255, "ahk_id " hwnd
+    SetTimer fade.step, 15
+}
+
+_ToolbarFadeOutTick(fade) {
+    if !WinExist("ahk_id " fade.hwnd) {
+        SetTimer fade.step, 0
+        return
+    }
+    p := (A_TickCount - fade.start) / fade.ms
+    if (p >= 1) {
+        SetTimer fade.step, 0
+        try fade.gui.Destroy()
+        catch
+            try WinClose("ahk_id " fade.hwnd)
+        return
+    }
+    try WinSetTransparent Max(1, Round(255 * (1 - p))), "ahk_id " fade.hwnd
+}
+
+; ------------------------------------------------------------------
 ; 悬浮工具栏整体定位（选区动作工具栏 / 编辑窗两行工具栏共用）
 ; rows：每行一个元素 {hb: Gui, w, h}（工具栏对象 + AutoSize 缓存尺寸，可多行堆叠）
 ; anchor：锚定矩形 {l,t,r,b}（选区矩形或编辑窗矩形，决定居中基准与上下翻转边界）

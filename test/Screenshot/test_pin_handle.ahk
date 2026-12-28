@@ -327,6 +327,17 @@ Check(!PinHitGrip(s, W - s.hit - 1, H - 1), "命中区左边界外 1px 不算命
 Check(!PinHitGrip(s, W - 1, H - s.hit - 1), "命中区上边界外 1px 不算命中")
 Check(!PinHitGrip(s, W // 2, H // 2), "窗口正中不算命中（应走整窗拖动）")
 
+; 四角皆可缩放（2026-12-25）：角名与光标一一对应
+Check(PinHitCorner(s, 5, 5) = "lt", "左上角命中返回 lt（实际 [" PinHitCorner(s, 5, 5) "]）")
+Check(PinHitCorner(s, W - 5, 5) = "rt", "右上角命中返回 rt（实际 [" PinHitCorner(s, W - 5, 5) "]）")
+Check(PinHitCorner(s, 5, H - 5) = "lb", "左下角命中返回 lb（实际 [" PinHitCorner(s, 5, H - 5) "]）")
+Check(PinHitCorner(s, W - 5, H - 5) = "rb", "右下角命中返回 rb（实际 [" PinHitCorner(s, W - 5, H - 5) "]）")
+Check(PinCursorIdForHandle("lt") = PIN_CURSOR_SIZENWSE && PinCursorIdForHandle("rb") = PIN_CURSOR_SIZENWSE
+    , "lt / rb 使用 NWSE 斜向光标")
+Check(PinCursorIdForHandle("rt") = PIN_CURSOR_SIZENESW && PinCursorIdForHandle("lb") = PIN_CURSOR_SIZENESW
+    , "rt / lb 使用 NESW 斜向光标")
+Check(PinCursorIdForHandle("") = PIN_CURSOR_ARROW, "未命中四角回退箭头光标")
+
 ; 斜纹外侧 5~10px 按下仍应算命中（对应反馈「故意点斜纹外一点也要能缩放」）
 Check(PinHitGrip(s, W - 5, H - 5), "斜纹外侧 5px 内仍算命中")
 Check(PinHitGrip(s, W - 10, H - 10) || 10 > s.hit, "斜纹外侧 10px 内仍算命中（命中区 " s.hit "px）")

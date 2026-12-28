@@ -313,15 +313,22 @@ EDIT_TB_RING_SEL    := "FFFFFF"          ; 色块外框选中颜色（白色高�
 EDIT_TB_ACCENT      := "5B8BFF"          ; 选中按钮底条色（强调色，不依赖底色明度差表达选中）
 EDIT_TB_TEXT_DIM    := "999FAD"          ; 次要文字色（徽标坐标 / 禁用态图标）
 PIN_MAX_RATIO       := 0.9                                         ; 钉屏图片最大占屏幕边长比例（等比缩放，防止超屏）
-; ---- 钉屏右下角缩放手柄（实现见 src\Screenshot\Pin.ahk）----
-; 手柄有「视觉尺寸」与「命中尺寸」两个独立量：视觉只是画给人看的几条斜线，
-; 命中区要比视觉再大一圈，用户才不会「看着像在角落、按下去却是拖动整窗」（原实现两者混用 s.handle）
-PIN_HIT_MIN         := 28      ; 手柄命中区最小边长（像素）：独立于视觉尺寸，保证 100% 缩放下也够点中
+; ---- 钉屏四角缩放命中区（四角均可拖拽缩放、对角锚点；实现见 src\Screenshot\Pin.ahk）----
+; 命中区尺寸独立于视觉：右下角斜线视觉已移除，四角各有 hit×hit 热区（光标按角切换方向）
+PIN_HIT_MIN         := 28      ; 四角命中区最小边长（像素）：保证 100% 缩放下也够点中
 PIN_HIT_SHORT_RATIO := 3       ; 命中区上限 = 窗口短边 // 该值：小窗口不能整块都算手柄，否则就没地方拖动
 PIN_SCALE_MIN       := 0.25    ; 缩放系数下限（相对原图，对齐 Snipaste 的 1/4x）
 PIN_SCALE_MAX       := 4.0     ; 缩放系数上限（相对原图，对齐 Snipaste 的 4x）
-PIN_CURSOR_ARROW    := 32512   ; IDC_ARROW：默认箭头光标（离开手柄区域、整窗拖动中必须复位到它）
-PIN_CURSOR_SIZENWSE := 32642   ; IDC_SIZENWSE：斜向缩放光标（命中右下角手柄 / 缩放进行中）
+PIN_CURSOR_ARROW    := 32512   ; IDC_ARROW：默认箭头光标（离开四角命中区、整窗拖动中必须复位到它）
+PIN_CURSOR_SIZENWSE := 32642   ; IDC_SIZENWSE：左上/右下缩放光标（lt / rb 角）
+PIN_CURSOR_SIZENESW := 32643   ; IDC_SIZENESW：右上/左下缩放光标（rt / lb 角）
+; ---- 钉屏图钉徽章与入场过渡（方案 A：右上角强调蓝圆徽 + 白色图钉）----
+PIN_BADGE_DIAMETER  := 27      ; 图钉圆徽直径（逻辑像素，随窗口 DPI 缩放）
+PIN_BADGE_GLYPH     := 0.56    ; 图钉字形画布占圆徽直径比例（字形视觉高约 12~13px @27px）
+PIN_TRANSITION_MASK_MS    := 180   ; 编辑/选区 → 钉住：蒙版淡出时长（毫秒）
+PIN_TRANSITION_TOOLBAR_MS := 140   ; 工具栏淡出时长（毫秒）
+PIN_TRANSITION_BADGE_DELAY := 70   ; 图钉入场延迟（毫秒）：等蒙版淡出一小段后再弹入
+PIN_TRANSITION_BADGE_MS    := 190  ; 图钉入场时长（毫秒）：淡入 + 0.72→1 轻回弹缩放（总时长 260ms）
 ; ==================================================================
 
 ; ==================================================================

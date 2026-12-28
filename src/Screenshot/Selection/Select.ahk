@@ -312,7 +312,8 @@ _SelectionConfirm(state, ovl, toolbar) {
 ; 底层销毁覆盖层资源（幂等，可安全重复调用）
 ; 蒙版/边框可能已被后续流程接管（传 0 跳过），拦截层始终销毁；
 ; keepToolbar=true：选区工具栏交给编辑器接管（跨阶段持久，不销毁、不清 ToolbarHoverActive）
-_DestroyOverlays(maskOv, borders, selGui, toolbar := 0, keepToolbar := false) {
+; maskFadeMs/toolbarFadeMs>0：对应窗口渐隐后再销毁（选区 → 钉住过渡用），调用立即返回
+_DestroyOverlays(maskOv, borders, selGui, toolbar := 0, keepToolbar := false, maskFadeMs := 0, toolbarFadeMs := 0) {
     global ScreenshotMaskHwnds, ScreenshotSelHwnd, ScreenshotBorderHwnds, ScreenshotEscCancel
     global ToolbarHoverActive, SelectionHud, SelectionHandles
     try Hotkey "*RButton", "Off"
@@ -330,7 +331,10 @@ _DestroyOverlays(maskOv, borders, selGui, toolbar := 0, keepToolbar := false) {
     SelectionHud := 0
     if selGui
         try selGui.Destroy()
-    MaskOverlayDestroy(maskOv)
+    if (maskOv && maskFadeMs > 0)
+        MaskOverlayFadeOutDestroy(maskOv, maskFadeMs)
+    else
+        MaskOverlayDestroy(maskOv)
     if toolbar && !keepToolbar {
         ; 悬停提示条（ToolbarUI.ahk 的 _TbTipGui）是**全局单例窗**，生命周期与工具栏无关：
         ; 点「复制/保存/钉屏」时鼠标正停在按钮上、提示条此刻可见，若不在这里显式收掉，
@@ -340,7 +344,10 @@ _DestroyOverlays(maskOv, borders, selGui, toolbar := 0, keepToolbar := false) {
         if IsObject(toolbar.HoverState) && ToolbarHoverActive = toolbar.HoverState
             ToolbarHoverActive := 0
         try toolbar.HoverState.ClearTransient()  ; 先取消渐变/清理暂存，避免 Map 残存控件引用
-        try toolbar.Destroy()
+        if (toolbarFadeMs > 0)
+            ToolbarFadeOutDestroy(toolbar, toolbarFadeMs)
+        else
+            try toolbar.Destroy()
         ; 去除反向依赖：不在此直接写 Editor 的全局引用，改由 Editor 模块自行清理
         EditorOnToolbarDestroyed(toolbar)
     }
@@ -353,14 +360,15 @@ _DestroyOverlays(maskOv, borders, selGui, toolbar := 0, keepToolbar := false) {
 ; 销毁遗留的选区覆盖层（编辑器环境就绪后由 ShowEditor 回调 / 独立输出动作后调用；异常时兜底，幂等）
 ; keepMask / keepBorders：蒙版/边框被后续流程接管时保留（编辑器就地升级复用蒙版+边框、钉屏接管边框），
 ; keepToolbar：选区工具栏被编辑器接管（跨阶段持久）时保留，其所有权移交 EditorCleanup 统一销毁
+; maskFadeMs/toolbarFadeMs>0：选区 → 钉住过渡时让蒙版与工具栏渐隐后销毁
 ; 其余情况默认全部销毁，避免覆盖层残留卡屏
-FinishSelectionOverlays(keepMask := false, keepBorders := false, keepToolbar := false) {
+FinishSelectionOverlays(keepMask := false, keepBorders := false, keepToolbar := false, maskFadeMs := 0, toolbarFadeMs := 0) {
     global ScreenshotSelOverlays
     if !ScreenshotSelOverlays
         return
     ovs := ScreenshotSelOverlays
     ScreenshotSelOverlays := 0
-    _DestroyOverlays(keepMask ? 0 : ovs.mask, keepBorders ? 0 : ovs.borders, ovs.selGui, ovs.toolbar, keepToolbar)
+    _DestroyOverlays(keepMask ? 0 : ovs.mask, keepBorders ? 0 : ovs.borders, ovs.selGui, ovs.toolbar, keepToolbar, maskFadeMs, toolbarFadeMs)
 }
 
 ; 悬停更新回调（还没按下鼠标：细线边框 + 无角标 = 「预览中」）

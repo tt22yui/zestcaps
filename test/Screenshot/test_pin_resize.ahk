@@ -62,6 +62,17 @@ Check(PinClampScale(0.1) = 0.25, "PinClampScale 下限 0.1→0.25")
 Check(PinClampScale(10) = 4.0, "PinClampScale 上限 10→4")
 Check(PinClampScale(2.0) = 2.0, "PinClampScale 中值 2.0 不变")
 
+; ---- 四角缩放几何（对角锚点固定）----
+gLT := PinResizeGeom({ imgW: 400, imgH: 300, resize: { handle: "lt", anchorX: 600, anchorY: 500, wl: 0, wt: 0, wr: 1920, wb: 1080 } }, 0.5)
+Check(gLT.w = 200 && gLT.h = 150 && gLT.x = 400 && gLT.y = 350
+    , "抓左上角缩到 0.5x：右下锚点不动 (200×150 @400,350；实际 " gLT.w "×" gLT.h " @" gLT.x "," gLT.y ")")
+gRT := PinResizeGeom({ imgW: 400, imgH: 300, resize: { handle: "rt", anchorX: 200, anchorY: 500, wl: 0, wt: 0, wr: 1920, wb: 1080 } }, 0.5)
+Check(gRT.w = 200 && gRT.h = 150 && gRT.x = 200 && gRT.y = 350
+    , "抓右上角缩到 0.5x：左下锚点不动 (200×150 @200,350；实际 " gRT.w "×" gRT.h " @" gRT.x "," gRT.y ")")
+gLB := PinResizeGeom({ imgW: 400, imgH: 300, resize: { handle: "lb", anchorX: 600, anchorY: 100, wl: 0, wt: 0, wr: 1920, wb: 1080 } }, 0.5)
+Check(gLB.w = 200 && gLB.h = 150 && gLB.x = 400 && gLB.y = 100
+    , "抓左下角缩到 0.5x：右上锚点不动 (200×150 @400,100；实际 " gLB.w "×" gLB.h " @" gLB.x "," gLB.y ")")
+
 ; ---- 构造测试原图 400x300（纯色，便于比对）----
 pBmp := Gdip_CreateBitmap(400, 300)
 G := Gdip_GraphicsFromImage(pBmp)

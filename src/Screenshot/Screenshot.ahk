@@ -312,6 +312,7 @@ CaptureRegionLive(region) {
 SelectRegionToCapture() {
     global ScreenshotEnabled, ScreenshotSelOverlays, ScreenshotSaveFilename, ScreenshotSaveBitmap
     global ScrollDialogOverlays   ; 显式 global：函数内赋值未声明会静默变局部变量（本仓库老坑 LocalSameAsGlobal）
+    global PIN_TRANSITION_MASK_MS, PIN_TRANSITION_TOOLBAR_MS   ; 选区 → 钉住过渡时长
 
     ; 功能关闭时直接返回（不透传 F1）
     if !ScreenshotEnabled {
@@ -413,7 +414,8 @@ SelectRegionToCapture() {
                     TrayTip "钉屏失败", err.Message, "IconX"
                     return
                 }
-                FinishSelectionOverlays(false, true)
+                ; 过渡：蒙版淡出 + 工具栏渐隐（异步销毁，画面不瞬切）；图钉徽章入场由 PinCreateAsync 内触发
+                FinishSelectionOverlays(false, true, false, PIN_TRANSITION_MASK_MS, PIN_TRANSITION_TOOLBAR_MS)
                 DebugLog("Screenshot: 已钉屏")
             case "scroll":
                 ; 滚动截图：拆掉选区内透明拦截层与动作工具栏（滚动由用户自己操作，
