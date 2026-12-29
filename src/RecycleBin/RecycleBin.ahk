@@ -22,13 +22,6 @@ global RecycleBinEnabled, RBKeepDays, RBTime
 ; 窗口取 15 分钟足够覆盖，进程真死了下一次启动/每日定时仍会重试。
 RB_INFLIGHT_GUARD_SECS := 900
 
-; 删除阶段的批量参数。实测（本机 4000 个小文件）：逐项 Shell 删除 11.9ms/项 → 47.7s；
-; 一次批（4000 路径）2.0ms/项 → 7.9s；分批 200/次 几乎一样快，但失败影响可控
-RB_DELETE_BATCH := 200        ; 每次 SHFileOperationW 携带的项数
-RB_BATCH_SLEEP_MS := 30       ; 批间让出磁盘：不加这句，连续删除会把磁盘队列打满、前台发卡
-RB_MAX_RUN_MS := 180000       ; 单轮删除时间上限（3 分钟）：到点收手，剩余项下次继续
-RB_SIZE_SAMPLE_MAX := 1000    ; 超期项超过这个数就不再逐项读 $I 头统计释放空间（每项约 2ms）
-
 ; ----- 启动初始化：先按「是否漏跑」补清一次，再挂下一次每日定时 -----
 ; 平时脚本不轮询，仅在接近执行时刻前被唤醒一次，负载趋近于零
 InitRecycleBinTimer() {
@@ -433,7 +426,15 @@ RecycleBinShouldDelete(delTime, keepDays, now) {
 ; keepDays：保留天数；<=0 直接返回 0
 ; bytesDeleted：ByRef 回传本次删除项合计的原始大小（0 = 未知/未统计/目录项），供日志与设置页回显
 RecycleBinCleanup(keepDays, dataDir := "", &bytesDeleted := 0) {
-    global RB_DELETE_BATCH, RB_BATCH_SLEEP_MS, RB_MAX_RUN_MS, RB_SIZE_SAMPLE_MAX
+    ; 必须是函数内局部常量：worker 进程在 Entry.ahk 里提前 ExitApp，本文件的顶层赋值不会执行。
+    ; 以前放在全局，worker 一遇到超期项读 RB_SIZE_SAMPLE_MAX 就抛 UseUnsetGlobal，
+    ; 被 try/catch 吞掉后返回「删除 0 项」，还照常写回 LastRun 造成假成功。
+    ; 删除阶段的批量参数。实测（本机 4000 个小文件）：逐项 Shell 删除 11.9ms/项 → 47.7s；
+    ; 一次批（4000 路径）2.0ms/项 → 7.9s；分批 200/次 几乎一样快，但失败影响可控
+    RB_DELETE_BATCH := 200        ; 每次 SHFileOperationW 携带的项数
+    RB_BATCH_SLEEP_MS := 30       ; 批间让出磁盘：不加这句，连续删除会把磁盘队列打满、前台发卡
+    RB_MAX_RUN_MS := 180000       ; 单轮删除时间上限（3 分钟）：到点收手，剩余项下次继续
+    RB_SIZE_SAMPLE_MAX := 1000    ; 超期项超过这个数就不再逐项读 $I 头统计释放空间（每项约 2ms）
     bytesDeleted := 0
     if (keepDays <= 0)
         return 0
