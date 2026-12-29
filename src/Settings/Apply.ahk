@@ -314,6 +314,7 @@ SettingsApplyClipboard(c) {
         return err
     }
     c.hkPaste.Enabled := on
+    try TrayMenuRebuild()  ; 托盘「剪贴板」入口的启用/禁用状态即时同步（未加载托盘模块的单测跳过）
     return ""
 }
 
@@ -449,6 +450,7 @@ SettingsApplyScreenshot(c) {
     }
     ScreenshotEnabled := on
     c.hkShot.Enabled := on
+    try TrayMenuRebuild()  ; 托盘「截图」入口的启用/禁用状态即时同步（未加载托盘模块的单测跳过）
     return ""
 }
 
@@ -535,6 +537,7 @@ SettingsApplyLauncher(c) {
     }
     LauncherSetEnabled(on)
     c.hkLauncher.Enabled := on
+    try TrayMenuRebuild()  ; 托盘「启动器」入口的启用/禁用状态即时同步（未加载托盘模块的单测跳过）
     return ""
 }
 

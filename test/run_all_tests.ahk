@@ -23,6 +23,7 @@ tests := [
     "Clipboard\test_unit_clipboard.ahk",
     "Updater\test_unit_updater.ahk",
     "TrayMenu\test_unit_traybadge.ahk",   ; 托盘红点：ICO 容器打包（PNG 内嵌图标）
+    "TrayMenu\test_traymenu_actions.ahk",   ; 托盘菜单：截图/剪贴板入口构建、灰显与路由
     "RecycleBin\test_unit_recyclebin.ahk",
     "Settings\test_unit_settings.ahk",
     "Screenshot\test_unit_dblclick.ahk",
