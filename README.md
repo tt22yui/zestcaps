@@ -2,7 +2,7 @@
 
 > **简体中文 | [English](README.en.md)**
 
-> v0.5.18 — [AGPL-3.0](LICENSE)
+> v0.5.19 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -328,7 +328,8 @@ src\
 │   ├── Shortcut.ahk    快捷方式维护（开机启动与桌面快捷方式共用）
 │   └── UiKit.ahk       窗口消息小工具（光标取点、WM_MOUSELEAVE 预约，截图工具栏与剪贴板浮窗共用）
 └── TrayMenu\
-    ├── TrayMenu.ahk     托盘菜单初始化（设置/重启/退出；左键单击托盘图标打开启动器）
+    ├── TrayMenu.ahk     托盘菜单初始化（启动器/截图/剪贴板直达 + 设置/重启/退出；左键单击托盘图标打开启动器）
+    ├── MenuIcons.ahk    三项菜单图标（16×16 矢量蒙版；回调位图自绘，透明背景按菜单明暗取深灰/白）
     └── TrayBadge.ahk    托盘红点（有新版本：运行期合成带红点的图标 + 悬停提示 + 菜单入口）
 build.bat                编译脚本（输出 output\zestcaps_v<版本>.exe）
 scripts\read-version.ps1 版本号解析（build.bat 与 CI 共用，避免解析规则漂移）

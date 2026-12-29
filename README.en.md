@@ -2,7 +2,7 @@
 
 > **[简体中文](README.md) | English**
 
-> v0.5.18 — [AGPL-3.0](LICENSE)
+> v0.5.19 — [AGPL-3.0](LICENSE)
 
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 
@@ -254,7 +254,8 @@ src\
 │   ├── Shortcut.ahk    Shortcut helpers (run-at-startup and desktop shortcut share these)
 │   └── UiKit.ahk       Window-message helpers (cursor pos / WM_MOUSELEAVE; shared by the screenshot toolbar and clipboard window)
 └── TrayMenu\
-    ├── TrayMenu.ahk    Tray menu initialization (settings / restart / exit; left-clicking the tray icon opens the launcher)
+    ├── TrayMenu.ahk    Tray menu initialization (launcher / screenshot / clipboard shortcuts + settings / restart / exit; left-clicking the tray icon opens the launcher)
+    ├── MenuIcons.ahk   Icons for the three menu entries (16×16 vector masks; callback-bitmap custom draw, transparent background tinted by menu brightness)
     └── TrayBadge.ahk   Tray red dot (new version: icon composited at runtime + tooltip + menu entry)
 build.bat               Build script (outputs output\zestcaps_v<version>.exe)
 scripts\read-version.ps1 Version parsing (shared by build.bat and CI, so rules never drift)
